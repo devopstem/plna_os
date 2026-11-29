@@ -62,6 +62,19 @@ Apps never open sockets or V4L2 themselves. Traffic and stills go through:
 
 `netd` blocks localhost / RFC1918 / link-local / metadata hosts. `camerad` returns a synthetic still PNG for now (real V4L2 later).
 
+## Build deps (Debian/Kali/Ubuntu)
+
+```bash
+sudo apt install build-essential cmake ninja-build pkg-config libssl-dev
+# runtime/UI (usually already present on a desktop Wayland session):
+#   libcairo2 libwayland-client0 libwayland-server0 libpixman-1-0
+```
+
+`third_party/host-sdk` ships `wayland-scanner`, `squashfuse`, protocol XML, and
+x86_64 link libs for cairo/wayland. Nested UI smoke needs `WAYLAND_DISPLAY`.
+
+Dev signing keys are generated under `keys/dev/` by the demo script and are **gitignored**.
+
 ## Run demo
 
 ```bash
