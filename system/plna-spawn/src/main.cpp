@@ -1,0 +1,246 @@
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <string>
+#include <vector>
+
+#include "plna/harden/policy.hpp"
+#include "plna/ipc/capability.hpp"
+#include "plna/manifest/manifest.hpp"
+#include "plna/sandbox/landlock.hpp"
+#include "plna/sandbox/mount.hpp"
+#include "plna/sandbox/spawn.hpp"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+void Usage() {
+  std::cerr
+      << "plna-spawn — launch .plna app under namespaces+Landlock+seccomp\n"
+      << "  plna-spawn --root <sysroot> --package <id>\n"
+      << "             [--no-landlock] [--no-seccomp] [--no-namespaces] "
+         "[--no-pid-ns]\n"
+      << "             [--squashfuse <bin>] [--token <tok>] [--secret <s>]\n"
+      << "             [--] [cmd args...]\n"
+      << "  plna-spawn --check-landlock\n"
+      << "\n"
+      << "Without --token, mints PLNA_CAP_TOKEN from installed\n"
+      << "manifest.permissions (OEM-restricted perms dropped).\n"
+      << "Bare launch execs manifest.entry with --root <sysroot>.\n"
+      << "A -- argv whose first word is an executable replaces the entry\n"
+      << "(demo override). Anything else is appended to the entry.\n";
+}
+
+std::string ReadText(const fs::path& p) {
+  std::ifstream in(p);
+  if (!in) throw std::runtime_error("cannot read " + p.string());
+  return {std::istreambuf_iterator<char>(in), {}};
+}
+
+std::string FindSquashfuse(const std::string& explicit_bin) {
+  if (!explicit_bin.empty() && fs::exists(explicit_bin)) return explicit_bin;
+#ifdef PLNA_SQUASHFUSE_BIN
+  if (fs::exists(PLNA_SQUASHFUSE_BIN)) return PLNA_SQUASHFUSE_BIN;
+#endif
+  for (const char* c : {"third_party/host-sdk/bin/squashfuse",
+                        "/usr/bin/squashfuse"}) {
+    if (fs::exists(c)) return c;
+  }
+  return {};
+}
+
+bool IsOverrideCommand(const std::vector<std::string>& cmd) {
+  if (cmd.empty()) return false;
+  return ::access(cmd.front().c_str(), X_OK) == 0;
+}
+
+bool HasFlag(const std::vector<std::string>& args, const std::string& flag) {
+  for (const auto& a : args) {
+    if (a == flag) return true;
+  }
+  return false;
+}
+
+std::string ResolveEntry(const fs::path& package_root,
+                         const std::string& entry) {
+  if (entry.empty()) {
+    throw std::runtime_error("manifest missing entry");
+  }
+  if (entry.front() == '/') {
+    return (package_root / entry.substr(1)).string();
+  }
+  return (package_root / entry).string();
+}
+
+std::string MintFromManifest(const std::string& package,
+                             const plna::manifest::Manifest& manifest,
+                             const std::string& secret) {
+  std::vector<std::string> perms;
+  int dropped_oem = 0;
+  for (const auto& p : manifest.permissions) {
+    if (plna::harden::IsOemRestrictedPermission(p)) {
+      ++dropped_oem;
+      continue;
+    }
+    perms.push_back(p);
+  }
+  if (perms.empty()) {
+    if (dropped_oem > 0) {
+      std::cerr << "plna-spawn: all manifest.permissions are OEM-restricted; "
+                   "no PLNA_CAP_TOKEN\n";
+    }
+    return {};
+  }
+  const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+  plna::ipc::CapabilityToken claims{
+      .id = "spawn-" + package + "-" + std::to_string(now),
+      .package = package,
+      .permissions = perms,
+      .expires_unix = now + 3600,
+      .audience = "plna.service.*",
+  };
+  std::cout << "plna-spawn: minted PLNA_CAP_TOKEN from manifest.permissions ("
+            << perms.size() << ")\n";
+  return plna::ipc::MintToken(claims, secret);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  fs::path root = "sysroot";
+  std::string package;
+  bool landlock = true;
+  bool seccomp = true;
+  bool namespaces = true;
+  bool pid_ns = true;
+  std::string squashfuse_bin;
+  std::string token;
+  std::string secret = "plna-dev-secret";
+  std::vector<std::string> cmd;
+
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--root" && i + 1 < argc) root = argv[++i];
+    else if (a == "--package" && i + 1 < argc) package = argv[++i];
+    else if (a == "--no-landlock") landlock = false;
+    else if (a == "--no-seccomp") seccomp = false;
+    else if (a == "--no-namespaces") namespaces = false;
+    else if (a == "--no-pid-ns") pid_ns = false;
+    else if (a == "--squashfuse" && i + 1 < argc) squashfuse_bin = argv[++i];
+    else if (a == "--token" && i + 1 < argc) token = argv[++i];
+    else if (a == "--secret" && i + 1 < argc) secret = argv[++i];
+    else if (a == "--check-landlock") {
+      std::cout << (plna::sandbox::LandlockSupported() ? "landlock: yes\n"
+                                                       : "landlock: no\n");
+      return plna::sandbox::LandlockSupported() ? 0 : 1;
+    } else if (a == "--") {
+      for (int j = i + 1; j < argc; ++j) cmd.emplace_back(argv[j]);
+      break;
+    } else if (a == "--help") {
+      Usage();
+      return 0;
+    } else {
+      cmd.emplace_back(a);
+    }
+  }
+
+  if (package.empty()) {
+    Usage();
+    return 2;
+  }
+
+  try {
+    root = fs::absolute(root);
+    const auto manifest_path =
+        root / "data" / "system" / "packages" / (package + ".json");
+    auto m = plna::manifest::Parse(ReadText(manifest_path));
+
+    const auto image = root / "data" / "app-images" / (package + ".sqfs");
+    const auto fuse_mnt = root / "apps" / package / "mnt";
+    auto package_root = root / "apps" / package / "rootfs";
+
+    // Prefer live FUSE mount of squashfs when possible.
+    squashfuse_bin = FindSquashfuse(squashfuse_bin);
+    bool used_fuse = false;
+    if (!squashfuse_bin.empty() && fs::exists(image)) {
+      std::string err;
+      // Clean previous mount if any.
+      plna::sandbox::UnmountFuse(fuse_mnt.string(), err);
+      fs::create_directories(fuse_mnt);
+      if (plna::sandbox::MountSquashfuse(image.string(), fuse_mnt.string(),
+                                         squashfuse_bin, err)) {
+        package_root = fuse_mnt;
+        used_fuse = true;
+        std::cout << "plna-spawn: squashfuse " << image << " -> " << fuse_mnt
+                  << "\n";
+      } else {
+        std::cerr << "plna-spawn: squashfuse skipped: " << err << "\n";
+      }
+    }
+
+    if (!fs::exists(package_root)) {
+      std::cerr << "missing package rootfs/mount: " << package_root << "\n";
+      return 1;
+    }
+
+    plna::sandbox::SpawnRequest req;
+    req.root = root.string();
+    req.package_root = package_root.string();
+    req.data_dir = (root / "data" / "apps" / package).string();
+    req.manifest = std::move(m);
+    req.enable_landlock = landlock;
+    req.enable_seccomp = seccomp;
+    req.enable_namespaces = namespaces;
+    req.enable_pid_ns = pid_ns;
+
+    if (IsOverrideCommand(cmd)) {
+      req.argv = cmd;
+    } else {
+      std::vector<std::string> args;
+      args.push_back(ResolveEntry(package_root, req.manifest.entry));
+      args.insert(args.end(), cmd.begin(), cmd.end());
+      if (!HasFlag(args, "--root")) {
+        args.push_back("--root");
+        args.push_back(root.string());
+      }
+      req.argv = std::move(args);
+    }
+
+    // Mint capability from installed manifest.permissions unless --token.
+    if (token.empty()) {
+      token = MintFromManifest(package, req.manifest, secret);
+    }
+
+    req.env = {
+        "PLNA_PACKAGE=" + package,
+        "PLNA_SYSROOT=" + root.string(),
+        std::string("PLNA_MOUNT=") + (used_fuse ? "squashfuse" : "rootfs"),
+        "PLNA_SDK_VERSION=1.0.0",
+    };
+    if (!token.empty()) {
+      req.env.push_back("PLNA_CAP_TOKEN=" + token);
+    }
+
+    fs::create_directories(req.data_dir);
+
+    std::string error;
+    auto result = plna::sandbox::SpawnSandboxed(req, true, error);
+    if (!error.empty()) {
+      std::cerr << "spawn error: " << error << "\n";
+      return 1;
+    }
+    if (WIFEXITED(result.status)) return WEXITSTATUS(result.status);
+    if (WIFSIGNALED(result.status)) return 128 + WTERMSIG(result.status);
+    return 1;
+  } catch (const std::exception& ex) {
+    std::cerr << "plna-spawn: " << ex.what() << "\n";
+    return 1;
+  }
+}

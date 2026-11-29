@@ -1,0 +1,8 @@
+{
+  "trusted": [
+    {"ssid": "PLNA-Store", "priority": 100, "failover_cellular": true},
+    {"ssid": "PLNA-GameClub", "priority": 90, "failover_cellular": true}
+  ],
+  "active_ssid": "",
+  "link": "stub-disconnected"
+}

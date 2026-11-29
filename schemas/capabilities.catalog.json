@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/capabilities.catalog.json",
+  "title": "PLNA Ecosystem Capabilities Catalog",
+  "description": "Security by digopstem — retail / smart home / Game Club. Apps never touch HAL raw.",
+  "plna_catalog_format": 1,
+  "domains": ["retail", "smart_home", "game_club"],
+  "layers": [
+    "hardware",
+    "hal",
+    "core_services",
+    "app_runtime",
+    "plna_ui"
+  ],
+  "capabilities": [
+    {
+      "id": "wifi_trusted_failover",
+      "group": "network",
+      "broker": "netd",
+      "permissions": ["plna.permission.NETWORK", "plna.permission.NETWORK_ADMIN"],
+      "hal": ["wifi", "wwan"],
+      "status": "partial",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "ble_sensors_ibeacon",
+      "group": "network",
+      "broker": "bled",
+      "permissions": ["plna.permission.BLUETOOTH_SCAN", "plna.permission.BLUETOOTH_ADVERTISE"],
+      "hal": ["bluetooth_le"],
+      "status": "planned",
+      "domains": ["retail", "smart_home"],
+      "notes": "Indoor position for Smart Planogram without GPS"
+    },
+    {
+      "id": "gnss",
+      "group": "network",
+      "broker": "locd",
+      "permissions": ["plna.permission.LOCATION"],
+      "hal": ["gnss"],
+      "status": "planned",
+      "domains": ["retail"]
+    },
+    {
+      "id": "mqtt_system",
+      "group": "network",
+      "broker": "mqttd",
+      "permissions": ["plna.permission.IOT_CONTROL", "plna.permission.IOT_MQTT"],
+      "hal": ["net"],
+      "status": "planned",
+      "domains": ["smart_home", "game_club"],
+      "notes": "ESP32 lamps, HVAC, locks — topic allow-list"
+    },
+    {
+      "id": "camera_mediated",
+      "group": "media",
+      "broker": "camerad",
+      "permissions": ["plna.permission.CAMERA", "plna.permission.CAMERA_SCAN"],
+      "hal": ["v4l2"],
+      "status": "partial",
+      "domains": ["retail", "game_club"]
+    },
+    {
+      "id": "audio_pipewire",
+      "group": "media",
+      "broker": "audiod",
+      "permissions": ["plna.permission.AUDIO_PLAY", "plna.permission.AUDIO_RECORD"],
+      "hal": ["pipewire", "alsa"],
+      "status": "planned",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "multitouch_calibrate",
+      "group": "media",
+      "broker": "inputd",
+      "permissions": [],
+      "hal": ["evdev", "libinput"],
+      "status": "planned",
+      "domains": ["retail", "game_club"]
+    },
+    {
+      "id": "tpm_seal",
+      "group": "security",
+      "broker": "securityd",
+      "permissions": [],
+      "hal": ["tpm2"],
+      "status": "planned",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "mac_isolation",
+      "group": "security",
+      "broker": "securityd",
+      "permissions": [],
+      "hal": ["lsm"],
+      "status": "partial",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "verified_boot",
+      "group": "security",
+      "broker": "updated",
+      "permissions": [],
+      "hal": ["avb", "dm-verity"],
+      "status": "documented",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "kiosk_mode",
+      "group": "security",
+      "broker": "plna-shell",
+      "permissions": ["plna.permission.KIOSK_EXIT"],
+      "hal": [],
+      "status": "planned",
+      "domains": ["retail", "game_club"]
+    },
+    {
+      "id": "gpio_relays",
+      "group": "peripheral",
+      "broker": "gpiod",
+      "permissions": ["plna.permission.GPIO_CONTROL"],
+      "hal": ["gpio"],
+      "status": "planned",
+      "domains": ["game_club", "smart_home"]
+    },
+    {
+      "id": "usb_uart_peripherals",
+      "group": "peripheral",
+      "broker": "usbd",
+      "permissions": ["plna.permission.USB_PERIPHERAL"],
+      "hal": ["usb", "uart"],
+      "status": "planned",
+      "domains": ["retail"],
+      "notes": "Fiscal printers, scales, receipt printers"
+    },
+    {
+      "id": "battery_power",
+      "group": "peripheral",
+      "broker": "powerd",
+      "permissions": ["plna.permission.POWER_READ", "plna.permission.POWER_HINT"],
+      "hal": ["power_supply"],
+      "status": "planned",
+      "domains": ["retail", "game_club"],
+      "notes": "Low power may stop GNSS; wake-word stays via voiced"
+    },
+    {
+      "id": "wayland_glass_shell",
+      "group": "ui",
+      "broker": "plna-shell",
+      "permissions": [],
+      "hal": ["drm", "wayland"],
+      "status": "partial",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "daemon_voice_orb",
+      "group": "ui",
+      "broker": "voiced",
+      "permissions": ["plna.permission.VOICE_LISTEN", "plna.permission.VOICE_RAW"],
+      "hal": ["mic"],
+      "status": "planned",
+      "domains": ["retail", "game_club", "smart_home"]
+    },
+    {
+      "id": "plna_packages",
+      "group": "ui",
+      "broker": "packaged",
+      "permissions": [],
+      "hal": [],
+      "status": "working",
+      "domains": ["retail", "game_club", "smart_home"]
+    }
+  ],
+  "device_profiles": [
+    {
+      "id": "retail.merchandiser",
+      "kiosk": true,
+      "brokers": ["netd", "bled", "camerad", "voiced", "locd"]
+    },
+    {
+      "id": "retail.pos",
+      "kiosk": true,
+      "brokers": ["netd", "usbd", "camerad", "audiod"]
+    },
+    {
+      "id": "club.kiosk",
+      "kiosk": true,
+      "brokers": ["netd", "camerad", "gpiod", "mqttd", "voiced"]
+    },
+    {
+      "id": "club.controller",
+      "kiosk": false,
+      "brokers": ["gpiod", "mqttd", "netd"]
+    },
+    {
+      "id": "fleet.delivery",
+      "kiosk": "soft",
+      "brokers": ["netd", "locd", "camerad"]
+    }
+  ],
+  "permissions": [
+    "plna.permission.NETWORK",
+    "plna.permission.NETWORK_ADMIN",
+    "plna.permission.BLUETOOTH_SCAN",
+    "plna.permission.BLUETOOTH_ADVERTISE",
+    "plna.permission.LOCATION",
+    "plna.permission.CAMERA",
+    "plna.permission.CAMERA_SCAN",
+    "plna.permission.AUDIO_PLAY",
+    "plna.permission.AUDIO_RECORD",
+    "plna.permission.VOICE_LISTEN",
+    "plna.permission.VOICE_RAW",
+    "plna.permission.IOT_CONTROL",
+    "plna.permission.IOT_MQTT",
+    "plna.permission.GPIO_CONTROL",
+    "plna.permission.USB_PERIPHERAL",
+    "plna.permission.DATA_READ",
+    "plna.permission.DATA_WRITE",
+    "plna.permission.DATA_EXPORT",
+    "plna.permission.NOTIFY",
+    "plna.permission.SYSTEM_ALERT",
+    "plna.permission.POWER_READ",
+    "plna.permission.POWER_HINT",
+    "plna.permission.KIOSK_EXIT",
+    "plna.permission.SYSTEM_UPDATE",
+    "plna.permission.USB_PERIPHERAL",
+    "plna.permission.POWER_READ",
+    "plna.permission.POWER_HINT",
+    "plna.permission.LOCATION",
+    "plna.permission.AUDIO_PLAY",
+    "plna.permission.AUDIO_RECORD"
+  ]
+}

@@ -1,0 +1,59 @@
+#include "plna/sandbox/namespace.hpp"
+
+#include <fcntl.h>
+#include <sched.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cstring>
+#include <fstream>
+
+namespace plna::sandbox {
+namespace {
+
+bool WriteFile(const char* path, const std::string& data) {
+  std::ofstream out(path);
+  if (!out) return false;
+  out << data;
+  return static_cast<bool>(out);
+}
+
+bool MapIds() {
+  // Deny setgroups then map uid/gid 0 inside -> current outside.
+  const uid_t uid = ::getuid();
+  const gid_t gid = ::getgid();
+  WriteFile("/proc/self/setgroups", "deny");
+  if (!WriteFile("/proc/self/uid_map",
+                 "0 " + std::to_string(uid) + " 1\n")) {
+    return false;
+  }
+  if (!WriteFile("/proc/self/gid_map",
+                 "0 " + std::to_string(gid) + " 1\n")) {
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error) {
+  int flags = 0;
+  if (cfg.user_ns) flags |= CLONE_NEWUSER;
+  if (cfg.mount_ns) flags |= CLONE_NEWNS;
+  if (cfg.pid_ns) flags |= CLONE_NEWPID;
+
+  if (flags == 0) return true;
+
+  if (::unshare(flags) != 0) {
+    error = std::string("unshare: ") + std::strerror(errno);
+    return false;
+  }
+  if (cfg.user_ns && !MapIds()) {
+    error = "failed to write uid/gid map";
+    return false;
+  }
+  return true;
+}
+
+}  // namespace plna::sandbox

@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""PLNA OS image packager (host stub).
+
+Emits factory flash layouts and .plnaimg OTA skeletons without talking to
+fastboot or real hardware. See docs/ADR-003-verified-boot-ab-images.md.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_VERSION = "0.6.0"
+DEFAULT_VERSION_CODE = 600
+
+
+def sha512_file(path: Path) -> str:
+    h = hashlib.sha512()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return "sha512:" + h.hexdigest()
+
+
+def sha256_bytes(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def load_board(board_path: Path) -> dict:
+    cfg = board_path / "board.json" if board_path.is_dir() else board_path
+    if not cfg.is_file():
+        raise SystemExit(f"mkimage: board config not found: {cfg}")
+    return json.loads(cfg.read_text(encoding="utf-8"))
+
+
+def write_stub_image(path: Path, size: int, label: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    # Minimal recognizable header; rest zero-filled.
+    blob = bytearray(max(size, 64))
+    magic = b"PLNAIMG\0" + label[:24].ljust(24, b"\0")
+    blob[: len(magic)] = magic
+    path.write_bytes(bytes(blob))
+
+
+def cmd_factory(args: argparse.Namespace) -> int:
+    board = load_board(Path(args.board))
+    board_id = board["board"]
+    ver = args.version or DEFAULT_VERSION
+    ver_code = args.version_code or DEFAULT_VERSION_CODE
+    out = Path(args.out) / f"plna-factory-{board_id}-{ver}"
+    img_dir = out / "images"
+    img_dir.mkdir(parents=True, exist_ok=True)
+
+    images_meta = []
+    steps = []
+    for spec in board["factory_images"]:
+        rel = f"images/{spec['file']}"
+        dest = out / rel
+        write_stub_image(dest, int(spec.get("stub_bytes", 4096)), spec["name"].encode())
+        digest = sha512_file(dest)
+        verity = None
+        if spec.get("verity"):
+            verity = sha256_bytes(dest.read_bytes()[:4096])
+        images_meta.append(
+            {
+                "name": spec["name"],
+                "path": rel,
+                "partition": spec["partition_slot"],
+                "sha512": digest,
+                "size_bytes": dest.stat().st_size,
+                "sparse": True,
+                "verity_root_hash": verity,
+            }
+        )
+        steps.append(
+            {
+                "op": "flash",
+                "partition": spec["partition_slot"],
+                "image": spec["name"],
+            }
+        )
+
+    steps.append({"op": "set_active", "slot": "a"})
+    steps.append({"op": "reboot"})
+
+    flash = {
+        "plna_flash_format": 1,
+        "board": board_id,
+        "version": ver,
+        "version_code": ver_code,
+        "active_slot": "a",
+        "tooling": {
+            "protocol": "stub",
+            "notes": "Host scaffold — digests only; do not flash these stubs to hardware.",
+        },
+        "partitions": board.get("partitions", []),
+        "images": images_meta,
+        "steps": steps,
+    }
+    flash_path = out / "flash.json"
+    flash_path.write_text(json.dumps(flash, indent=2) + "\n", encoding="utf-8")
+
+    # Detached signature placeholder (real Ed25519 later via plna_crypto / mkplna).
+    (out / "SIGNATURE.ed25519").write_text(
+        "UNSIGNED-STUB\n" + sha512_file(flash_path) + "\n", encoding="utf-8"
+    )
+
+    gpt = out / "gpt" / "partition_table.txt"
+    gpt.parent.mkdir(parents=True, exist_ok=True)
+    lines = [f"# PLNA GPT layout for {board_id}", f"# version {ver}", ""]
+    for p in board.get("partitions", []):
+        lines.append(f"{p['name']}\t{p['size_mib']}MiB\t{p.get('type', '')}")
+    gpt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    print(f"factory package: {out}")
+    print(f"  flash.json images={len(images_meta)}")
+    return 0
+
+
+def cmd_ota(args: argparse.Namespace) -> int:
+    board = load_board(Path(args.board))
+    board_id = board["board"]
+    ver = args.version or DEFAULT_VERSION
+    ver_code = args.version_code or DEFAULT_VERSION_CODE
+    out = Path(args.out) / f"plna-ota-{ver}.plnaimg"
+    pay_dir = out / "payloads"
+    pay_dir.mkdir(parents=True, exist_ok=True)
+
+    payloads = []
+    for spec in board["ota_payloads"]:
+        rel = f"payloads/{spec['file']}"
+        dest = out / rel
+        write_stub_image(dest, int(spec.get("stub_bytes", 4096)), spec["name"].encode())
+        verity = None
+        if spec.get("verity"):
+            verity = sha256_bytes(dest.read_bytes()[:4096])
+        payloads.append(
+            {
+                "name": spec["name"],
+                "path": rel,
+                "logical_partition": spec["logical"],
+                "sha512": sha512_file(dest),
+                "size_bytes": dest.stat().st_size,
+                "verity_root_hash": verity,
+            }
+        )
+
+    index = {
+        "plnaimg_format": 1,
+        "board": board_id,
+        "version": ver,
+        "version_code": ver_code,
+        "min_version_code": max(1, ver_code - 100),
+        "target_slot": "inactive",
+        "rollback_allowed": True,
+        "payloads": payloads,
+        "healthcheck": {
+            "required_sockets": [
+                "ipcd.sock",
+                "datad.sock",
+                "notifd.sock",
+                "netd.sock",
+                "camerad.sock",
+            ],
+            "timeout_sec": 30,
+        },
+    }
+    index_path = out / "index.json"
+    index_path.write_text(json.dumps(index, indent=2) + "\n", encoding="utf-8")
+    (out / "SIGNATURE.ed25519").write_text(
+        "UNSIGNED-STUB\n" + sha512_file(index_path) + "\n", encoding="utf-8"
+    )
+    print(f"ota package: {out}")
+    print(f"  index.json payloads={len(payloads)}")
+    return 0
+
+
+def cmd_print_flash(args: argparse.Namespace) -> int:
+    flash = json.loads(Path(args.flash).read_text(encoding="utf-8"))
+    print(f"board={flash['board']} version={flash['version']} slot={flash['active_slot']}")
+    for step in flash["steps"]:
+        op = step["op"]
+        if op == "flash":
+            print(f"  fastboot flash {step['partition']} <{step['image']}>")
+        elif op == "set_active":
+            print(f"  fastboot set_active {step['slot']}")
+        elif op == "reboot":
+            print("  fastboot reboot")
+        elif op == "note":
+            print(f"  # {step.get('message', '')}")
+        else:
+            print(f"  {op}: {step}")
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="PLNA factory / OTA image stub builder")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    f = sub.add_parser("factory", help="Build plna-factory-* layout")
+    f.add_argument("--board", required=True, help="boards/<name> or board.json path")
+    f.add_argument("--out", default=str(ROOT / "dist"))
+    f.add_argument("--version", default=DEFAULT_VERSION)
+    f.add_argument("--version-code", type=int, default=DEFAULT_VERSION_CODE)
+    f.set_defaults(func=cmd_factory)
+
+    o = sub.add_parser("ota", help="Build plna-ota-*.plnaimg layout")
+    o.add_argument("--board", required=True)
+    o.add_argument("--out", default=str(ROOT / "dist"))
+    o.add_argument("--version", default=DEFAULT_VERSION)
+    o.add_argument("--version-code", type=int, default=DEFAULT_VERSION_CODE)
+    o.set_defaults(func=cmd_ota)
+
+    p = sub.add_parser("print-flash", help="Print flash.json as fastboot-oriented steps")
+    p.add_argument("--flash", required=True)
+    p.set_defaults(func=cmd_print_flash)
+
+    args = ap.parse_args()
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

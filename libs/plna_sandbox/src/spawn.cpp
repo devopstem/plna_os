@@ -1,0 +1,140 @@
+#include "plna/sandbox/spawn.hpp"
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <vector>
+
+#include "plna/sandbox/landlock.hpp"
+#include "plna/sandbox/mount.hpp"
+#include "plna/sandbox/namespace.hpp"
+#include "plna/sandbox/seccomp.hpp"
+
+namespace plna::sandbox {
+namespace fs = std::filesystem;
+
+std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
+  std::vector<PathRule> rules;
+  rules.push_back({req.package_root, "ro"});
+  rules.push_back({req.data_dir, "rw"});
+  rules.push_back({req.root + "/run/plna-ipc", "rw"});
+  rules.push_back({req.root + "/plna/themes", "ro"});
+  rules.push_back({req.root + "/system/lib", "ro"});
+  rules.push_back({"/lib", "ro"});
+  rules.push_back({"/lib64", "ro"});
+  rules.push_back({"/usr/lib", "ro"});
+  rules.push_back({"/usr/lib64", "ro"});
+  rules.push_back({"/usr/bin", "ro"});
+  rules.push_back({"/bin", "ro"});
+  rules.push_back({"/etc", "ro"});
+  rules.push_back({"/dev/null", "rw"});
+  rules.push_back({"/dev/urandom", "ro"});
+  rules.push_back({"/tmp", "rw"});
+
+  for (const auto& r : req.manifest.filesystem_rules) {
+    if (r.access == "none") continue;
+    std::string path = r.path;
+    if (!path.empty() && path[0] == '/') {
+      const fs::path candidate = fs::path(req.root) / path.substr(1);
+      if (fs::exists(candidate)) path = candidate.string();
+    }
+    rules.push_back({path, r.access});
+  }
+  return rules;
+}
+
+SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& error) {
+  SpawnResult out;
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    error = "fork failed";
+    return out;
+  }
+  if (pid == 0) {
+    std::string err;
+
+    if (req.enable_namespaces) {
+      NamespaceConfig ns{
+          .user_ns = true,
+          .mount_ns = true,
+          .pid_ns = req.enable_pid_ns,
+      };
+      if (!EnterNamespaces(ns, err)) {
+        std::cerr << "plna-spawn namespace: " << err << "\n";
+        _exit(124);
+      }
+      // If PID ns entered, we are PID 1 — fork the real app.
+      if (req.enable_pid_ns) {
+        const pid_t app = ::fork();
+        if (app < 0) _exit(124);
+        if (app > 0) {
+          int st = 0;
+          ::waitpid(app, &st, 0);
+          _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
+        }
+      }
+      if (!SetupAppMounts(req.package_root, req.data_dir, err)) {
+        std::cerr << "plna-spawn mounts: " << err << "\n";
+        _exit(124);
+      }
+    }
+
+    if (req.enable_landlock) {
+      auto rules = RulesFromManifest(req);
+      if (!ApplyLandlock(rules, err)) {
+        std::cerr << "plna-spawn landlock: " << err << "\n";
+        if (LandlockSupported()) _exit(125);
+      }
+    }
+    if (req.enable_seccomp) {
+      const auto profile = req.manifest.seccomp_profile.empty()
+                               ? "PLNA_STRICT"
+                               : req.manifest.seccomp_profile;
+      if (!ApplySeccompProfile(profile, err)) {
+        std::cerr << "plna-spawn seccomp: " << err << "\n";
+        _exit(126);
+      }
+    }
+
+    std::vector<std::string> args = req.argv;
+    if (args.empty()) {
+      std::string entry = req.manifest.entry;
+      if (!entry.empty() && entry[0] == '/') {
+        entry = (fs::path(req.package_root) / entry.substr(1)).string();
+      } else {
+        entry = (fs::path(req.package_root) / entry).string();
+      }
+      args.push_back(entry);
+    }
+
+    std::vector<char*> argv;
+    argv.reserve(args.size() + 1);
+    for (auto& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+
+    for (const auto& e : req.env) {
+      const auto eq = e.find('=');
+      if (eq == std::string::npos) continue;
+      ::setenv(e.substr(0, eq).c_str(), e.substr(eq + 1).c_str(), 1);
+    }
+
+    ::execv(argv[0], argv.data());
+    std::cerr << "plna-spawn exec failed: " << argv[0] << "\n";
+    _exit(127);
+  }
+
+  out.pid = static_cast<int>(pid);
+  if (!wait) return out;
+  int status = 0;
+  if (::waitpid(pid, &status, 0) < 0) {
+    error = "waitpid failed";
+    return out;
+  }
+  out.status = status;
+  return out;
+}
+
+}  // namespace plna::sandbox

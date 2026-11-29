@@ -1,0 +1,15 @@
+{
+  "name": "glass_neon",
+  "accent": "#39FF14",
+  "accent_secondary": "#00E5FF",
+  "glass_opacity": 0.55,
+  "blur_px": 24,
+  "background": "#070A0F",
+  "font_ui": "JetBrains Mono",
+  "font_display": "Space Grotesk",
+  "wallpaper": "void-grid",
+  "motion": {
+    "orb_pulse_ms": 1800,
+    "surface_fade_ms": 220
+  }
+}

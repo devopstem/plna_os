@@ -1,0 +1,7 @@
+{
+  "pins": [
+    {"number": 17, "name": "club-lights", "role": "relay", "allow_write": true, "value": false},
+    {"number": 27, "name": "club-door", "role": "relay", "allow_write": true, "value": false},
+    {"number": 22, "name": "emergency-led", "role": "led", "allow_write": true, "value": false}
+  ]
+}

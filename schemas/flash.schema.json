@@ -1,0 +1,92 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/flash.schema.json",
+  "title": "PLNA Factory Flash Plan",
+  "type": "object",
+  "required": [
+    "plna_flash_format",
+    "board",
+    "version",
+    "version_code",
+    "active_slot",
+    "images",
+    "steps"
+  ],
+  "properties": {
+    "plna_flash_format": { "const": 1 },
+    "board": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "version": { "type": "string", "minLength": 1 },
+    "version_code": { "type": "integer", "minimum": 1 },
+    "active_slot": { "enum": ["a", "b"] },
+    "tooling": {
+      "type": "object",
+      "properties": {
+        "protocol": { "enum": ["fastboot", "stub"] },
+        "notes": { "type": "string" }
+      }
+    },
+    "images": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "path", "partition", "sha512", "size_bytes"],
+        "properties": {
+          "name": { "type": "string" },
+          "path": { "type": "string" },
+          "partition": {
+            "type": "string",
+            "description": "GPT partition name, e.g. boot_a, system_a, plna_a"
+          },
+          "sha512": {
+            "type": "string",
+            "pattern": "^sha512:[0-9a-f]{128}$"
+          },
+          "size_bytes": { "type": "integer", "minimum": 0 },
+          "sparse": { "type": "boolean", "default": true },
+          "verity_root_hash": {
+            "type": ["string", "null"],
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["op"],
+        "properties": {
+          "op": {
+            "enum": ["flash", "set_active", "reboot", "erase", "note"]
+          },
+          "partition": { "type": "string" },
+          "image": { "type": "string" },
+          "slot": { "enum": ["a", "b"] },
+          "message": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "partitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "size_mib"],
+        "properties": {
+          "name": { "type": "string" },
+          "size_mib": { "type": "integer", "minimum": 1 },
+          "type": {
+            "enum": ["boot", "system", "plna", "vendor", "userdata", "misc", "vbmeta"]
+          }
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}

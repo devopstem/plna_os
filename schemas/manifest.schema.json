@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/manifest.schema.json",
+  "title": "PLNA Package Manifest",
+  "type": "object",
+  "required": [
+    "plna_format",
+    "package",
+    "version",
+    "version_code",
+    "runtime",
+    "entry",
+    "content_hash",
+    "publisher"
+  ],
+  "properties": {
+    "plna_format": { "const": 1 },
+    "package": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "version": { "type": "string" },
+    "version_code": { "type": "integer", "minimum": 1 },
+    "sdk_min": { "type": "integer", "minimum": 1 },
+    "sdk_target": { "type": "integer", "minimum": 1 },
+    "runtime": { "enum": ["native", "art"] },
+    "entry": { "type": "string", "minLength": 1 },
+    "entry_native": { "type": ["string", "null"] },
+    "content_hash": {
+      "type": "string",
+      "pattern": "^sha512:[0-9a-f]{128}$"
+    },
+    "publisher": { "type": "string" },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "examples": [
+          "plna.permission.NOTIFY",
+          "plna.permission.DATA_READ",
+          "plna.permission.DATA_WRITE",
+          "plna.permission.NETWORK",
+          "plna.permission.NETWORK_ADMIN",
+          "plna.permission.BLUETOOTH_SCAN",
+          "plna.permission.LOCATION",
+          "plna.permission.CAMERA",
+          "plna.permission.CAMERA_SCAN",
+          "plna.permission.AUDIO_PLAY",
+          "plna.permission.IOT_CONTROL",
+          "plna.permission.IOT_MQTT",
+          "plna.permission.GPIO_CONTROL",
+          "plna.permission.USB_PERIPHERAL",
+          "plna.permission.VOICE_LISTEN",
+          "plna.permission.POWER_READ",
+          "plna.permission.KIOSK_EXIT"
+        ]
+      }
+    },
+    "filesystem_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "access"],
+        "properties": {
+          "path": { "type": "string" },
+          "access": { "enum": ["rw", "ro", "none"] }
+        }
+      }
+    },
+    "seccomp_profile": { "type": "string" },
+    "mac_type": { "type": "string" },
+    "ipc_exports": { "type": "array", "items": { "type": "string" } },
+    "ipc_imports": { "type": "array", "items": { "type": "string" } },
+    "ui": { "type": "object" },
+    "resources": { "type": "object" }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,35 @@
+{
+  "board": "generic-phone",
+  "product": "PLNA Phone Reference",
+  "arch": "aarch64",
+  "profile": "retail.merchandiser",
+  "bootloader": "fastboot-ab",
+  "slots": ["a", "b"],
+  "hal": ["wifi", "wwan", "bluetooth_le", "gnss", "v4l2", "tpm2"],
+  "brokers": ["netd", "bled", "locd", "camerad", "voiced", "audiod", "powerd"],
+  "partitions": [
+    { "name": "boot_a", "size_mib": 64, "type": "boot" },
+    { "name": "boot_b", "size_mib": 64, "type": "boot" },
+    { "name": "vbmeta_a", "size_mib": 1, "type": "vbmeta" },
+    { "name": "vbmeta_b", "size_mib": 1, "type": "vbmeta" },
+    { "name": "system_a", "size_mib": 2048, "type": "system" },
+    { "name": "system_b", "size_mib": 2048, "type": "system" },
+    { "name": "plna_a", "size_mib": 512, "type": "plna" },
+    { "name": "plna_b", "size_mib": 512, "type": "plna" },
+    { "name": "vendor", "size_mib": 256, "type": "vendor" },
+    { "name": "userdata", "size_mib": 8192, "type": "userdata" },
+    { "name": "misc", "size_mib": 1, "type": "misc" }
+  ],
+  "factory_images": [
+    { "name": "boot", "file": "boot.img", "partition_slot": "boot_a", "stub_bytes": 4096 },
+    { "name": "vbmeta", "file": "vbmeta.img", "partition_slot": "vbmeta_a", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "partition_slot": "system_a", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "partition_slot": "plna_a", "stub_bytes": 32768, "verity": true },
+    { "name": "vendor", "file": "vendor.img", "partition_slot": "vendor", "stub_bytes": 8192, "verity": true }
+  ],
+  "ota_payloads": [
+    { "name": "boot", "file": "boot.img", "logical": "boot", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "logical": "system", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "logical": "plna", "stub_bytes": 32768, "verity": true }
+  ]
+}

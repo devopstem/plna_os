@@ -1,0 +1,40 @@
+{
+  "plna_format": 1,
+  "package": "com.plna.demo.hello",
+  "version": "0.1.0",
+  "version_code": 1,
+  "sdk_min": 1,
+  "sdk_target": 1,
+  "runtime": "native",
+  "entry": "/app/bin/hello",
+  "entry_native": "/app/bin/hello",
+  "publisher": "plna-store",
+  "permissions": [
+    "plna.permission.NOTIFY",
+    "plna.permission.DATA_READ",
+    "plna.permission.DATA_WRITE"
+  ],
+  "filesystem_rules": [
+    {
+      "path": "/data/apps/com.plna.demo.hello",
+      "access": "rw"
+    }
+  ],
+  "seccomp_profile": "PLNA_STRICT",
+  "mac_type": "app_untrusted_t",
+  "ipc_exports": [],
+  "ipc_imports": [
+    "plna.service.notifd/v1",
+    "plna.service.datad/v1"
+  ],
+  "ui": {
+    "theme": "glass_neon",
+    "surfaces": ["main"],
+    "wayland_role": "application"
+  },
+  "resources": {
+    "memory_max_mb": 128,
+    "cpu_weight": 100,
+    "gpu": "shared"
+  }
+}

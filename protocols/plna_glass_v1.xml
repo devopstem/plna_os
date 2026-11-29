@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- PLNA glass / neon compositor extensions. See docs/ADR-004-ui-stack-glass-wayland.md -->
+<protocol name="plna_glass_v1">
+  <copyright>
+    Security by digopstem — PLNA OS
+  </copyright>
+
+  <interface name="plna_glass_manager" version="1">
+    <description summary="Obtain glass effect objects for surfaces"/>
+    <request name="get_glass">
+      <description summary="Create a glass controller for a wl_surface"/>
+      <arg name="id" type="new_id" interface="plna_glass"/>
+      <arg name="surface" type="object" interface="wl_surface"/>
+    </request>
+  </interface>
+
+  <interface name="plna_glass" version="1">
+    <description summary="Compositor-side blur and accent; no cross-client pixel sampling"/>
+    <request name="destroy" type="destructor"/>
+    <request name="set_blur_region">
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+      <arg name="width" type="int"/>
+      <arg name="height" type="int"/>
+      <arg name="radius" type="uint"/>
+    </request>
+    <request name="set_accent_token">
+      <arg name="token" type="string" summary="theme token id, e.g. accent.neon"/>
+    </request>
+    <request name="set_secure">
+      <arg name="secure" type="uint" summary="1 = FLAG_SECURE"/>
+    </request>
+  </interface>
+</protocol>

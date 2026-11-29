@@ -1,0 +1,46 @@
+{
+  "plna_format": 1,
+  "package": "com.plna.retail.planogram",
+  "version": "0.1.0",
+  "version_code": 1,
+  "sdk_min": 1,
+  "sdk_target": 1,
+  "runtime": "native",
+  "entry": "/app/bin/planogram",
+  "entry_native": "/app/bin/planogram",
+  "publisher": "devopstem",
+  "permissions": [
+    "plna.permission.NOTIFY",
+    "plna.permission.DATA_READ",
+    "plna.permission.DATA_WRITE",
+    "plna.permission.BLUETOOTH_SCAN",
+    "plna.permission.VOICE_LISTEN",
+    "plna.permission.NETWORK"
+  ],
+  "filesystem_rules": [
+    {
+      "path": "/data/apps/com.plna.retail.planogram",
+      "access": "rw"
+    }
+  ],
+  "seccomp_profile": "PLNA_STRICT",
+  "mac_type": "app_untrusted_t",
+  "ipc_exports": [],
+  "ipc_imports": [
+    "plna.service.notifd/v1",
+    "plna.service.datad/v1",
+    "plna.service.bled/v1",
+    "plna.service.voiced/v1",
+    "plna.service.netd/v1"
+  ],
+  "ui": {
+    "theme": "glass_neon",
+    "surfaces": ["main"],
+    "wayland_role": "application"
+  },
+  "resources": {
+    "memory_max_mb": 192,
+    "cpu_weight": 120,
+    "gpu": "shared"
+  }
+}

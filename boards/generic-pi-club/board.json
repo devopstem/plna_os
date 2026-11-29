@@ -1,0 +1,30 @@
+{
+  "board": "generic-pi-club",
+  "product": "PLNA Game Club Controller",
+  "arch": "aarch64",
+  "profile": "club.controller",
+  "bootloader": "u-boot",
+  "slots": ["a", "b"],
+  "hal": ["wifi", "gpio", "uart", "v4l2"],
+  "brokers": ["netd", "gpiod", "mqttd", "camerad", "usbd"],
+  "partitions": [
+    { "name": "boot_a", "size_mib": 64, "type": "boot" },
+    { "name": "boot_b", "size_mib": 64, "type": "boot" },
+    { "name": "system_a", "size_mib": 1536, "type": "system" },
+    { "name": "system_b", "size_mib": 1536, "type": "system" },
+    { "name": "plna_a", "size_mib": 256, "type": "plna" },
+    { "name": "plna_b", "size_mib": 256, "type": "plna" },
+    { "name": "userdata", "size_mib": 4096, "type": "userdata" },
+    { "name": "misc", "size_mib": 1, "type": "misc" }
+  ],
+  "factory_images": [
+    { "name": "boot", "file": "boot.img", "partition_slot": "boot_a", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "partition_slot": "system_a", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "partition_slot": "plna_a", "stub_bytes": 32768, "verity": true }
+  ],
+  "ota_payloads": [
+    { "name": "boot", "file": "boot.img", "logical": "boot", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "logical": "system", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "logical": "plna", "stub_bytes": 32768, "verity": true }
+  ]
+}

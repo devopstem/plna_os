@@ -1,0 +1,28 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace plna::shell {
+
+struct KioskPolicy {
+  bool enabled = false;
+  std::string mode = "desktop";  // desktop | kiosk | soft
+  std::string launcher_package;
+  bool allow_install = true;
+  bool allow_settings = true;
+};
+
+struct ShellOptions {
+  std::string root = "sysroot";
+  std::string theme = "glass_neon";
+  bool nested = true;  // own Wayland compositor socket
+  std::string nested_socket = "plna-0";
+  std::vector<std::string> launch;  // apps to start on nested display
+  bool kiosk = false;               // force kiosk even without policy file
+};
+
+// Opens host Wayland window with glass/neon HUD (+ nested compositor).
+int RunWaylandShell(const ShellOptions& opt);
+
+}  // namespace plna::shell
