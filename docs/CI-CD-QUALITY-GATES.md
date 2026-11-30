@@ -64,6 +64,9 @@ On `main`:
 ## Local pre-push
 
 ```bash
+# CI uses system wayland-scanner (libwayland-bin). Vendored host-sdk scanner
+# needs libxml2.so.16 and may not run on Ubuntu 24.04 runners.
+sudo apt-get install -y libwayland-bin   # Debian/Ubuntu CI hosts
 cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure

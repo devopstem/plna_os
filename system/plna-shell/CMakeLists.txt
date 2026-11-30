@@ -1,6 +1,6 @@
-set(PLNA_HOST_SDK ${CMAKE_SOURCE_DIR}/third_party/host-sdk)
-set(PLNA_WL_GEN ${CMAKE_BINARY_DIR}/generated/wayland)
+include(${CMAKE_SOURCE_DIR}/cmake/PlnaWayland.cmake)
 
+set(PLNA_WL_GEN ${CMAKE_BINARY_DIR}/generated/wayland)
 file(MAKE_DIRECTORY ${PLNA_WL_GEN})
 
 add_custom_command(
@@ -8,19 +8,20 @@ add_custom_command(
     ${PLNA_WL_GEN}/xdg-shell-client-protocol.h
     ${PLNA_WL_GEN}/xdg-shell-server-protocol.h
     ${PLNA_WL_GEN}/xdg-shell-protocol.c
-  COMMAND ${PLNA_HOST_SDK}/bin/wayland-scanner client-header
-          ${PLNA_HOST_SDK}/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+  COMMAND ${PLNA_WAYLAND_SCANNER} client-header
+          ${PLNA_WL_PROTO_XML}
           ${PLNA_WL_GEN}/xdg-shell-client-protocol.h
-  COMMAND ${PLNA_HOST_SDK}/bin/wayland-scanner server-header
-          ${PLNA_HOST_SDK}/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+  COMMAND ${PLNA_WAYLAND_SCANNER} server-header
+          ${PLNA_WL_PROTO_XML}
           ${PLNA_WL_GEN}/xdg-shell-server-protocol.h
-  COMMAND ${PLNA_HOST_SDK}/bin/wayland-scanner private-code
-          ${PLNA_HOST_SDK}/wayland-protocols/stable/xdg-shell/xdg-shell.xml
+  COMMAND ${PLNA_WAYLAND_SCANNER} private-code
+          ${PLNA_WL_PROTO_XML}
           ${PLNA_WL_GEN}/xdg-shell-protocol.c
   DEPENDS
-    ${PLNA_HOST_SDK}/wayland-protocols/stable/xdg-shell/xdg-shell.xml
-    ${PLNA_HOST_SDK}/bin/wayland-scanner
+    ${PLNA_WL_PROTO_XML}
+    ${PLNA_WAYLAND_SCANNER}
   VERBATIM
+  COMMENT "Generating xdg-shell Wayland protocol sources"
 )
 
 add_executable(plna-shell

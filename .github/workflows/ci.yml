@@ -15,6 +15,7 @@ permissions:
 
 env:
   CMAKE_BUILD_TYPE: RelWithDebInfo
+  LD_LIBRARY_PATH: ${{ github.workspace }}/third_party/host-sdk/lib
 
 jobs:
   build-test:
@@ -48,8 +49,10 @@ jobs:
             libxcb-shm0-dev \
             libpixman-1-dev \
             libcairo2 \
+            libwayland-bin \
             libwayland-client0 \
-            libwayland-server0
+            libwayland-server0 \
+            libxml2
 
       - name: Configure
         run: |
@@ -107,9 +110,11 @@ jobs:
             zlib1g-dev libpng-dev libfontconfig1-dev libfreetype6-dev \
             libx11-dev libxext-dev libxrender-dev libxcb1-dev \
             libxcb-render0-dev libxcb-shm0-dev libpixman-1-dev \
-            libcairo2 libwayland-client0 libwayland-server0
+            libcairo2 libwayland-bin libwayland-client0 libwayland-server0 libxml2
 
       - name: Configure + build (compile_commands)
+        env:
+          LD_LIBRARY_PATH: ${{ github.workspace }}/third_party/host-sdk/lib
         run: |
           cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
