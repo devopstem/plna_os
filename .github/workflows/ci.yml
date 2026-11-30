@@ -68,7 +68,7 @@ jobs:
         run: bash scripts/ci_static_gates.sh
 
       - name: Upload compile_commands
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: compile-commands
           path: build/compile_commands.json
