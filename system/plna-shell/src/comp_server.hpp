@@ -48,4 +48,4 @@ class NestedCompositor {
   std::string socket_name_;
 };
 
-}  // namespace plna::shell
+}

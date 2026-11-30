@@ -31,4 +31,4 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
 
 std::vector<PathRule> RulesFromManifest(const SpawnRequest& req);
 
-}  // namespace plna::sandbox
+}

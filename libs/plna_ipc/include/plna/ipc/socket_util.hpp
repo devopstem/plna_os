@@ -13,4 +13,4 @@ int ConnectUnix(std::string_view path);
 
 void CloseFd(int fd);
 
-}  // namespace plna::ipc
+}

@@ -16,7 +16,7 @@ int Fail(const char* what) {
   return 1;
 }
 
-}  // namespace
+}
 
 #define EXPECT_FAIL(expr)                                                    \
   do {                                                                       \

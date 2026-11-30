@@ -37,4 +37,4 @@ bool GpioSetDirection(int pin, bool output, std::string& error);
 bool GpioWrite(int pin, bool high, std::string& error);
 std::optional<bool> GpioRead(int pin);
 
-}  // namespace plna::hal
+}

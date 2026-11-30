@@ -16,7 +16,7 @@ FilesystemRule ParseRule(const json& j) {
   };
 }
 
-}  // namespace
+}
 
 Manifest Parse(const std::string& json_text) {
   json j = json::parse(json_text);
@@ -143,4 +143,4 @@ std::vector<ValidationError> Validate(const Manifest& m) {
   return errs;
 }
 
-}  // namespace plna::manifest
+}

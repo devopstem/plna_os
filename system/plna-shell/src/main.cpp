@@ -38,7 +38,7 @@ int DumpPng(const std::string& path) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   plna::shell::ShellOptions opt;

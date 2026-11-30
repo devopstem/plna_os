@@ -17,7 +17,7 @@ std::string Trim(std::string s) {
   return s;
 }
 
-}  // namespace
+}
 
 std::optional<std::string> ReadTextFile(const std::string& path) {
   std::ifstream in(path);
@@ -230,4 +230,4 @@ std::optional<bool> GpioRead(int pin) {
   return *t == "1";
 }
 
-}  // namespace plna::hal
+}

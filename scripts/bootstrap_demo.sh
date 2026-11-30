@@ -452,6 +452,8 @@ fi
 echo
 echo "== namespaces + landlock + squashfuse spawn + CAP_TOKEN =="
 "${BUILD}/system/plna-spawn/plna-spawn" --check-landlock || true
+# Host exec override is gated; enable only for this scaffold smoke.
+PLNA_ALLOW_SPAWN_OVERRIDE=1 \
 "${BUILD}/system/plna-spawn/plna-spawn" \
   --root "${SYSROOT}" \
   --package com.plna.demo.hello \

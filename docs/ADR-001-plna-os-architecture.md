@@ -109,7 +109,7 @@ SpawnResult SpawnApp(const AppIdentity& id, const Manifest& m) {
   return SpawnResult{.pid = pid, .token = caps.primary()};
 }
 
-}  // namespace plna::security
+}
 ```
 
 ### 1.3 Dual runtime model

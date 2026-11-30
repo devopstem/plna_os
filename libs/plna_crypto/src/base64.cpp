@@ -15,7 +15,7 @@ int DecodeChar(char c) {
   return -1;
 }
 
-}  // namespace
+} 
 
 std::string Base64Encode(std::span<const uint8_t> data) {
   std::string out;
@@ -65,4 +65,4 @@ std::vector<uint8_t> Base64Decode(std::string_view text) {
   return out;
 }
 
-}  // namespace plna::crypto
+} 

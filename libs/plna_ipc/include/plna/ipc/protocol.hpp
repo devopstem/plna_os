@@ -30,6 +30,7 @@ struct BackendRequest {
   std::string id;
   std::string package;
   std::string method;
+  std::string gateway;  // HMAC hop from ipcd; required by brokers
   nlohmann::json body = nlohmann::json::object();
 };
 
@@ -42,4 +43,4 @@ std::string SerializeResponse(const Response& r);
 BackendRequest ParseBackendRequest(const std::string& raw);
 std::string SerializeBackendRequest(const BackendRequest& r);
 
-}  // namespace plna::ipc
+}

@@ -37,6 +37,12 @@ sqlite3* DbStore::OpenPackageDb(const std::string& package) {
     throw std::runtime_error(err);
   }
   sqlite3_exec(db, "PRAGMA foreign_keys=ON;", nullptr, nullptr, nullptr);
+#if defined(SQLITE_DBCONFIG_DEFENSIVE)
+  sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, nullptr);
+#endif
+#if defined(SQLITE_DBCONFIG_TRUSTED_SCHEMA)
+  sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, nullptr);
+#endif
   dbs_[package] = db;
   return db;
 }
@@ -116,14 +122,16 @@ nlohmann::json DbStore::Exec(const std::string& package, const std::string& sql,
   if (!IsSqlAllowed(sql, reason)) {
     throw std::runtime_error(reason);
   }
-  const auto u = Upper(sql);
+  const std::string trimmed = TrimSql(sql);
+  const auto u = Upper(trimmed);
   if (u.rfind("SELECT", 0) == 0) {
     throw std::runtime_error("use query method for SELECT");
   }
   std::lock_guard lock(mu_);
   sqlite3* db = OpenPackageDb(package);
   sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) !=
+      SQLITE_OK) {
     throw std::runtime_error(sqlite3_errmsg(db));
   }
   try {
@@ -143,14 +151,16 @@ nlohmann::json DbStore::Query(const std::string& package, const std::string& sql
   if (!IsSqlAllowed(sql, reason)) {
     throw std::runtime_error(reason);
   }
-  const auto u = Upper(sql);
+  const std::string trimmed = TrimSql(sql);
+  const auto u = Upper(trimmed);
   if (u.rfind("SELECT", 0) != 0) {
     throw std::runtime_error("query requires SELECT");
   }
   std::lock_guard lock(mu_);
   sqlite3* db = OpenPackageDb(package);
   sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) !=
+      SQLITE_OK) {
     throw std::runtime_error(sqlite3_errmsg(db));
   }
   try {
@@ -170,14 +180,15 @@ nlohmann::json DbStore::EnsureSchema(const std::string& package,
   if (!IsSqlAllowed(ddl, reason)) {
     throw std::runtime_error(reason);
   }
-  const auto u = Upper(ddl);
+  const std::string trimmed = TrimSql(ddl);
+  const auto u = Upper(trimmed);
   if (u.rfind("CREATE TABLE", 0) != 0 && u.rfind("CREATE INDEX", 0) != 0) {
     throw std::runtime_error("ensure_schema requires CREATE TABLE|INDEX");
   }
   std::lock_guard lock(mu_);
   sqlite3* db = OpenPackageDb(package);
   char* err = nullptr;
-  if (sqlite3_exec(db, ddl.c_str(), nullptr, nullptr, &err) != SQLITE_OK) {
+  if (sqlite3_exec(db, trimmed.c_str(), nullptr, nullptr, &err) != SQLITE_OK) {
     std::string msg = err ? err : "schema failed";
     sqlite3_free(err);
     throw std::runtime_error(msg);
@@ -185,4 +196,4 @@ nlohmann::json DbStore::EnsureSchema(const std::string& package,
   return nlohmann::json{{"ok", true}};
 }
 
-}  // namespace plna::datad
+}

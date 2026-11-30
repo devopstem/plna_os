@@ -35,4 +35,4 @@ class DbStore {
   std::unordered_map<std::string, sqlite3*> dbs_;
 };
 
-}  // namespace plna::datad
+}

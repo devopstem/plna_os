@@ -15,4 +15,4 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error);
 bool SetupAppMounts(std::string_view package_root, std::string_view data_dir,
                     std::string& error);
 
-}  // namespace plna::sandbox
+}

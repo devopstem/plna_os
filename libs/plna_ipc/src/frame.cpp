@@ -40,7 +40,7 @@ bool ReadAll(int fd, void* data, std::size_t len) {
   return true;
 }
 
-}  // namespace
+}
 
 bool WriteFrame(int fd, std::string_view payload) {
   if (payload.size() > 0xffffffffu) return false;
@@ -59,4 +59,4 @@ bool ReadFrame(int fd, std::string& payload, std::size_t max_bytes) {
   return ReadAll(fd, payload.data(), len);
 }
 
-}  // namespace plna::ipc
+}

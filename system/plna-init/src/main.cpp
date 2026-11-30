@@ -38,6 +38,7 @@ void EnsureHierarchy(const fs::path& root) {
       root / "security" / "caps",
       root / "security" / "attest",
       root / "run" / "plna-ipc",
+      root / "run" / "plna-app-ipc",
       root / "tmp",
   };
   for (const auto& d : dirs) {
@@ -55,14 +56,14 @@ void PrintBanner(const BootConfig& cfg) {
   std::cout
       << "╔══════════════════════════════════════╗\n"
       << "║         PLNA OS  ·  plna-init        ║\n"
-      << "║      Security by digopstem           ║\n"
+      << "║      Security by devopstem           ║\n"
       << "╚══════════════════════════════════════╝\n"
       << "mode: " << (cfg.host_mode ? "host-scaffold" : "device") << "\n"
       << "strict: " << (cfg.strict ? "yes" : "no") << "\n"
       << "root: " << cfg.root << "\n";
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   BootConfig cfg;

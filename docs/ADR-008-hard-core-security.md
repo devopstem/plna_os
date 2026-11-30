@@ -4,7 +4,7 @@
 |-------|-------|
 | **Status** | Accepted |
 | **Date** | 2026-11-29 |
-| **Author** | Security by digopstem |
+| **Author** | Security by devopstem |
 | **Depends on** | [ADR-001](ADR-001-plna-os-architecture.md), [ADR-003](ADR-003-verified-boot-ab-images.md), [ADR-007](ADR-007-ecosystem-capabilities.md) |
 
 ---

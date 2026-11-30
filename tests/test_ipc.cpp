@@ -29,6 +29,21 @@ int main() {
 
   assert(!plna::ipc::VerifyToken(tok, "wrong", out));
 
+  assert(plna::ipc::AudienceAllows("plna.service.*", "plna.service.notifd/v1"));
+  assert(plna::ipc::AudienceAllows("plna.service.notifd/v1",
+                                   "plna.service.notifd/v1"));
+  assert(!plna::ipc::AudienceAllows("plna.service.notifd/v1",
+                                    "plna.service.datad/v1"));
+
+  auto need = plna::ipc::RequiredPermission("plna.service.datad/v1", "exec");
+  assert(need && *need == "plna.permission.DATA_WRITE");
+  // DATA_READ must not be enough for exec — router uses RequiredPermission.
+  assert(*need != "plna.permission.DATA_READ");
+
+  const auto gw = plna::ipc::MintBackendGateway("1", "com.x", "query", secret);
+  assert(plna::ipc::VerifyBackendGateway("1", "com.x", "query", gw, secret));
+  assert(!plna::ipc::VerifyBackendGateway("1", "com.x", "exec", gw, secret));
+
   std::cout << "test_ipc OK\n";
   return 0;
 }

@@ -15,7 +15,7 @@ constexpr std::array<std::string_view, 7> kOemRestricted = {
     "plna.permission.DATA_EXPORT",
 };
 
-}  // namespace
+}
 
 bool IsOemRestrictedPermission(std::string_view perm) {
   for (auto p : kOemRestricted) {
@@ -35,4 +35,4 @@ std::string CheckMintPermissions(const std::vector<std::string>& perms,
   return {};
 }
 
-}  // namespace plna::harden
+}

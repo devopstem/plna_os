@@ -57,4 +57,4 @@ struct ValidationError {
 
 std::vector<ValidationError> Validate(const Manifest& m);
 
-}  // namespace plna::manifest
+}

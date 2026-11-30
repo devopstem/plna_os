@@ -72,7 +72,7 @@ std::uint64_t MaskForInode(std::uint64_t wanted, mode_t mode) {
   return wanted & kFile;
 }
 
-}  // namespace
+}
 
 bool LandlockSupported() {
   const int abi =
@@ -153,4 +153,4 @@ bool ApplyLandlock(const std::vector<PathRule>& rules, std::string& error) {
   return true;
 }
 
-}  // namespace plna::sandbox
+}

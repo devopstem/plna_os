@@ -169,7 +169,7 @@ int CmdSelfCheck(const std::vector<std::string>& args) {
 
 int CmdMint(const std::vector<std::string>& args) {
   std::string package;
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   std::string audience = "plna.service.*";
   int ttl = 3600;
   bool oem_allow = false;
@@ -195,7 +195,7 @@ int CmdMint(const std::vector<std::string>& args) {
 
 int CmdMintSeal(const std::vector<std::string>& args) {
   std::string package;
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   std::string audience = "plna.service.*";
   int ttl = 3600;
   bool oem_allow = false;
@@ -247,7 +247,7 @@ int CmdMintSeal(const std::vector<std::string>& args) {
 
 int CmdCheck(const std::vector<std::string>& args) {
   std::string token;
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   std::string perm;
   for (size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--token" && i + 1 < args.size()) token = args[++i];
@@ -273,7 +273,7 @@ int CmdCheck(const std::vector<std::string>& args) {
 
 int CmdCheckSeal(const std::vector<std::string>& args) {
   fs::path file;
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   std::string perm;
   for (size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--file" && i + 1 < args.size()) file = args[++i];
@@ -293,7 +293,7 @@ int CmdCheckSeal(const std::vector<std::string>& args) {
   return CmdCheck({"--token", token, "--secret", secret, "--perm", perm});
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

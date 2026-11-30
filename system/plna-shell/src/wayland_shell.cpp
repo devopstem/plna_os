@@ -624,4 +624,4 @@ int RunWaylandShell(const ShellOptions& opt) {
   return 0;
 }
 
-}  // namespace plna::shell
+}

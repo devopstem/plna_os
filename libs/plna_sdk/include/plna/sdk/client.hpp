@@ -67,4 +67,4 @@ class Client {
   std::uint64_t seq_ = 0;
 };
 
-}  // namespace plna::sdk
+}

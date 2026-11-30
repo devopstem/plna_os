@@ -1,8 +1,8 @@
 #include "plna/ipc/capability.hpp"
 
 #include <chrono>
-#include <sstream>
-#include <stdexcept>
+#include <cstdlib>
+#include <unordered_map>
 
 #include <nlohmann/json.hpp>
 
@@ -13,17 +13,18 @@ namespace {
 
 using json = nlohmann::json;
 
-std::string HmacLike(std::string_view body, std::string_view secret) {
-  std::string material;
-  material.reserve(body.size() + secret.size() + 1);
-  material.append(secret);
-  material.push_back('|');
-  material.append(body);
-  const auto* p = reinterpret_cast<const uint8_t*>(material.data());
-  return plna::crypto::Sha512Hex(std::span<const uint8_t>(p, material.size()));
+std::string HmacHex(std::string_view body, std::string_view secret) {
+  return plna::crypto::HmacSha512Hex(secret, body);
 }
 
-}  // namespace
+}
+
+std::string DefaultIpcSecret() {
+  if (const char* env = std::getenv("PLNA_IPC_SECRET")) {
+    if (*env) return env;
+  }
+  return "plna-dev-secret";
+}
 
 std::string MintToken(const CapabilityToken& claims, std::string_view secret) {
   json j;
@@ -33,13 +34,10 @@ std::string MintToken(const CapabilityToken& claims, std::string_view secret) {
   j["expires_unix"] = claims.expires_unix;
   j["audience"] = claims.audience;
   const std::string body = j.dump();
-  const std::string mac = HmacLike(body, secret);
-  // Use '.' only as final separator — package ids contain dots.
-  return body + "." + mac;
+  return body + "." + HmacHex(body, secret);
 }
 
-bool VerifyToken(std::string_view token,
-                 std::string_view secret,
+bool VerifyToken(std::string_view token, std::string_view secret,
                  CapabilityToken& out_claims) {
   const auto dot = token.rfind('.');
   if (dot == std::string_view::npos || dot == 0 || dot + 1 >= token.size()) {
@@ -47,15 +45,21 @@ bool VerifyToken(std::string_view token,
   }
   const auto body = token.substr(0, dot);
   const auto mac = token.substr(dot + 1);
-  if (HmacLike(body, secret) != mac) {
+  const auto expect = HmacHex(body, secret);
+  if (!plna::crypto::SecureEqual(expect, mac)) {
     return false;
   }
-  json j = json::parse(std::string(body));
-  out_claims.id = j.at("id").get<std::string>();
-  out_claims.package = j.at("package").get<std::string>();
-  out_claims.permissions = j.at("permissions").get<std::vector<std::string>>();
-  out_claims.expires_unix = j.at("expires_unix").get<std::uint64_t>();
-  out_claims.audience = j.value("audience", "");
+  try {
+    json j = json::parse(std::string(body));
+    out_claims.id = j.at("id").get<std::string>();
+    out_claims.package = j.at("package").get<std::string>();
+    out_claims.permissions =
+        j.at("permissions").get<std::vector<std::string>>();
+    out_claims.expires_unix = j.at("expires_unix").get<std::uint64_t>();
+    out_claims.audience = j.value("audience", "");
+  } catch (...) {
+    return false;
+  }
 
   const auto now = static_cast<std::uint64_t>(
       std::chrono::duration_cast<std::chrono::seconds>(
@@ -66,11 +70,106 @@ bool VerifyToken(std::string_view token,
 
 bool TokenAllows(const CapabilityToken& tok, std::string_view permission) {
   for (const auto& p : tok.permissions) {
-    if (p == permission) {
-      return true;
-    }
+    if (p == permission) return true;
   }
   return false;
 }
 
-}  // namespace plna::ipc
+bool AudienceAllows(std::string_view audience, std::string_view service) {
+  if (audience.empty()) return false;
+  if (audience == service) return true;
+  if (audience == "plna.service.*" &&
+      service.rfind("plna.service.", 0) == 0) {
+    return true;
+  }
+  return false;
+}
+
+std::optional<std::string> RequiredPermission(std::string_view service,
+                                              std::string_view method) {
+  // Key: "service\0method" via string concat with '\n' separator.
+  static const std::unordered_map<std::string, std::string> kMap = {
+      {"plna.service.datad/v1\nensure_schema", "plna.permission.DATA_WRITE"},
+      {"plna.service.datad/v1\nexec", "plna.permission.DATA_WRITE"},
+      {"plna.service.datad/v1\nquery", "plna.permission.DATA_READ"},
+      {"plna.service.notifd/v1\npost", "plna.permission.NOTIFY"},
+      {"plna.service.notifd/v1\nstatus", "plna.permission.NOTIFY"},
+      {"plna.service.netd/v1\nstatus", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nresolve", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nhttp_get", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nifaces", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nwifi_status", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nwifi_list_trusted", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nwifi_connect_trusted", "plna.permission.NETWORK"},
+      {"plna.service.netd/v1\nwifi_failover", "plna.permission.NETWORK"},
+      {"plna.service.camerad/v1\nstatus", "plna.permission.CAMERA"},
+      {"plna.service.camerad/v1\nlist_devices", "plna.permission.CAMERA"},
+      {"plna.service.camerad/v1\ncapture_still", "plna.permission.CAMERA"},
+      {"plna.service.voiced/v1\nstatus", "plna.permission.VOICE_LISTEN"},
+      {"plna.service.voiced/v1\nlisten_start", "plna.permission.VOICE_LISTEN"},
+      {"plna.service.voiced/v1\nlisten_stop", "plna.permission.VOICE_LISTEN"},
+      {"plna.service.voiced/v1\npush_intent", "plna.permission.VOICE_LISTEN"},
+      {"plna.service.voiced/v1\nlast_intent", "plna.permission.VOICE_LISTEN"},
+      {"plna.service.bled/v1\nstatus", "plna.permission.BLUETOOTH_SCAN"},
+      {"plna.service.bled/v1\nscan_start", "plna.permission.BLUETOOTH_SCAN"},
+      {"plna.service.bled/v1\nscan_stop", "plna.permission.BLUETOOTH_SCAN"},
+      {"plna.service.bled/v1\nlist_beacons", "plna.permission.BLUETOOTH_SCAN"},
+      {"plna.service.bled/v1\nnearest", "plna.permission.BLUETOOTH_SCAN"},
+      {"plna.service.mqttd/v1\nstatus", "plna.permission.IOT_MQTT"},
+      {"plna.service.mqttd/v1\nlist_allow", "plna.permission.IOT_MQTT"},
+      {"plna.service.mqttd/v1\npublish", "plna.permission.IOT_MQTT"},
+      {"plna.service.mqttd/v1\nsimulate_telemetry", "plna.permission.IOT_MQTT"},
+      {"plna.service.mqttd/v1\npoll", "plna.permission.IOT_MQTT"},
+      {"plna.service.mqttd/v1\nprobe_broker", "plna.permission.IOT_MQTT"},
+      {"plna.service.gpiod/v1\nstatus", "plna.permission.GPIO_CONTROL"},
+      {"plna.service.gpiod/v1\nlist_pins", "plna.permission.GPIO_CONTROL"},
+      {"plna.service.gpiod/v1\nset_pin", "plna.permission.GPIO_CONTROL"},
+      {"plna.service.gpiod/v1\nget_pin", "plna.permission.GPIO_CONTROL"},
+      {"plna.service.usbd/v1\nstatus", "plna.permission.USB_PERIPHERAL"},
+      {"plna.service.usbd/v1\nlist_devices", "plna.permission.USB_PERIPHERAL"},
+      {"plna.service.usbd/v1\nread_scale", "plna.permission.USB_PERIPHERAL"},
+      {"plna.service.powerd/v1\nstatus", "plna.permission.POWER_READ"},
+      {"plna.service.powerd/v1\nbattery", "plna.permission.POWER_READ"},
+      {"plna.service.powerd/v1\nset_saver", "plna.permission.POWER_HINT"},
+      {"plna.service.locd/v1\nstatus", "plna.permission.LOCATION"},
+      {"plna.service.locd/v1\nfix", "plna.permission.LOCATION"},
+      {"plna.service.audiod/v1\nstatus", "plna.permission.AUDIO_PLAY"},
+      {"plna.service.audiod/v1\nplay_tone", "plna.permission.AUDIO_PLAY"},
+      {"plna.service.inputd/v1\nstatus", "plna.permission.DATA_READ"},
+      {"plna.service.inputd/v1\nget_calib", "plna.permission.DATA_READ"},
+      {"plna.service.inputd/v1\nlist_nodes", "plna.permission.DATA_READ"},
+      {"plna.service.updated/v1\nstatus", "plna.permission.SYSTEM_UPDATE"},
+      {"plna.service.updated/v1\ninspect_payload",
+       "plna.permission.SYSTEM_UPDATE"},
+      {"plna.service.updated/v1\nstage", "plna.permission.SYSTEM_UPDATE"},
+      {"plna.service.updated/v1\nabort", "plna.permission.SYSTEM_UPDATE"},
+  };
+  const std::string key = std::string(service) + "\n" + std::string(method);
+  const auto it = kMap.find(key);
+  if (it == kMap.end()) return std::nullopt;
+  return it->second;
+}
+
+std::string MintBackendGateway(std::string_view id, std::string_view package,
+                               std::string_view method,
+                               std::string_view secret) {
+  std::string material;
+  material.reserve(id.size() + package.size() + method.size() + 16);
+  material.append("plna-gw|");
+  material.append(id);
+  material.push_back('|');
+  material.append(package);
+  material.push_back('|');
+  material.append(method);
+  return HmacHex(material, secret);
+}
+
+bool VerifyBackendGateway(std::string_view id, std::string_view package,
+                          std::string_view method, std::string_view gateway,
+                          std::string_view secret) {
+  if (gateway.empty()) return false;
+  const auto expect = MintBackendGateway(id, package, method, secret);
+  return plna::crypto::SecureEqual(expect, gateway);
+}
+
+}

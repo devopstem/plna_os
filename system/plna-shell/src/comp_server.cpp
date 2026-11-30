@@ -383,7 +383,7 @@ void ClientCreated(struct wl_listener*, void* data) {
   wl_client_set_user_data(client, cs, DestroyClientData);
 }
 
-}  // namespace
+}
 
 struct NestedCompositor::Impl {
   wl_display* display = nullptr;
@@ -477,4 +477,4 @@ std::vector<NestedSurfaceView> NestedCompositor::SnapshotViews() const {
   return out;
 }
 
-}  // namespace plna::shell
+}

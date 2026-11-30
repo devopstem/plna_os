@@ -52,7 +52,7 @@ EVP_PKEY* PkeyFromPub(std::span<const uint8_t> pub32) {
   return pkey;
 }
 
-}  // namespace
+} 
 
 Ed25519KeyPair GenerateEd25519KeyPair() {
   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
@@ -161,4 +161,4 @@ bool VerifyFileDetached(std::string_view file_path,
   return VerifyEd25519(data, sig, public_key32);
 }
 
-}  // namespace plna::crypto
+}

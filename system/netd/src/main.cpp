@@ -4,6 +4,7 @@
 #include <unistd.h>
 
 #include <csignal>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -18,6 +19,7 @@
 #include "plna/crypto/base64.hpp"
 #include "plna/hal/sysfs.hpp"
 #include "plna/ipc/frame.hpp"
+#include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -73,19 +75,95 @@ void SaveWifiProfiles(const fs::path& root) {
   out << j.dump(2) << "\n";
 }
 
-// Deny obvious local/metadata targets for host scaffold policy.
-bool HostAllowed(const std::string& host) {
-  if (host.empty()) return false;
-  if (host == "localhost" || host == "127.0.0.1" || host == "::1") return false;
-  if (host.rfind("169.254.", 0) == 0) return false;
-  if (host.rfind("10.", 0) == 0) return false;
-  if (host.rfind("192.168.", 0) == 0) return false;
-  if (host.rfind("metadata.", 0) == 0) return false;
+std::string LowerAscii(std::string s) {
+  for (char& c : s) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return s;
+}
+
+bool HostNameBlocked(const std::string& host) {
+  if (host.empty()) return true;
+  const auto h = LowerAscii(host);
+  if (h == "localhost" || h == "metadata" || h.rfind("metadata.", 0) == 0) {
+    return true;
+  }
+  return false;
+}
+
+bool Ipv4Blocked(std::uint32_t be) {
+  const std::uint32_t ip = ntohl(be);
+  const std::uint8_t a = static_cast<std::uint8_t>((ip >> 24) & 0xff);
+  const std::uint8_t b = static_cast<std::uint8_t>((ip >> 16) & 0xff);
+  if (a == 0) return true;                 // 0.0.0.0/8
+  if (a == 127) return true;               // loopback
+  if (a == 10) return true;                // 10/8
+  if (a == 169 && b == 254) return true;   // link-local / metadata
+  if (a == 192 && b == 168) return true;   // 192.168/16
+  if (a == 172 && b >= 16 && b <= 31) return true;
+  return false;
+}
+
+bool IpLiteralBlocked(const std::string& ip_in) {
+  if (ip_in.empty()) return true;
+  const auto ip = LowerAscii(ip_in);
+  in_addr a4{};
+  if (::inet_pton(AF_INET, ip.c_str(), &a4) == 1) {
+    return Ipv4Blocked(a4.s_addr);
+  }
+  in6_addr a6{};
+  if (::inet_pton(AF_INET6, ip.c_str(), &a6) == 1) {
+    // ULA fc00::/7 — not always available as IN6_IS_ADDR_UNIQUELOCAL.
+    if ((a6.s6_addr[0] & 0xfe) == 0xfc) return true;
+    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) ||
+        IN6_IS_ADDR_LINKLOCAL(&a6) || IN6_IS_ADDR_SITELOCAL(&a6) ||
+        IN6_IS_ADDR_MULTICAST(&a6)) {
+      return true;
+    }
+    if (IN6_IS_ADDR_V4MAPPED(&a6)) {
+      std::uint32_t v4 = 0;
+      std::memcpy(&v4, &a6.s6_addr[12], 4);
+      return Ipv4Blocked(v4);
+    }
+    return false;
+  }
+  // Not a parseable literal — leave hostname policy to HostNameBlocked.
+  return false;
+}
+
+bool SockAddrBlocked(const sockaddr* sa) {
+  if (sa->sa_family == AF_INET) {
+    const auto* in = reinterpret_cast<const sockaddr_in*>(sa);
+    return Ipv4Blocked(in->sin_addr.s_addr);
+  }
+  if (sa->sa_family == AF_INET6) {
+    const auto* in6 = reinterpret_cast<const sockaddr_in6*>(sa);
+    const auto& a6 = in6->sin6_addr;
+    if ((a6.s6_addr[0] & 0xfe) == 0xfc) return true;
+    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) ||
+        IN6_IS_ADDR_LINKLOCAL(&a6) || IN6_IS_ADDR_SITELOCAL(&a6) ||
+        IN6_IS_ADDR_MULTICAST(&a6)) {
+      return true;
+    }
+    if (IN6_IS_ADDR_V4MAPPED(&a6)) {
+      std::uint32_t v4 = 0;
+      std::memcpy(&v4, &a6.s6_addr[12], 4);
+      return Ipv4Blocked(v4);
+    }
+    return false;
+  }
+  return true;
+}
+
+bool PathSafe(const std::string& path) {
+  for (char c : path) {
+    if (c == '\r' || c == '\n' || c == '\0') return false;
+  }
   return true;
 }
 
 nlohmann::json ResolveHost(const std::string& host) {
-  if (!HostAllowed(host)) {
+  if (HostNameBlocked(host) || IpLiteralBlocked(host)) {
     throw std::runtime_error("host blocked by netd policy");
   }
   addrinfo hints{};
@@ -97,6 +175,7 @@ nlohmann::json ResolveHost(const std::string& host) {
     throw std::runtime_error(gai_strerror(rc));
   }
   nlohmann::json addrs = nlohmann::json::array();
+  bool any_ok = false;
   for (auto* p = res; p; p = p->ai_next) {
     char buf[INET6_ADDRSTRLEN] = {};
     void* addr = nullptr;
@@ -106,19 +185,28 @@ nlohmann::json ResolveHost(const std::string& host) {
       addr = &reinterpret_cast<sockaddr_in6*>(p->ai_addr)->sin6_addr;
     }
     if (!addr) continue;
-    if (::inet_ntop(p->ai_family, addr, buf, sizeof(buf))) {
-      addrs.push_back(buf);
+    if (!::inet_ntop(p->ai_family, addr, buf, sizeof(buf))) continue;
+    if (IpLiteralBlocked(buf) || SockAddrBlocked(p->ai_addr)) {
+      continue;  // skip blocked A/AAAA; do not return them to apps
     }
+    any_ok = true;
+    addrs.push_back(buf);
   }
   ::freeaddrinfo(res);
+  if (!any_ok) {
+    throw std::runtime_error("host resolves only to blocked addresses");
+  }
   return nlohmann::json{{"host", host}, {"addrs", addrs}};
 }
 
 // Minimal HTTP/1.1 GET — apps never open sockets themselves.
 nlohmann::json HttpGet(const std::string& host, const std::string& path,
                        int port, size_t max_bytes) {
-  if (!HostAllowed(host)) {
+  if (HostNameBlocked(host) || IpLiteralBlocked(host)) {
     throw std::runtime_error("host blocked by netd policy");
+  }
+  if (!PathSafe(path)) {
+    throw std::runtime_error("path blocked by netd policy");
   }
   addrinfo hints{};
   hints.ai_family = AF_UNSPEC;
@@ -130,6 +218,7 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
   }
   int fd = -1;
   for (auto* p = res; p; p = p->ai_next) {
+    if (SockAddrBlocked(p->ai_addr)) continue;
     fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
     if (fd < 0) continue;
     if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0) break;
@@ -137,7 +226,7 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
     fd = -1;
   }
   ::freeaddrinfo(res);
-  if (fd < 0) throw std::runtime_error("connect failed");
+  if (fd < 0) throw std::runtime_error("connect failed (no allowed address)");
 
   std::ostringstream req;
   req << "GET " << (path.empty() ? "/" : path) << " HTTP/1.1\r\n"
@@ -319,7 +408,16 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      resp = Handle(plna::ipc::ParseBackendRequest(raw), root);
+      auto req = plna::ipc::ParseBackendRequest(raw);
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                          req.gateway, secret)) {
+        resp.ok = false;
+        resp.id = req.id;
+        resp.error = "DENIED: backend gateway (call via ipcd)";
+      } else {
+        resp = Handle(req, root);
+      }
     } catch (const std::exception& ex) {
       resp.ok = false;
       resp.error = ex.what();
@@ -332,7 +430,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

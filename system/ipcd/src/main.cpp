@@ -55,7 +55,8 @@ std::string ServiceSocket(const fs::path& root, const std::string& service) {
 
 plna::ipc::Response ForwardToBackend(const fs::path& root,
                                      const plna::ipc::Request& req,
-                                     const plna::ipc::CapabilityToken& claims) {
+                                     const plna::ipc::CapabilityToken& claims,
+                                     std::string_view secret) {
   const auto sock = ServiceSocket(root, req.service);
   if (sock.empty()) {
     return plna::ipc::Response{
@@ -69,6 +70,8 @@ plna::ipc::Response ForwardToBackend(const fs::path& root,
       .id = req.id,
       .package = claims.package,
       .method = req.method,
+      .gateway = plna::ipc::MintBackendGateway(req.id, claims.package,
+                                               req.method, secret),
       .body = req.body,
   };
 
@@ -108,6 +111,7 @@ void HandleClient(int cfd, const fs::path& root, std::string_view secret) {
     resp.id = req.id;
 
     plna::ipc::CapabilityToken claims;
+    const auto required = plna::ipc::RequiredPermission(req.service, req.method);
     if (!plna::ipc::VerifyToken(req.token, secret, claims)) {
       resp.ok = false;
       resp.error = "DENIED: invalid or expired token";
@@ -117,20 +121,27 @@ void HandleClient(int cfd, const fs::path& root, std::string_view secret) {
     } else if (req.service.rfind("plna.service.", 0) != 0) {
       resp.ok = false;
       resp.error = "DENIED: service namespace";
-    } else if (req.need_perm.empty() ||
-               !plna::ipc::TokenAllows(claims, req.need_perm)) {
+    } else if (!plna::ipc::AudienceAllows(claims.audience, req.service)) {
       resp.ok = false;
-      resp.error = "DENIED: missing permission " + req.need_perm;
-    } else if (plna::harden::IsOemRestrictedPermission(req.need_perm)) {
-      // Token already has the perm (checked above). Still require it was
-      // intentionally minted — recorded for audit in scaffold logs.
+      resp.error = "DENIED: audience mismatch";
+    } else if (!required) {
+      resp.ok = false;
+      resp.error = "DENIED: unknown method " + req.service + "#" + req.method;
+    } else if (!req.need_perm.empty() && req.need_perm != *required) {
+      // Client may pass need_perm for clarity, but cannot under-claim.
+      resp.ok = false;
+      resp.error = "DENIED: need_perm must be " + *required;
+    } else if (!plna::ipc::TokenAllows(claims, *required)) {
+      resp.ok = false;
+      resp.error = "DENIED: missing permission " + *required;
+    } else if (plna::harden::IsOemRestrictedPermission(*required)) {
       std::cerr << "ipcd: OEM-restricted call package=" << claims.package
-                << " perm=" << req.need_perm << " svc=" << req.service
+                << " perm=" << *required << " svc=" << req.service
                 << std::endl;
-      resp = ForwardToBackend(root, req, claims);
+      resp = ForwardToBackend(root, req, claims, secret);
       resp.id = req.id;
     } else {
-      resp = ForwardToBackend(root, req, claims);
+      resp = ForwardToBackend(root, req, claims, secret);
       resp.id = req.id;
     }
   } catch (const std::exception& ex) {
@@ -144,12 +155,17 @@ void HandleClient(int cfd, const fs::path& root, std::string_view secret) {
 
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   for (size_t i = 0; i < args.size(); ++i) {
     if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
     else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
   }
+  if (secret == "plna-dev-secret") {
+    std::cerr << "ipcd: WARNING using default plna-dev-secret "
+                 "(set PLNA_IPC_SECRET for non-dev)\n";
+  }
 
+  fs::create_directories(root / "run" / "plna-app-ipc");
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = plna::ipc::DefaultIpcdSocket(root.string());
   const int lfd = plna::ipc::ListenUnix(sock);
@@ -214,7 +230,7 @@ int CmdCall(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

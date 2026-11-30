@@ -4,14 +4,14 @@
 |-------|-------|
 | **Status** | Accepted (Product Contract) |
 | **Date** | 2026-11-29 |
-| **Author** | Security by digopstem |
+| **Author** | Security by devopstem |
 | **Depends on** | [ADR-001](ADR-001-plna-os-architecture.md), [ADR-003](ADR-003-verified-boot-ab-images.md), [ADR-004](ADR-004-ui-stack-glass-wayland.md) |
 
 ---
 
 ## Context
 
-PLNA OS is **not** a general-purpose Linux desktop for programmers. It is a specialized OS for **digopstem ecosystems**:
+PLNA OS is **not** a general-purpose Linux desktop for programmers. It is a specialized OS for **devopstem ecosystems**:
 
 | Domain | Examples |
 |--------|----------|

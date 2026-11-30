@@ -11,6 +11,7 @@
 
 #include "plna/hal/sysfs.hpp"
 #include "plna/ipc/frame.hpp"
+#include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -121,7 +122,16 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      resp = Handle(plna::ipc::ParseBackendRequest(raw), root);
+      auto req = plna::ipc::ParseBackendRequest(raw);
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                          req.gateway, secret)) {
+        resp.ok = false;
+        resp.id = req.id;
+        resp.error = "DENIED: backend gateway (call via ipcd)";
+      } else {
+        resp = Handle(req, root);
+      }
     } catch (const std::exception& ex) {
       resp.ok = false;
       resp.error = ex.what();
@@ -134,7 +144,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2 || std::string(argv[1]) != "serve") {

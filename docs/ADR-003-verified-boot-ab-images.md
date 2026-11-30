@@ -4,7 +4,7 @@
 |-------|-------|
 | **Status** | Accepted |
 | **Date** | 2026-11-29 |
-| **Author** | Security by digopstem |
+| **Author** | Security by devopstem |
 | **Depends on** | [ADR-001](ADR-001-plna-os-architecture.md) |
 | **Related** | [ADR-004](ADR-004-ui-stack-glass-wayland.md), `schemas/flash.schema.json`, `tools/mkimage` |
 

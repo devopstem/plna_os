@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "plna/ipc/frame.hpp"
+#include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -58,21 +59,29 @@ int CmdServe(const std::vector<std::string>& args) {
     }
     try {
       auto req = plna::ipc::ParseBackendRequest(raw);
-      resp.id = req.id;
-      if (req.method != "post") {
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                              req.gateway, secret)) {
         resp.ok = false;
-        resp.error = "unknown method";
+        resp.id = req.id;
+        resp.error = "DENIED: backend gateway (call via ipcd)";
       } else {
-        const std::string title = req.body.value("title", "(no title)");
-        const std::string body = req.body.value("body", "");
-        {
-          std::ofstream out(log_path, std::ios::app);
-          out << req.package << " | " << title << " | " << body << "\n";
+        resp.id = req.id;
+        if (req.method != "post") {
+          resp.ok = false;
+          resp.error = "unknown method";
+        } else {
+          const std::string title = req.body.value("title", "(no title)");
+          const std::string body = req.body.value("body", "");
+          {
+            std::ofstream out(log_path, std::ios::app);
+            out << req.package << " | " << title << " | " << body << "\n";
+          }
+          std::cout << "notifd: [" << req.package << "] " << title << " — " << body
+                    << std::endl;
+          resp.ok = true;
+          resp.body = nlohmann::json{{"delivered", true}};
         }
-        std::cout << "notifd: [" << req.package << "] " << title << " — " << body
-                  << std::endl;
-        resp.ok = true;
-        resp.body = nlohmann::json{{"delivered", true}};
       }
     } catch (const std::exception& ex) {
       resp.ok = false;
@@ -87,7 +96,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

@@ -144,4 +144,4 @@ Result Client::UpdateStatus() {
               "plna.permission.SYSTEM_UPDATE");
 }
 
-}  // namespace plna::sdk
+}

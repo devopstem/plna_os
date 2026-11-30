@@ -18,6 +18,7 @@
 #include "plna/crypto/base64.hpp"
 #include "plna/hal/sysfs.hpp"
 #include "plna/ipc/frame.hpp"
+#include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -85,14 +86,17 @@ std::vector<uint8_t> MakeStillPng(const std::string& package, int w, int h) {
   cairo_rectangle(cr, 24, 140, w - 48, h - 180);
   cairo_fill(cr);
 
-  const auto tmp = fs::temp_directory_path() / "plna-camerad-still.png";
-  cairo_surface_write_to_png(surface, tmp.c_str());
+  // Encode in-memory — never write a world-shared /tmp path.
+  std::vector<uint8_t> bytes;
+  auto write_png = [](void* closure, const unsigned char* data,
+                      unsigned int length) -> cairo_status_t {
+    auto* out = static_cast<std::vector<uint8_t>*>(closure);
+    out->insert(out->end(), data, data + length);
+    return CAIRO_STATUS_SUCCESS;
+  };
+  cairo_surface_write_to_png_stream(surface, write_png, &bytes);
   cairo_destroy(cr);
   cairo_surface_destroy(surface);
-
-  std::ifstream in(tmp, std::ios::binary);
-  std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), {});
-  fs::remove(tmp);
   return bytes;
 }
 
@@ -127,8 +131,12 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       resp.ok = true;
       resp.body = {{"devices", devices}};
     } else if (req.method == "capture_still") {
-      const int w = req.body.value("width", 640);
-      const int h = req.body.value("height", 480);
+      int w = req.body.value("width", 640);
+      int h = req.body.value("height", 480);
+      if (w < 16) w = 16;
+      if (h < 16) h = 16;
+      if (w > 4096) w = 4096;
+      if (h > 4096) h = 4096;
       // Full V4L2 frame grab → PNG is next; mediated synthetic until then,
       // but we report real V4L2 presence via ProbeV4L2.
       auto png = MakeStillPng(req.package, w, h);
@@ -188,7 +196,16 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      resp = Handle(plna::ipc::ParseBackendRequest(raw));
+      auto req = plna::ipc::ParseBackendRequest(raw);
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                          req.gateway, secret)) {
+        resp.ok = false;
+        resp.id = req.id;
+        resp.error = "DENIED: backend gateway (call via ipcd)";
+      } else {
+        resp = Handle(req);
+      }
     } catch (const std::exception& ex) {
       resp.ok = false;
       resp.error = ex.what();
@@ -201,7 +218,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

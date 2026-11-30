@@ -30,7 +30,7 @@ void NeonLine(char c = '=') {
   std::cout << "\033[0m\n";
 }
 
-}  // namespace
+}
 
 int RunTtyHud(const std::string& root, const std::string& theme_name) {
   auto theme = LoadTheme(root, theme_name);
@@ -102,4 +102,4 @@ int RunTtyHud(const std::string& root, const std::string& theme_name) {
   return 0;
 }
 
-}  // namespace plna::shell
+}

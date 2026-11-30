@@ -43,8 +43,12 @@ inline bool IsSqlAllowed(std::string_view sql, std::string& reason) {
   }
 
   const auto u = Upper(trimmed);
-  const char* banned[] = {"ATTACH", "DETACH", "PRAGMA", "VACUUM", "REINDEX",
-                          "LOAD_EXTENSION", "INTO OUTFILE"};
+  const char* banned[] = {
+      "ATTACH",         "DETACH",         "PRAGMA",       "VACUUM",
+      "REINDEX",        "LOAD_EXTENSION", "INTO OUTFILE", "SQLITE_DBPAGE",
+      "SQLITE_DBPTR",   "SQLITE_SCHEMA",  "SQLITE_TEMP_", "SQLITE_MASTER",
+      "AS SELECT",
+  };
   for (const char* b : banned) {
     if (u.find(b) != std::string::npos) {
       reason = std::string("forbidden keyword: ") + b;
@@ -60,4 +64,22 @@ inline bool IsSqlAllowed(std::string_view sql, std::string& reason) {
   return true;
 }
 
-}  // namespace plna::datad
+// Same trim rules as IsSqlAllowed — keep Exec/Query checks consistent.
+inline std::string TrimSql(std::string_view sql) {
+  std::string trimmed;
+  trimmed.reserve(sql.size());
+  bool seen = false;
+  for (char c : sql) {
+    if (!seen && std::isspace(static_cast<unsigned char>(c))) continue;
+    seen = true;
+    trimmed.push_back(c);
+  }
+  while (!trimmed.empty() &&
+         std::isspace(static_cast<unsigned char>(trimmed.back()))) {
+    trimmed.pop_back();
+  }
+  if (!trimmed.empty() && trimmed.back() == ';') trimmed.pop_back();
+  return trimmed;
+}
+
+}

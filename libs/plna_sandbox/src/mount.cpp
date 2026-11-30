@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -15,24 +16,21 @@ namespace fs = std::filesystem;
 
 namespace {
 
-int ForkExec(const std::vector<std::string>& args) {
-  const pid_t pid = ::fork();
-  if (pid < 0) return -1;
-  if (pid == 0) {
-    std::vector<char*> argv;
-    argv.reserve(args.size() + 1);
-    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
-    argv.push_back(nullptr);
-    ::execv(argv[0], argv.data());
-    _exit(127);
+bool PathIsMountpoint(std::string_view mountpoint) {
+  std::ifstream in("/proc/self/mountinfo");
+  if (!in) return false;
+  const std::string needle = " " + std::string(mountpoint) + " ";
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.find(needle) != std::string::npos) return true;
   }
-  int status = 0;
-  if (::waitpid(pid, &status, 0) < 0) return -1;
-  if (WIFEXITED(status)) return WEXITSTATUS(status);
-  return -1;
+  // Also accept non-empty dir as weak signal for FUSE that remounts oddly.
+  std::error_code ec;
+  if (!fs::is_empty(mountpoint, ec) && !ec) return true;
+  return false;
 }
 
-}  // namespace
+}
 
 bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
                      std::string_view squashfuse_bin, std::string& error) {
@@ -46,17 +44,50 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
     return false;
   }
 
-  const int rc = ForkExec({std::string(squashfuse_bin), std::string(image),
-                           std::string(mountpoint)});
-  if (rc != 0) {
-    error = "squashfuse mount failed (code " + std::to_string(rc) + ")";
+  const pid_t pid = ::fork();
+  if (pid < 0) {
+    error = "fork failed for squashfuse";
     return false;
   }
-  for (int i = 0; i < 50; ++i) {
-    if (!fs::is_empty(mountpoint)) return true;
+  if (pid == 0) {
+    // -f keeps fuse in foreground in the child; parent does not wait forever.
+    // Prefer daemonizing default: exec without -f so child usually exits after
+    // daemonize. If it stays foreground, parent times out via poll below.
+    std::vector<char*> argv;
+    std::string bin{squashfuse_bin};
+    std::string img{image};
+    std::string mnt{mountpoint};
+    argv.push_back(bin.data());
+    argv.push_back(img.data());
+    argv.push_back(mnt.data());
+    argv.push_back(nullptr);
+    ::execv(argv[0], argv.data());
+    _exit(127);
+  }
+
+  // Poll for mount readiness; do not block forever on a foreground FUSE.
+  for (int i = 0; i < 100; ++i) {
+    int status = 0;
+    const pid_t w = ::waitpid(pid, &status, WNOHANG);
+    if (w == pid) {
+      if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
+        error = "squashfuse exited " + std::to_string(WEXITSTATUS(status));
+        return false;
+      }
+      // Child exited 0 (daemonized) — still need mount visible.
+    } else if (w < 0 && errno != ECHILD) {
+      error = std::string("waitpid: ") + std::strerror(errno);
+      return false;
+    }
+    if (PathIsMountpoint(mountpoint)) return true;
     ::usleep(20000);
   }
-  return true;
+
+  // Timed out with empty mount — fail closed (do not pretend success).
+  int status = 0;
+  ::waitpid(pid, &status, WNOHANG);
+  error = "squashfuse mount not ready (timeout)";
+  return false;
 }
 
 bool UnmountFuse(std::string_view mountpoint, std::string& error) {
@@ -65,7 +96,20 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error) {
                                          "/usr/bin/fusermount", "/bin/fusermount"};
   for (const auto& bin : bins) {
     if (!fs::exists(bin)) continue;
-    if (ForkExec({bin, "-u", std::string(mountpoint)}) == 0) return true;
+    const pid_t pid = ::fork();
+    if (pid < 0) continue;
+    if (pid == 0) {
+      std::string b{bin};
+      std::string m{mountpoint};
+      char* argv[] = {b.data(), const_cast<char*>("-u"), m.data(), nullptr};
+      ::execv(argv[0], argv);
+      _exit(127);
+    }
+    int status = 0;
+    if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
+        WEXITSTATUS(status) == 0) {
+      return true;
+    }
   }
   error = "fusermount failed";
   return false;
@@ -95,4 +139,4 @@ bool SetupAppMounts(std::string_view package_root, std::string_view data_dir,
   return true;
 }
 
-}  // namespace plna::sandbox
+}

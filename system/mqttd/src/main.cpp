@@ -15,6 +15,7 @@
 #include <vector>
 
 #include "plna/ipc/frame.hpp"
+#include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -46,6 +47,14 @@ void SeedAllowList() {
 
 nlohmann::json ProbeLocalBroker(const std::string& host, int port) {
   nlohmann::json j{{"host", host}, {"port", port}, {"reachable", false}};
+  // Fail closed: only literal loopback; never leave sin_addr as 0.0.0.0.
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_port = htons(static_cast<uint16_t>(port));
+  if (host != "127.0.0.1" && host != "localhost") {
+    return j;
+  }
+  if (::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1) return j;
   const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return j;
   timeval tv{};
@@ -53,10 +62,6 @@ nlohmann::json ProbeLocalBroker(const std::string& host, int port) {
   tv.tv_usec = 300000;
   ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
   ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-  sockaddr_in addr{};
-  addr.sin_family = AF_INET;
-  addr.sin_port = htons(static_cast<uint16_t>(port));
-  ::inet_pton(AF_INET, host.c_str(), &addr.sin_addr);
   if (::connect(fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
     j["reachable"] = true;
   }
@@ -96,10 +101,19 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
             "probe_broker"}},
       };
     } else if (req.method == "probe_broker") {
+      // Localhost-only: no arbitrary TCP probe (SSRF sibling).
       const auto host = req.body.value("host", "127.0.0.1");
       const int port = req.body.value("port", 1883);
-      resp.ok = true;
-      resp.body = ProbeLocalBroker(host, port);
+      if (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+        resp.ok = false;
+        resp.error = "probe_broker host must be localhost";
+      } else if (port < 1 || port > 65535) {
+        resp.ok = false;
+        resp.error = "invalid port";
+      } else {
+        resp.ok = true;
+        resp.body = ProbeLocalBroker(host, port);
+      }
     } else if (req.method == "list_allow") {
       std::lock_guard lock(g_mqtt.mu);
       nlohmann::json arr = nlohmann::json::array();
@@ -135,11 +149,17 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       // Pretend an ESP32 reported state (tests / demo).
       const std::string topic =
           req.body.value("topic", "plna/club/lights/room1/state");
+      if (!TopicAllowed(topic)) {
+        resp.ok = false;
+        resp.error = "topic not on allow-list";
+        return resp;
+      }
       nlohmann::json msg = {
           {"topic", topic},
           {"payload", req.body.value("payload",
                                      nlohmann::json{{"on", true}, {"bri", 80}})},
           {"source", "esp32-sim"},
+          {"package", req.package},
       };
       std::lock_guard lock(g_mqtt.mu);
       g_mqtt.inbox.push_front(msg);
@@ -149,7 +169,11 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
     } else if (req.method == "poll") {
       std::lock_guard lock(g_mqtt.mu);
       nlohmann::json msgs = nlohmann::json::array();
-      for (const auto& m : g_mqtt.inbox) msgs.push_back(m);
+      for (const auto& m : g_mqtt.inbox) {
+        const auto pkg = m.value("package", "");
+        // Package-scoped inbox: only own messages (sims must set package).
+        if (pkg == req.package) msgs.push_back(m);
+      }
       resp.ok = true;
       resp.body = {{"messages", msgs}};
     } else {
@@ -196,7 +220,16 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      resp = Handle(plna::ipc::ParseBackendRequest(raw), log_path);
+      auto req = plna::ipc::ParseBackendRequest(raw);
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                          req.gateway, secret)) {
+        resp.ok = false;
+        resp.id = req.id;
+        resp.error = "DENIED: backend gateway (call via ipcd)";
+      } else {
+        resp = Handle(req, log_path);
+      }
     } catch (const std::exception& ex) {
       resp.ok = false;
       resp.error = ex.what();
@@ -209,7 +242,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

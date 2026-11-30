@@ -30,4 +30,4 @@ bool TpmUnseal(const std::string& root, const std::string& name,
 
 std::string TpmModeName(TpmMode m);
 
-}  // namespace plna::harden
+}

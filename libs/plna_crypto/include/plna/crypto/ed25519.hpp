@@ -38,4 +38,4 @@ bool VerifyFileDetached(std::string_view file_path,
                         std::string_view sig_path,
                         std::span<const uint8_t> public_key32);
 
-}  // namespace plna::crypto
+}

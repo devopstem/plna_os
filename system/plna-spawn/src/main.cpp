@@ -111,7 +111,7 @@ std::string MintFromManifest(const std::string& package,
   return plna::ipc::MintToken(claims, secret);
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   fs::path root = "sysroot";
@@ -122,7 +122,7 @@ int main(int argc, char** argv) {
   bool pid_ns = true;
   std::string squashfuse_bin;
   std::string token;
-  std::string secret = "plna-dev-secret";
+  std::string secret = plna::ipc::DefaultIpcSecret();
   std::vector<std::string> cmd;
 
   for (int i = 1; i < argc; ++i) {
@@ -200,8 +200,15 @@ int main(int argc, char** argv) {
     req.enable_namespaces = namespaces;
     req.enable_pid_ns = pid_ns;
 
-    if (IsOverrideCommand(cmd)) {
+    const bool allow_override =
+        std::getenv("PLNA_ALLOW_SPAWN_OVERRIDE") != nullptr;
+    if (IsOverrideCommand(cmd) && allow_override) {
       req.argv = cmd;
+    } else if (IsOverrideCommand(cmd) && !allow_override) {
+      // Demo used to exec host binaries with a package token — gated now.
+      std::cerr << "plna-spawn: refusing host exec override "
+                   "(set PLNA_ALLOW_SPAWN_OVERRIDE=1 for scaffold demos)\n";
+      return 2;
     } else {
       std::vector<std::string> args;
       args.push_back(ResolveEntry(package_root, req.manifest.entry));
@@ -216,6 +223,35 @@ int main(int argc, char** argv) {
     // Mint capability from installed manifest.permissions unless --token.
     if (token.empty()) {
       token = MintFromManifest(package, req.manifest, secret);
+    } else {
+      plna::ipc::CapabilityToken claims;
+      if (!plna::ipc::VerifyToken(token, secret, claims)) {
+        std::cerr << "plna-spawn: --token invalid or expired\n";
+        return 1;
+      }
+      if (claims.package != package) {
+        std::cerr << "plna-spawn: --token package mismatch (token="
+                  << claims.package << " spawn=" << package << ")\n";
+        return 1;
+      }
+      // Token perms must be ⊆ manifest (no privilege escalation via --token).
+      for (const auto& p : claims.permissions) {
+        bool allowed = false;
+        for (const auto& m : req.manifest.permissions) {
+          if (m == p) {
+            allowed = true;
+            break;
+          }
+        }
+        if (!allowed) {
+          std::cerr << "plna-spawn: --token has undeclared perm " << p << "\n";
+          return 1;
+        }
+        if (plna::harden::IsOemRestrictedPermission(p)) {
+          std::cerr << "plna-spawn: --token OEM perm refused: " << p << "\n";
+          return 1;
+        }
+      }
     }
 
     req.env = {

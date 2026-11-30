@@ -20,7 +20,9 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
   std::vector<PathRule> rules;
   rules.push_back({req.package_root, "ro"});
   rules.push_back({req.data_dir, "rw"});
-  rules.push_back({req.root + "/run/plna-ipc", "rw"});
+  // Apps may talk ONLY to the app-facing ipcd dir — broker socks live under
+  // run/plna-ipc/ and are intentionally not in the Landlock allow-list.
+  rules.push_back({req.root + "/run/plna-app-ipc", "ro"});
   rules.push_back({req.root + "/plna/themes", "ro"});
   rules.push_back({req.root + "/system/lib", "ro"});
   rules.push_back({"/lib", "ro"});
@@ -34,14 +36,33 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
   rules.push_back({"/dev/urandom", "ro"});
   rules.push_back({"/tmp", "rw"});
 
+  const fs::path root_abs = fs::weakly_canonical(req.root);
   for (const auto& r : req.manifest.filesystem_rules) {
     if (r.access == "none") continue;
     std::string path = r.path;
-    if (!path.empty() && path[0] == '/') {
-      const fs::path candidate = fs::path(req.root) / path.substr(1);
-      if (fs::exists(candidate)) path = candidate.string();
+    if (path.empty()) continue;
+    if (path.find("..") != std::string::npos) {
+      std::cerr << "plna-spawn: rejecting filesystem_rules path with ..: "
+                << path << "\n";
+      continue;
     }
-    rules.push_back({path, r.access});
+    fs::path candidate;
+    if (path[0] == '/') {
+      candidate = fs::path(req.root) / path.substr(1);
+    } else {
+      candidate = fs::path(req.root) / path;
+    }
+    std::error_code ec;
+    const fs::path canon = fs::weakly_canonical(candidate, ec);
+    if (ec) continue;
+    const auto root_s = root_abs.string();
+    const auto can_s = canon.string();
+    if (can_s.rfind(root_s, 0) != 0) {
+      std::cerr << "plna-spawn: rejecting path outside sysroot: " << can_s
+                << "\n";
+      continue;
+    }
+    rules.push_back({can_s, r.access});
   }
   return rules;
 }
@@ -137,4 +158,4 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
   return out;
 }
 
-}  // namespace plna::sandbox
+}

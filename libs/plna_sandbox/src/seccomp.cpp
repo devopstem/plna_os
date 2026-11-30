@@ -48,7 +48,7 @@ bool InstallFilter(std::vector<sock_filter>& prog, std::string& error) {
   return true;
 }
 
-}  // namespace
+}  
 
 bool ApplySeccompProfile(std::string_view profile, std::string& error) {
   if (profile != "PLNA_STRICT" && profile != "strict") {
@@ -147,4 +147,4 @@ bool ApplySeccompProfile(std::string_view profile, std::string& error) {
   return InstallFilter(f, error);
 }
 
-}  // namespace plna::sandbox
+}

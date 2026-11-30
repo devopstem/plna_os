@@ -13,4 +13,4 @@ bool IsOemRestrictedPermission(std::string_view perm);
 std::string CheckMintPermissions(const std::vector<std::string>& perms,
                                  bool oem_allow);
 
-}  // namespace plna::harden
+}

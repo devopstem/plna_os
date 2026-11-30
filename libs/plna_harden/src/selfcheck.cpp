@@ -20,7 +20,7 @@ bool FileNonEmpty(const fs::path& p) {
   return fs::is_regular_file(p, ec) && fs::file_size(p, ec) > 0;
 }
 
-}  // namespace
+}
 
 SelfCheckReport RunSelfCheck(const std::string& root, bool require_assets) {
   SelfCheckReport report;
@@ -33,9 +33,11 @@ SelfCheckReport RunSelfCheck(const std::string& root, bool require_assets) {
 
   // 2) Hierarchy
   const bool hier = fs::is_directory(r / "run" / "plna-ipc") &&
-                    fs::is_directory(r / "data" / "system");
-  report.items.push_back(
-      Item("hierarchy", hier, hier ? "run/plna-ipc + data/system" : "missing dirs"));
+      fs::is_directory(r / "run" / "plna-app-ipc") &&
+      fs::is_directory(r / "data" / "system");
+  report.items.push_back(Item(
+      "hierarchy", hier,
+      hier ? "run/plna-ipc + plna-app-ipc + data/system" : "missing dirs"));
 
   // 3) Theme / platform assets present
   const bool theme =
@@ -105,4 +107,4 @@ SelfCheckReport RunSelfCheck(const std::string& root, bool require_assets) {
   return report;
 }
 
-}  // namespace plna::harden
+}

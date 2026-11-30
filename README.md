@@ -1,6 +1,6 @@
 # PLNA OS
 
-Security by digopstem — specialized OS for **retail**, **smart home**, and **Game Club** (not a general Linux desktop).
+Security by devopstem — specialized OS for **retail**, **smart home**, and **Game Club** (not a general Linux desktop).
 
 ## Architecture docs
 

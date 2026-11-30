@@ -60,6 +60,7 @@ BackendRequest ParseBackendRequest(const std::string& raw) {
   r.id = j.value("id", "");
   r.package = j.at("package").get<std::string>();
   r.method = j.at("method").get<std::string>();
+  r.gateway = j.value("gateway", "");
   r.body = j.value("body", nlohmann::json::object());
   return r;
 }
@@ -70,9 +71,10 @@ std::string SerializeBackendRequest(const BackendRequest& r) {
       {"id", r.id},
       {"package", r.package},
       {"method", r.method},
+      {"gateway", r.gateway},
       {"body", r.body},
   };
   return j.dump();
 }
 
-}  // namespace plna::ipc
+}

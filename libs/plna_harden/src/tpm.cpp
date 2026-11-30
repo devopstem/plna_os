@@ -52,7 +52,7 @@ std::vector<std::uint8_t> LoadOrCreateStubKey(const std::string& root,
   return key;
 }
 
-}  // namespace
+}
 
 std::string TpmModeName(TpmMode m) {
   switch (m) {
@@ -208,4 +208,4 @@ bool TpmUnseal(const std::string& root, const std::string& name,
   return ok;
 }
 
-}  // namespace plna::harden
+}

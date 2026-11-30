@@ -1,3 +1,7 @@
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -149,12 +153,36 @@ int CmdInstall(const std::vector<std::string>& args) {
   const auto rootfs = apps_mount / "rootfs";
   fs::remove_all(rootfs);
   fs::create_directories(rootfs);
-  const std::string extract_cmd =
-      "unsquashfs -f -d " + rootfs.string() + " " + image_dst.string() +
-      " >/dev/null";
-  if (std::system(extract_cmd.c_str()) != 0) {
-    std::cerr << "error: unsquashfs failed\n";
-    return 1;
+  {
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+      std::cerr << "error: fork for unsquashfs failed\n";
+      return 1;
+    }
+    if (pid == 0) {
+      std::string out = rootfs.string();
+      std::string img = image_dst.string();
+      // Avoid shell metacharacters — exec argv only.
+      int fd = ::open("/dev/null", O_WRONLY | O_CLOEXEC);
+      if (fd >= 0) {
+        ::dup2(fd, STDOUT_FILENO);
+        ::dup2(fd, STDERR_FILENO);
+        ::close(fd);
+      }
+      char* argv[] = {const_cast<char*>("unsquashfs"),
+                      const_cast<char*>("-f"),
+                      const_cast<char*>("-d"),
+                      out.data(),
+                      img.data(),
+                      nullptr};
+      ::execvp(argv[0], argv);
+      _exit(127);
+    }
+    int st = 0;
+    if (::waitpid(pid, &st, 0) < 0 || !WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+      std::cerr << "error: unsquashfs failed\n";
+      return 1;
+    }
   }
 
   std::ofstream marker(apps_mount / ".plna_image");
@@ -206,7 +234,7 @@ int CmdList(const std::vector<std::string>& args) {
   return 0;
 }
 
-}  // namespace
+}
 
 int main(int argc, char** argv) {
   if (argc < 2) {

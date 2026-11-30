@@ -19,4 +19,4 @@ class Client {
 
 std::string DefaultIpcdSocket(std::string_view root);
 
-}  // namespace plna::ipc
+}

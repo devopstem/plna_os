@@ -16,4 +16,4 @@ bool ApplyLandlock(const std::vector<PathRule>& rules, std::string& error);
 
 bool LandlockSupported();
 
-}  // namespace plna::sandbox
+}

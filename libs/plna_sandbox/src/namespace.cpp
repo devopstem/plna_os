@@ -35,7 +35,7 @@ bool MapIds() {
   return true;
 }
 
-}  // namespace
+}
 
 bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error) {
   int flags = 0;
@@ -56,4 +56,4 @@ bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error) {
   return true;
 }
 
-}  // namespace plna::sandbox
+}

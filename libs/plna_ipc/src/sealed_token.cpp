@@ -77,4 +77,4 @@ bool ReadSealedTokenMemfd(int fd, std::string& out, std::string& error) {
   return true;
 }
 
-}  // namespace plna::ipc
+}

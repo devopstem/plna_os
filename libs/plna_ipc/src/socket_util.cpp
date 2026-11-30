@@ -1,6 +1,7 @@
 #include "plna/ipc/socket_util.hpp"
 
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -31,6 +32,8 @@ int ListenUnix(std::string_view path) {
     ::close(fd);
     return -1;
   }
+  // Same-UID host scaffold: deny other users from connecting to brokers.
+  ::chmod(p.c_str(), 0600);
   if (::listen(fd, 16) != 0) {
     ::close(fd);
     return -1;
@@ -62,4 +65,4 @@ void CloseFd(int fd) {
   if (fd >= 0) ::close(fd);
 }
 
-}  // namespace plna::ipc
+}

@@ -21,4 +21,4 @@ struct SelfCheckReport {
 SelfCheckReport RunSelfCheck(const std::string& root,
                              bool require_assets = false);
 
-}  // namespace plna::harden
+}

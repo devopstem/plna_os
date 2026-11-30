@@ -105,7 +105,7 @@ struct App {
 
 void PrintHelp() {
   std::cout
-      << "planogram — PLNA Planogram (Security by digopstem/devopstem)\n"
+      << "planogram — PLNA Planogram (Security by devopstem)\n"
       << "\n"
       << "Usage: planogram [options]\n"
       << "\n"
@@ -475,7 +475,7 @@ void Paint(App& a) {
   cairo_set_font_size(cr, tall ? 15.0 : 12.0);
   cairo_set_source_rgb(cr, 0.72, 0.90, 0.74);
   cairo_move_to(cr, margin, tall ? 96.0 : 50.0);
-  cairo_show_text(cr, "Security by digopstem/devopstem  ·  glass_neon");
+  cairo_show_text(cr, "Security by devopstem  ·  glass_neon");
 
   double y = tall ? 118.0 : 62.0;
   if (tall) {
@@ -688,7 +688,7 @@ int RunUi(const PlanogramView& view, int seconds) {
 
   const auto deadline =
       std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-  bool timed_out = false;
+  [[maybe_unused]] bool timed_out = false;
   bool failed = false;
 
   while (app.running && !failed) {
@@ -738,7 +738,7 @@ int RunUi(const PlanogramView& view, int seconds) {
     }
   }
 
-  const int rc = (failed && app.running && !timed_out && !app.configured) ? 1 : 0;
+  const int rc = failed ? 1 : 0;
   DestroyApp(app);
   return rc;
 }

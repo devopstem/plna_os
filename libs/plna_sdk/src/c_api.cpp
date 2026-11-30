@@ -207,4 +207,4 @@ int plna_client_audio_play_tone(plna_client* client, int hz, char* err,
   return OkStatus(client->impl.AudioPlayTone(tone), err, err_len);
 }
 
-}  // extern "C"
+}

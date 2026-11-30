@@ -14,4 +14,4 @@ struct NamespaceConfig {
 // Returns false on failure (error filled).
 bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error);
 
-}  // namespace plna::sandbox
+}

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://plna.os/schemas/capabilities.catalog.json",
   "title": "PLNA Ecosystem Capabilities Catalog",
-  "description": "Security by digopstem — retail / smart home / Game Club. Apps never touch HAL raw.",
+  "description": "Security by devopstem — retail / smart home / Game Club. Apps never touch HAL raw.",
   "plna_catalog_format": 1,
   "domains": ["retail", "smart_home", "game_club"],
   "layers": [
