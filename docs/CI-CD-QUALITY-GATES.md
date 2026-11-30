@@ -49,6 +49,15 @@ In SonarCloud: *Project → Quality Gates → Create* (or set as default for the
 Set New Code definition to **Reference branch: `main`** (or previous version).  
 CI already passes `sonar.qualitygate.wait=true` — a failed gate **fails the workflow**.
 
+## Vendor / third_party noise
+
+Sonar must **not** gate on `third_party/**` (nlohmann, sqlite, host-sdk, …). Enforced in:
+
+- `sonar-project.properties` — `sonar.exclusions` + `sonar.issue.ignore.multicriteria` (`ruleKey=*` on vendor paths)
+- `scripts/ci_filter_compile_commands.sh` — drops third_party/generated TUs from the compile DB before scan
+
+Do not “fix” vendor headers in-tree to silence Sonar.
+
 ## GitHub branch protection (recommended)
 
 On `main`:

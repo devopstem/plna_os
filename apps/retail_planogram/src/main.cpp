@@ -34,7 +34,7 @@ constexpr int kWindowH = 1280;
 constexpr double kPi = 3.14159265358979323846;
 // glass_neon accent #39FF14 on #070A0F
 constexpr double kNeonR = 57.0 / 255.0;
-constexpr double kNeonG = 255.0 / 255.0;
+constexpr double kNeonG = 1.0;  // 255/255
 constexpr double kNeonB = 20.0 / 255.0;
 constexpr double kBgR = 7.0 / 255.0;
 constexpr double kBgG = 10.0 / 255.0;

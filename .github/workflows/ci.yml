@@ -131,6 +131,9 @@ jobs:
             exit 1
           fi
 
+      - name: Filter compile_commands for Sonar (drop third_party)
+        run: bash scripts/ci_filter_compile_commands.sh
+
       - name: SonarQube Cloud scan (fail on Quality Gate)
         uses: SonarSource/sonarqube-scan-action@v5
         env:
@@ -138,5 +141,5 @@ jobs:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         with:
           args: >
-            --define sonar.cfamily.compile-commands=build/compile_commands.json
+            --define sonar.cfamily.compile-commands=build/compile_commands.sonar.json
             --define sonar.qualitygate.wait=true
