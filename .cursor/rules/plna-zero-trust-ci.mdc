@@ -1,0 +1,38 @@
+---
+description: Hard Zero Trust + CI quality gates for PLNA OS — bots and agents must not weaken security
+alwaysApply: true
+---
+
+# PLNA OS — Zero Trust gate (non-negotiable)
+
+Security by **devopstem**. This is a hardened userspace OS for retail / smart home / Game Club — not a desktop playground.
+
+## Absolute bans (reject the change if violated)
+
+1. **Apps never own raw HW/net.** No `socket`/`connect`/`bind`, no `/dev/video*`, no GPIO sysfs, no MQTT TCP from `apps/` or product examples. Only mediated brokers (`netd`, `camerad`, `gpiod`, `mqttd`, …) via Zero Trust IPC.
+2. **Capability tokens:** HMAC-SHA-512 (or stronger). No MD5/SHA-1 MAC, no `strcmp` on tokens, no “unsigned JSON claims”.
+3. **ipcd:** every method maps to a permission; audience (`aud`) must match the broker; no backend/self bypass that skips `need_perm`.
+4. **Brokers:** accept only gateway/hop from ipcd — never trust raw client sockets as authoritative.
+5. **Landlock:** apps get `run/plna-app-ipc` only — never the broker `run/plna-ipc` tree.
+6. **netd:** resolve-then-filter; block link-local, loopback, RFC1918 where policy denies, IPv4-mapped tricks, ULA unless explicitly allowed.
+7. **datad:** `TrimSql` + `IsSqlAllowed` deny-by-default — no string-concat SQL from app input; keep ATTACH/PRAGMA banned.
+8. **Secrets:** never commit `keys/`, `.env`, private `.pem`, publisher private keys. CI gitleaks must stay green.
+9. **Spawn:** `PLNA_ALLOW_SPAWN_OVERRIDE` is demo/debug only — never default-on in production paths.
+10. **No security theatre:** do not add asm cosplay, fake TPM stubs that claim attestation, or “TODO: check perm” stubs that return allow.
+
+## CI bots are part of the TCB review surface
+
+- GitHub Actions **CI** (build + `-Werror` spirit + `scripts/ci_static_gates.sh`) must pass.
+- **CodeQL** `security-and-quality` must not introduce new error-severity findings you ignore.
+- **SonarCloud** Quality Gate (see `docs/CI-CD-QUALITY-GATES.md`) must pass with `sonar.qualitygate.wait=true`.
+- If a fix and an exploit/PoC are both requested: **ship the fix only**.
+
+## When editing IPC / brokers / sandbox
+
+- Prefer failing closed (deny / empty / error) over failing open.
+- Keep `compile_commands.json` generatable (`CMAKE_EXPORT_COMPILE_COMMANDS=ON`).
+- Do not “simplify” auth for demos in files that ship on device paths.
+
+## Branding
+
+Keep **devopstem** attribution in user-facing/security docs. Do not rebrand to third-party OEMs in tree without an explicit request.

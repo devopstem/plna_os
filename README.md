@@ -1,5 +1,9 @@
 # PLNA OS
 
+[![CI](https://github.com/devopstem/plna_os/actions/workflows/ci.yml/badge.svg)](https://github.com/devopstem/plna_os/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/devopstem/plna_os/actions/workflows/codeql.yml/badge.svg)](https://github.com/devopstem/plna_os/actions/workflows/codeql.yml)
+[![Quality Gate](https://sonarcloud.io/api/project_badges/measure?project=devopstem_plna_os&metric=alert_status)](https://sonarcloud.io/dashboard?id=devopstem_plna_os)
+
 Security by devopstem — specialized OS for **retail**, **smart home**, and **Game Club** (not a general Linux desktop).
 
 ## Architecture docs
@@ -11,6 +15,7 @@ Security by devopstem — specialized OS for **retail**, **smart home**, and **G
 | [ADR-004](docs/ADR-004-ui-stack-glass-wayland.md) | UI: C++ System UI + Kotlin apps → Skia/Wayland |
 | [ADR-007](docs/ADR-007-ecosystem-capabilities.md) | HW/SW capabilities → brokers & permissions |
 | [ADR-008](docs/ADR-008-hard-core-security.md) | Hard core: TCB, OEM perms, **no asm cosplay** |
+| [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | GitHub Actions + SonarCloud **hard** quality gates |
 
 **Device install:** not APK — `plna-factory-*.zip` via fastboot A/B, updates via `.plnaimg`, apps via `.plna`.  
 **UI languages:** System UI = C++; apps = Kotlin (Compose-like) on one `libplna-ui` path.  
