@@ -41,7 +41,8 @@ jobs:
         uses: github/codeql-action/init@v3
         with:
           languages: c-cpp
-          queries: security-and-quality
+          # security-and-quality + extended C/C++ packs (stricter than default)
+          queries: security-and-quality,security-extended
 
       - name: Build (CodeQL instrumentation)
         env:

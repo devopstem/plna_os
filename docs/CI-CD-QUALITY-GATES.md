@@ -1,13 +1,14 @@
-# CI/CD + SonarCloud — hard quality gates
+# CI/CD + SonarCloud — hard quality gates (AI Code Assurance)
 
 Security by **devopstem**. Bots are mandatory reviewers. Green CI is not optional.
+Agent / AI-assisted changes must pass the same (or stricter) gate as human commits.
 
 ## Pipelines (GitHub Actions)
 
 | Workflow | What it enforces |
 |----------|------------------|
-| `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, `scripts/ci_static_gates.sh`, optional SonarCloud Quality Gate |
-| `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` on every PR/push + weekly cron |
+| `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, `scripts/ci_static_gates.sh`, SonarCloud Quality Gate (`qualitygate.wait=true`) |
+| `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` **+** `security-extended` on every PR/push + weekly cron |
 | `.github/dependabot.yml` | Weekly GitHub Actions dependency bumps |
 
 ## One-time SonarCloud setup
@@ -20,21 +21,34 @@ Security by **devopstem**. Bots are mandatory reviewers. Green CI is not optiona
    - Variable: `ENABLE_SONARCLOUD` = `true`
 5. Re-run the **CI** workflow. The `SonarCloud quality gate` job must go green.
 
-## Quality Gate — configure as “PLNA Hard Gate”
+## AI Code Assurance (required for this repo)
 
-In SonarCloud: *Project → Quality Gates → Create* (or set as default for the org).
+PLNA is developed with agents. Treat Sonar **AI Code Assurance** as part of the TCB review surface.
+
+1. In SonarCloud: *Project → Project Information / AI Code Assurance* → **label the project as containing AI-generated code**.
+2. Quality Gates → use built-in **Sonar way for agentic AI**, **or** create **PLNA Hard Gate AI** (below) and *Actions → Qualify for AI Code Assurance*.
+3. *Project → Administration → AI Code Assurance* → apply that AI-qualified gate.
+4. Optional: publish the AI Code Assurance badge next to the Quality Gate badge in `README.md`.
+
+Reference: [Set up AI Code Assurance](https://docs.sonarsource.com/sonarqube-cloud/managing-your-projects/administering-your-projects/ai-features/set-up-ai-code-assurance), [Sonar way for agentic AI](https://docs.sonarsource.com/sonarqube-cloud/standards/ai-code-assurance/quality-gate-for-agentic-ai).
+
+## Quality Gate — “PLNA Hard Gate AI”
+
+Prefer **Sonar way for agentic AI** as the org/project gate. If you customize, keep at least:
 
 **On New Code (required — fail the gate):**
 
 | Condition | Operator | Value |
 |-----------|----------|-------|
-| Reliability Rating | worse than | A |
-| Security Rating | worse than | A |
+| Reliability issues (severity ≥ Low) / Bugs ≥ Minor | greater than | 0 |
+| Security issues (severity ≥ Low) / Vulnerabilities ≥ Minor | greater than | 0 |
+| Maintainability issues (severity ≥ Medium) / Code Smells ≥ Major | greater than | 0 |
 | Security Hotspots Reviewed | less than | 100% |
-| Maintainability Rating | worse than | A |
-| Coverage | less than | 40% *(raise to 70% once tests expand)* |
-| Duplicated Lines (%) | greater than | 3% |
-| Issues | greater than | 0 *(Blocker + Critical)* |
+| Coverage *(when gcov/llvm-cov reports are wired)* | less than | **80%** |
+| Duplicated Lines (%) | greater than | **3%** |
+| Blocker / Critical Issues | greater than | 0 |
+
+Until coverage reports are uploaded from CI, do **not** enable the coverage condition (missing data is treated as 0% and would false-fail). Track wiring `llvm-cov`/`gcov` as a follow-up; document the 80% target now.
 
 **On Overall Code (keep debt from rotting):**
 
@@ -49,11 +63,11 @@ In SonarCloud: *Project → Quality Gates → Create* (or set as default for the
 Set New Code definition to **Reference branch: `main`** (or previous version).  
 CI already passes `sonar.qualitygate.wait=true` — a failed gate **fails the workflow**.
 
-## Vendor / third_party noise
+## Vendor / third_party / voice weights noise
 
-Sonar must **not** gate on `third_party/**` (nlohmann, sqlite, host-sdk, …). Enforced in:
+Sonar must **not** gate on vendor trees or multi‑GB offline weights. Enforced in:
 
-- `sonar-project.properties` — `sonar.exclusions` + `sonar.issue.ignore.multicriteria` (`ruleKey=*` on vendor paths)
+- `sonar-project.properties` — `sonar.exclusions` + `sonar.issue.ignore.multicriteria` (`ruleKey=*` on vendor paths); also `.cache/**`, `*.gguf`, `ggml-*.bin`, `/plna/voice/{asr,llm,tts/voices}/**`
 - `scripts/ci_filter_compile_commands.sh` — drops third_party/generated TUs from the compile DB before scan
 
 Do not “fix” vendor headers in-tree to silence Sonar.
@@ -84,4 +98,4 @@ bash scripts/ci_static_gates.sh
 
 ## Cursor / agent rule
 
-`.cursor/rules/plna-zero-trust-ci.mdc` is `alwaysApply` — agents must not weaken Zero Trust, landlock, HMAC tokens, or broker mediation.
+`.cursor/rules/plna-zero-trust-ci.mdc` is `alwaysApply` — agents must not weaken Zero Trust, landlock, HMAC tokens, or broker mediation. Sonar AI Code Assurance + CodeQL are part of the same review surface.

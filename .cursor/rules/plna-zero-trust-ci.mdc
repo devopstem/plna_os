@@ -9,7 +9,7 @@ Security by **devopstem**. This is a hardened userspace OS for retail / smart ho
 
 ## Absolute bans (reject the change if violated)
 
-1. **Apps never own raw HW/net.** No `socket`/`connect`/`bind`, no `/dev/video*`, no GPIO sysfs, no MQTT TCP from `apps/` or product examples. Only mediated brokers (`netd`, `camerad`, `gpiod`, `mqttd`, …) via Zero Trust IPC.
+1. **Apps never own raw HW/net.** No `socket`/`connect`/`bind`, no `/dev/video*`, no GPIO sysfs, no MQTT TCP, no mic/PCM from `apps/` or product examples. Only mediated brokers (`netd`, `camerad`, `gpiod`, `mqttd`, `voiced`, `aid`, `audiod`, …) via Zero Trust IPC.
 2. **Capability tokens:** HMAC-SHA-512 (or stronger). No MD5/SHA-1 MAC, no `strcmp` on tokens, no “unsigned JSON claims”.
 3. **ipcd:** every method maps to a permission; audience (`aud`) must match the broker; no backend/self bypass that skips `need_perm`.
 4. **Brokers:** accept only gateway/hop from ipcd — never trust raw client sockets as authoritative.
@@ -23,8 +23,9 @@ Security by **devopstem**. This is a hardened userspace OS for retail / smart ho
 ## CI bots are part of the TCB review surface
 
 - GitHub Actions **CI** (build + `-Werror` spirit + `scripts/ci_static_gates.sh`) must pass.
-- **CodeQL** `security-and-quality` must not introduce new error-severity findings you ignore.
-- **SonarCloud** Quality Gate (see `docs/CI-CD-QUALITY-GATES.md`) must pass with `sonar.qualitygate.wait=true`.
+- **CodeQL** `security-and-quality` + `security-extended` must not introduce new error-severity findings you ignore.
+- **SonarCloud** Quality Gate + **AI Code Assurance** (see `docs/CI-CD-QUALITY-GATES.md`) must pass with `sonar.qualitygate.wait=true`. Prefer gate **Sonar way for agentic AI** / PLNA Hard Gate AI.
+- Never commit offline voice weights (`*.gguf`, `ggml-*.bin`, `/plna/voice/{asr,llm,tts}` blobs).
 - If a fix and an exploit/PoC are both requested: **ship the fix only**.
 
 ## When editing IPC / brokers / sandbox
