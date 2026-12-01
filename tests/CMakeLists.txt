@@ -41,3 +41,19 @@ add_test(NAME test_sdk_abi COMMAND test_sdk_abi)
 add_executable(test_hal test_hal.cpp)
 target_link_libraries(test_hal PRIVATE plna_hal)
 add_test(NAME test_hal COMMAND test_hal)
+
+add_executable(test_seccomp test_seccomp.cpp)
+target_link_libraries(test_seccomp PRIVATE plna_sandbox)
+add_test(NAME test_seccomp COMMAND test_seccomp)
+
+add_executable(test_namespace test_namespace.cpp)
+target_link_libraries(test_namespace PRIVATE plna_sandbox)
+add_test(NAME test_namespace COMMAND test_namespace)
+
+add_executable(test_mount_policy test_mount_policy.cpp)
+target_link_libraries(test_mount_policy PRIVATE plna_sandbox)
+add_test(NAME test_mount_policy COMMAND test_mount_policy)
+
+add_executable(test_voice_pipeline test_voice_pipeline.cpp)
+target_link_libraries(test_voice_pipeline PRIVATE plna_voice)
+add_test(NAME test_voice_pipeline COMMAND test_voice_pipeline)

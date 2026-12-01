@@ -21,6 +21,15 @@ cmake_install.cmake
 *.swp
 *~
 
+# Offline voice weights (ADR-010) — never commit multi‑GB models
+.cache/voice-models/
+**/*.gguf
+**/ggml-*.bin
+**/plna/voice/asr/**
+**/plna/voice/llm/**
+**/plna/voice/tts/voices/**
+!**/plna/voice/**/.gitkeep
+
 # OS junk
 .DS_Store
 Thumbs.db

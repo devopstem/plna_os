@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "plna/harden/ro_attest.hpp"
 #include "plna/harden/selfcheck.hpp"
 
 namespace fs = std::filesystem;
@@ -18,6 +19,26 @@ struct BootConfig {
   bool run_selfcheck = true;
 };
 
+// ADR-009 cells contract — consumed by selfcheck mount_policy.
+bool WriteMountPolicy(const fs::path& root) {
+  const fs::path path = root / "data" / "system" / "mount_policy.json";
+  std::ofstream out(path, std::ios::trunc);
+  if (!out) return false;
+  out << "{\n"
+      << "  \"version\": 1,\n"
+      << "  \"adr\": \"ADR-009\",\n"
+      << "  \"ro_slots\": [\"system\", \"plna\", \"vendor\"],\n"
+      << "  \"rw_cells\": [\n"
+      << "    {\"path\": \"data/apps\", \"flags\": [\"nodev\", \"nosuid\", \"noexec\"]},\n"
+      << "    {\"path\": \"data/system\", \"flags\": [\"nodev\", \"nosuid\", \"noexec\"]},\n"
+      << "    {\"path\": \"tmp\", \"flags\": [\"nodev\", \"nosuid\", \"noexec\"]}\n"
+      << "  ],\n"
+      << "  \"note\": \"scaffold policy; device images use dm-verity on RO slots\"\n"
+      << "}\n";
+  out.flush();
+  return static_cast<bool>(out);
+}
+
 void EnsureHierarchy(const fs::path& root) {
   const std::vector<fs::path> dirs = {
       root / "system" / "bin",
@@ -26,6 +47,10 @@ void EnsureHierarchy(const fs::path& root) {
       root / "plna" / "keys" / "publishers",
       root / "plna" / "themes",
       root / "plna" / "voice",
+      root / "plna" / "voice" / "asr",
+      root / "plna" / "voice" / "llm",
+      root / "plna" / "voice" / "tts" / "voices",
+      root / "plna" / "voice" / "wake",
       root / "plna" / "iot" / "boards",
       root / "apps",
       root / "data" / "apps",
@@ -46,10 +71,25 @@ void EnsureHierarchy(const fs::path& root) {
   }
 }
 
-void WriteBootStamp(const fs::path& root, bool selfcheck_ok) {
-  std::ofstream out(root / "run" / "plna-init.boot");
-  out << "plna-init host scaffold booted\n";
+bool WriteBootStamp(const fs::path& root, bool selfcheck_ok, bool host_mode,
+                    bool strict) {
+  std::ofstream out(root / "run" / "plna-init.boot", std::ios::trunc);
+  if (!out) return false;
+  out << "plna-init " << (host_mode ? "host" : "device") << " boot\n";
   out << "selfcheck=" << (selfcheck_ok ? "pass" : "fail") << "\n";
+  out << "mode=" << (host_mode ? "host" : "device") << "\n";
+  out << "strict=" << (strict ? "1" : "0") << "\n";
+  out.flush();
+  return static_cast<bool>(out);
+}
+
+bool WriteDeviceModeMarker(const fs::path& marker) {
+  std::ofstream out(marker, std::ios::trunc);
+  if (!out) return false;
+  out << "mode=device\n";
+  out << "source=plna-init\n";
+  out.flush();
+  return static_cast<bool>(out);
 }
 
 void PrintBanner(const BootConfig& cfg) {
@@ -80,7 +120,12 @@ int main(int argc, char** argv) {
       cfg.strict = true;
     } else if (a == "--help") {
       std::cout << "plna-init [--root <sysroot>] [--strict] [--device] "
-                   "[--no-selfcheck]\n";
+                   "[--no-selfcheck]\n"
+                << "  --strict  fail closed when selfcheck fails\n"
+                << "  --device  strict + mode=device; writes "
+                   "data/system/device_mode\n"
+                << "  stamp run/plna-init.boot: selfcheck=pass|fail "
+                   "mode=host|device strict=0|1\n";
       return 0;
     }
   }
@@ -90,6 +135,42 @@ int main(int argc, char** argv) {
     std::cout << "[init] preparing filesystem hierarchy...\n";
     EnsureHierarchy(cfg.root);
     std::cout << "[init] hierarchy ready\n";
+
+    if (!WriteMountPolicy(cfg.root)) {
+      std::cerr << "[init] cannot write data/system/mount_policy.json\n";
+      if (cfg.strict) return 1;
+    } else {
+      std::cout << "[init] mount_policy.json written (ADR-009)\n";
+    }
+
+    {
+      std::string err;
+      if (!plna::harden::WriteRoManifest(cfg.root.string(), err)) {
+        std::cerr << "[init] ro_manifest: " << err << "\n";
+        if (cfg.strict) return 1;
+      } else {
+        std::cout << "[init] security/attest/ro_manifest.sha512 written\n";
+      }
+    }
+
+    if (!cfg.host_mode) {
+      if (!WriteDeviceModeMarker(cfg.root / "data" / "system" / "device_mode")) {
+        std::cerr << "[init] fail-closed: cannot write data/system/device_mode\n";
+        return 1;
+      }
+      std::cout << "[init] device_mode marker set\n";
+    } else {
+      std::error_code ec;
+      fs::remove(cfg.root / "data" / "system" / "device_mode", ec);
+    }
+
+    if (!cfg.run_selfcheck && cfg.strict) {
+      std::cerr << "[init] --no-selfcheck refused in strict/device mode\n";
+      if (!WriteBootStamp(cfg.root, false, cfg.host_mode, cfg.strict)) {
+        std::cerr << "[init] could not write run/plna-init.boot\n";
+      }
+      return 1;
+    }
 
     bool selfcheck_ok = true;
     if (cfg.run_selfcheck) {
@@ -104,8 +185,12 @@ int main(int argc, char** argv) {
       if (!selfcheck_ok) {
         std::cerr << "[init] SELFCHECK FAIL\n";
         if (cfg.strict) {
-          WriteBootStamp(cfg.root, false);
-          std::cerr << "[init] fail-closed (--strict): refusing boot continue\n";
+          if (!WriteBootStamp(cfg.root, false, cfg.host_mode, cfg.strict)) {
+            std::cerr << "[init] could not write run/plna-init.boot\n";
+          }
+          std::cerr << "[init] fail-closed (strict/device): refusing to continue\n";
+          std::cerr << "[init] selfcheck=fail blocks the next strict boot "
+                       "until run/plna-init.boot is removed or rewritten\n";
           return 1;
         }
         std::cerr << "[init] continuing (non-strict scaffold)\n";
@@ -114,11 +199,16 @@ int main(int argc, char** argv) {
       }
     }
 
-    WriteBootStamp(cfg.root, selfcheck_ok);
+    if (!WriteBootStamp(cfg.root, selfcheck_ok, cfg.host_mode, cfg.strict)) {
+      std::cerr << "[init] could not write run/plna-init.boot\n";
+      if (cfg.strict) return 1;
+    }
     std::cout << "[init] sockets under " << (cfg.root / "run" / "plna-ipc")
               << "\n";
     std::cout << "[init] start next: ipcd, brokers, plna-shell\n";
-    std::cout << "[init] host scaffold complete (not PID 1)\n";
+    std::cout << "[init] "
+              << (cfg.host_mode ? "host scaffold" : "device")
+              << " complete (not PID 1)\n";
     return 0;
   } catch (const std::exception& ex) {
     std::cerr << "plna-init fatal: " << ex.what() << "\n";

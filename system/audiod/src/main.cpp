@@ -24,6 +24,7 @@ void OnSignal(int) { g_stop = 1; }
 struct AudioState {
   std::mutex mu;
   bool mic_held_by_voiced = true;
+  bool capturing = false;
   bool playing = false;
   int volume_pct = 70;
 };
@@ -40,13 +41,16 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       resp.ok = true;
       resp.body = {
           {"service", "audiod"},
-          {"version", 2},
+          {"version", 3},
           {"backend", snd.value("backend", "unknown")},
           {"hal", snd},
           {"mic_exclusive_voiced", g_audio.mic_held_by_voiced},
+          {"capturing", g_audio.capturing},
           {"volume_pct", g_audio.volume_pct},
           {"raw_pcm_to_apps", false},
-          {"methods", {"status", "play_tone", "set_volume"}},
+          {"methods",
+           {"status", "play_tone", "set_volume", "capture_start",
+            "capture_stop", "play_pcm"}},
       };
     } else if (req.method == "play_tone") {
       std::lock_guard lock(g_audio.mu);
@@ -63,6 +67,35 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       if (g_audio.volume_pct > 100) g_audio.volume_pct = 100;
       resp.ok = true;
       resp.body = {{"volume_pct", g_audio.volume_pct}};
+    } else if (req.method == "capture_start") {
+      // Platform voice path only — PCM must stay inside audiod→voiced.
+      std::lock_guard lock(g_audio.mu);
+      if (!g_audio.mic_held_by_voiced) {
+        resp.ok = false;
+        resp.error = "DENIED: mic not held by voiced path";
+        return resp;
+      }
+      g_audio.capturing = true;
+      resp.ok = true;
+      resp.body = {{"capturing", true},
+                   {"mode", "stub"},
+                   {"note", "PCM buffered for voiced STT only"}};
+    } else if (req.method == "capture_stop") {
+      std::lock_guard lock(g_audio.mu);
+      g_audio.capturing = false;
+      resp.ok = true;
+      resp.body = {{"capturing", false},
+                   {"pcm_frames", 0},
+                   {"mode", "stub"}};
+    } else if (req.method == "play_pcm") {
+      std::lock_guard lock(g_audio.mu);
+      g_audio.playing = true;
+      const auto bytes = req.body.value("bytes", 0);
+      std::cout << "audiod: PLAY_PCM bytes=" << bytes << " [" << req.package
+                << "]\n";
+      g_audio.playing = false;
+      resp.ok = true;
+      resp.body = {{"played", true}, {"bytes", bytes}, {"mode", "stub"}};
     } else {
       resp.ok = false;
       resp.error = "unknown method";

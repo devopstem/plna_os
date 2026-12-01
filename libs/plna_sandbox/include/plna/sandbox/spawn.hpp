@@ -19,6 +19,9 @@ struct SpawnRequest {
   bool enable_seccomp = true;
   bool enable_namespaces = true;
   bool enable_pid_ns = true;
+  // On when namespaces are on. Private netns; IPC stays pathname AF_UNIX
+  // at <sysroot>/run/plna-app-ipc (not isolated by CLONE_NEWNET).
+  bool enable_net_ns = true;
 };
 
 struct SpawnResult {

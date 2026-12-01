@@ -2,6 +2,7 @@ add_library(plna_harden
   src/policy.cpp
   src/selfcheck.cpp
   src/tpm.cpp
+  src/ro_attest.cpp
 )
 target_include_directories(plna_harden
   PUBLIC
@@ -10,5 +11,6 @@ target_include_directories(plna_harden
 target_link_libraries(plna_harden
   PUBLIC
     OpenSSL::Crypto
+    plna_crypto
 )
 target_compile_options(plna_harden PRIVATE -Wall -Wextra -Wpedantic)

@@ -39,9 +39,14 @@ bool MapIds() {
 
 bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error) {
   int flags = 0;
+  // One unshare() call. When CLONE_NEWUSER is combined with other CLONE_NEW*
+  // flags, the kernel creates the user namespace first and the caller holds
+  // CAP_NET_ADMIN inside it, so CLONE_NEWNET works for an unprivileged parent.
+  // A later, separate unshare(CLONE_NEWNET) would fail closed without that cap.
   if (cfg.user_ns) flags |= CLONE_NEWUSER;
   if (cfg.mount_ns) flags |= CLONE_NEWNS;
   if (cfg.pid_ns) flags |= CLONE_NEWPID;
+  if (cfg.net_ns) flags |= CLONE_NEWNET;
 
   if (flags == 0) return true;
 

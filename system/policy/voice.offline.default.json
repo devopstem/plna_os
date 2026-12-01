@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "adr": "ADR-010",
+  "wake_word": "демон",
+  "allowed_intent_prefixes": ["plna.intent."],
+  "denied_substrings": ["apt", "shell", "root", "exec"],
+  "models": {
+    "asr": "plna/voice/asr/ggml-base.bin",
+    "llm": "plna/voice/llm/*.gguf",
+    "tts": "plna/voice/tts/voices/*.onnx"
+  },
+  "recommended": {
+    "llm": "Qwen2.5-1.5B-Instruct Q4_K_M GGUF (~1.1GiB, ~2GiB RAM)",
+    "asr": "Whisper.cpp base ggml (~140MiB)",
+    "tts": "Piper ru_RU onnx (~60MiB)"
+  }
+}

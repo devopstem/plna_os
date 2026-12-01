@@ -41,7 +41,7 @@ That is cargo-cult. Attackers break **wrong trust boundaries**, not «readable C
 7. Daemons run with Landlock + seccomp denylist (`PLNA_STRICT`); apps tighter later.
 8. No `system("shell…")` in production brokers (NovaLink-style rejected).
 9. Secrets: TPM when present; never world-readable key files on device images.
-10. Default apps **blocked** until core selfcheck passes (`securityd selfcheck`).
+10. Default apps **blocked** until core selfcheck passes. `plna-init --strict` / `--device` fail closed. On device (`--device` or marker `data/system/device_mode`) `plna-spawn` refuses launch unless `run/plna-init.boot` contains `selfcheck=pass`. Host scaffold without that marker still launches.
 
 ### 3. Anti-tamper / anti-debug (core)
 
@@ -69,4 +69,20 @@ Hard core (this ADR)  →  SDK freeze  →  first default .plna (Planogram)
 
 **Costs:** real work is policy, brokers, verity, TPM — not rewriting `netd` in GAS.
 
-**Follow-ups:** wire `selfcheck` into `plna-init` boot gate on device images; MAC TE compile; OEM key ceremony.
+## Follow-ups
+
+| Item | Status |
+|------|--------|
+| `plna-init` runs `RunSelfCheck`. `--strict` and `--device` fail closed. Stamp `run/plna-init.boot` records `selfcheck=pass\|fail`, `mode=host\|device`, `strict=0\|1`. `--device` writes `data/system/device_mode`; a host boot removes that marker. | **Done** |
+| `plna-spawn` refuses launch when `PLNA_REQUIRE_BOOT_OK=1`, `--require-boot-ok`, or `data/system/device_mode` is present unless the stamp says `selfcheck=pass` (and not `selfcheck=fail`). | **Done** |
+| Host scaffold without the marker and without the flag still launches, so `bootstrap_demo.sh` keeps working. Non-strict init continues after a soft selfcheck failure and records `selfcheck=fail`. | **Done** |
+| Selfcheck gates: hierarchy (`run/plna-ipc` + `run/plna-app-ipc` + `data/system`), `app_ipc_isolated` (distinct inodes), theme + publisher keys + kiosk policy + `security/attest` when `require_assets`, Landlock ABI via `landlock_create_ruleset` (hard when `require_assets`, soft otherwise), `boot_contract` (existing `selfcheck=fail` fails `require_assets`). `no_new_privs` and yama `ptrace_scope` are real probes. `language_policy` stays informational. | **Done** |
+| A `selfcheck=fail` stamp blocks the next strict/device selfcheck until `run/plna-init.boot` is removed or rewritten by a non-strict boot that passes. | **Done** (intentional fail closed) |
+| Software TPM seal stub is **not** an attestation quote. Hardware TPM quote / measured boot is still unwired. Selfcheck reports the probe and does not claim a quote. | **Remaining** |
+| MAC TE compile | **Remaining** |
+| OEM key ceremony | **Remaining** |
+| App net namespace (`CLONE_NEWNET` when `enable_net_ns`) | **Done** — default on; `--no-net-ns` debug only |
+| `PLNA_STRICT` seccomp kills `socket`/`socketpair` for `AF_INET`/`INET6`/`NETLINK`/`PACKET`; AF_UNIX for ipcd allowed. Expanded privilege denylist. Full syscall allowlist still **Remaining** for device images. | **Done** (denylist+args) / allowlist remaining |
+| Verified boot + dm-verity gate on real device images | **Remaining** |
+| Immutable root + RW cells (`noexec` data, RO system/plna policy) — see [ADR-009](ADR-009-immutable-root-and-cells.md) | **Done** on scaffold (bind/remount + attest manifest); device dm-verity still Remaining |
+| Blockchain / “random matrix” device consensus as OS defense | **Rejected** (theatre) |

@@ -78,10 +78,13 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
     std::string err;
 
     if (req.enable_namespaces) {
+      // net_ns drops the IP stack. Mediated networking is filesystem AF_UNIX
+      // to <sysroot>/run/plna-app-ipc (ipcd); pathname sockets survive netns.
       NamespaceConfig ns{
           .user_ns = true,
           .mount_ns = true,
           .pid_ns = req.enable_pid_ns,
+          .net_ns = req.enable_net_ns,
       };
       if (!EnterNamespaces(ns, err)) {
         std::cerr << "plna-spawn namespace: " << err << "\n";
@@ -97,7 +100,8 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
           _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 1);
         }
       }
-      if (!SetupAppMounts(req.package_root, req.data_dir, err)) {
+      // ADR-009: package RO; data cell noexec; soft RO for system/plna.
+      if (!SetupAppMounts(req.root, req.package_root, req.data_dir, err)) {
         std::cerr << "plna-spawn mounts: " << err << "\n";
         _exit(124);
       }

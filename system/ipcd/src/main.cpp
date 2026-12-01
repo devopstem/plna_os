@@ -38,6 +38,7 @@ std::string ServiceSocket(const fs::path& root, const std::string& service) {
       {"plna.service.netd/v1", "netd.sock"},
       {"plna.service.camerad/v1", "camerad.sock"},
       {"plna.service.voiced/v1", "voiced.sock"},
+      {"plna.service.aid/v1", "aid.sock"},
       {"plna.service.bled/v1", "bled.sock"},
       {"plna.service.mqttd/v1", "mqttd.sock"},
       {"plna.service.gpiod/v1", "gpiod.sock"},

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "plna/harden/policy.hpp"
+#include "plna/harden/selfcheck.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/manifest/manifest.hpp"
 #include "plna/sandbox/landlock.hpp"
@@ -26,16 +27,23 @@ void Usage() {
       << "plna-spawn — launch .plna app under namespaces+Landlock+seccomp\n"
       << "  plna-spawn --root <sysroot> --package <id>\n"
       << "             [--no-landlock] [--no-seccomp] [--no-namespaces] "
-         "[--no-pid-ns]\n"
+         "[--no-pid-ns] [--no-net-ns]\n"
       << "             [--squashfuse <bin>] [--token <tok>] [--secret <s>]\n"
-      << "             [--] [cmd args...]\n"
+      << "             [--require-boot-ok] [--] [cmd args...]\n"
       << "  plna-spawn --check-landlock\n"
+      << "  Boot gate (device_mode, --require-boot-ok, or "
+         "PLNA_REQUIRE_BOOT_OK=1):\n"
+      << "    refuse launch unless run/plna-init.boot contains "
+         "selfcheck=pass.\n"
       << "\n"
       << "Without --token, mints PLNA_CAP_TOKEN from installed\n"
       << "manifest.permissions (OEM-restricted perms dropped).\n"
       << "Bare launch execs manifest.entry with --root <sysroot>.\n"
       << "A -- argv whose first word is an executable replaces the entry\n"
-      << "(demo override). Anything else is appended to the entry.\n";
+      << "(demo override). Anything else is appended to the entry.\n"
+      << "Network namespace is on by default (empty IP stack; pathname\n"
+      << "AF_UNIX under run/plna-app-ipc still reaches ipcd). --no-net-ns\n"
+      << "is debug only.\n";
 }
 
 std::string ReadText(const fs::path& p) {
@@ -79,6 +87,16 @@ std::string ResolveEntry(const fs::path& package_root,
   return (package_root / entry).string();
 }
 
+// Host scaffold does not block. Device images and explicit flags do.
+bool RequireBootOk(const fs::path& root, bool flag) {
+  if (flag) return true;
+  const char* env = std::getenv("PLNA_REQUIRE_BOOT_OK");
+  if (env != nullptr && std::string(env) == "1") return true;
+  std::error_code ec;
+  return fs::is_regular_file(root / "data" / "system" / "device_mode", ec) &&
+         !ec;
+}
+
 std::string MintFromManifest(const std::string& package,
                              const plna::manifest::Manifest& manifest,
                              const std::string& secret) {
@@ -120,9 +138,11 @@ int main(int argc, char** argv) {
   bool seccomp = true;
   bool namespaces = true;
   bool pid_ns = true;
+  bool net_ns = true;
   std::string squashfuse_bin;
   std::string token;
   std::string secret = plna::ipc::DefaultIpcSecret();
+  bool require_boot_ok = false;
   std::vector<std::string> cmd;
 
   for (int i = 1; i < argc; ++i) {
@@ -133,9 +153,11 @@ int main(int argc, char** argv) {
     else if (a == "--no-seccomp") seccomp = false;
     else if (a == "--no-namespaces") namespaces = false;
     else if (a == "--no-pid-ns") pid_ns = false;
+    else if (a == "--no-net-ns") net_ns = false;
     else if (a == "--squashfuse" && i + 1 < argc) squashfuse_bin = argv[++i];
     else if (a == "--token" && i + 1 < argc) token = argv[++i];
     else if (a == "--secret" && i + 1 < argc) secret = argv[++i];
+    else if (a == "--require-boot-ok") require_boot_ok = true;
     else if (a == "--check-landlock") {
       std::cout << (plna::sandbox::LandlockSupported() ? "landlock: yes\n"
                                                        : "landlock: no\n");
@@ -158,6 +180,15 @@ int main(int argc, char** argv) {
 
   try {
     root = fs::absolute(root);
+    if (RequireBootOk(root, require_boot_ok)) {
+      std::string why;
+      if (!plna::harden::BootSelfCheckPassed(root.string(), why)) {
+        std::cerr << "plna-spawn: refusing launch until selfcheck=pass ("
+                  << why << ")\n";
+        return 1;
+      }
+      std::cout << "plna-spawn: boot gate selfcheck=pass\n";
+    }
     const auto manifest_path =
         root / "data" / "system" / "packages" / (package + ".json");
     auto m = plna::manifest::Parse(ReadText(manifest_path));
@@ -199,6 +230,7 @@ int main(int argc, char** argv) {
     req.enable_seccomp = seccomp;
     req.enable_namespaces = namespaces;
     req.enable_pid_ns = pid_ns;
+    req.enable_net_ns = net_ns;
 
     const bool allow_override =
         std::getenv("PLNA_ALLOW_SPAWN_OVERRIDE") != nullptr;

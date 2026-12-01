@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "plna/harden/policy.hpp"
+#include "plna/harden/ro_attest.hpp"
 #include "plna/harden/selfcheck.hpp"
 #include "plna/harden/tpm.hpp"
 #include "plna/ipc/capability.hpp"
@@ -22,6 +23,7 @@ namespace {
 void Usage() {
   std::cerr << "securityd — capability minting + hard-core gate\n"
             << "  securityd selfcheck --root <sysroot>\n"
+            << "  securityd write-ro-manifest --root <sysroot>\n"
             << "  securityd tpm-status --root <sysroot>\n"
             << "  securityd tpm-seal --root <sysroot> --name <id> --data <utf8>\n"
             << "  securityd tpm-unseal --root <sysroot> --name <id>\n"
@@ -149,6 +151,25 @@ bool ParseMintArgs(const std::vector<std::string>& args, std::string& package,
       *out_path = args[++i];
   }
   return !package.empty() && (!perms.empty() || !root.empty());
+}
+
+int CmdWriteRoManifest(const std::vector<std::string>& args) {
+  std::string root = "sysroot";
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+  }
+  std::string err;
+  if (!plna::harden::WriteRoManifest(root, err)) {
+    std::cerr << "write-ro-manifest failed: " << err << "\n";
+    return 1;
+  }
+  std::string detail;
+  if (!plna::harden::VerifyRoManifest(root, detail)) {
+    std::cerr << "write-ro-manifest verify failed: " << detail << "\n";
+    return 1;
+  }
+  std::cout << "ro_manifest ok — " << detail << "\n";
+  return 0;
 }
 
 int CmdSelfCheck(const std::vector<std::string>& args) {
@@ -305,6 +326,7 @@ int main(int argc, char** argv) {
   for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
   try {
     if (cmd == "selfcheck") return CmdSelfCheck(args);
+    if (cmd == "write-ro-manifest") return CmdWriteRoManifest(args);
     if (cmd == "tpm-status") return CmdTpmStatus(args);
     if (cmd == "tpm-seal") return CmdTpmSeal(args);
     if (cmd == "tpm-unseal") return CmdTpmUnseal(args);

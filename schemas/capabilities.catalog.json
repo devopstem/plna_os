@@ -158,8 +158,19 @@
       "broker": "voiced",
       "permissions": ["plna.permission.VOICE_LISTEN", "plna.permission.VOICE_RAW"],
       "hal": ["mic"],
-      "status": "planned",
-      "domains": ["retail", "game_club", "smart_home"]
+      "status": "partial",
+      "domains": ["retail", "game_club", "smart_home"],
+      "notes": "ADR-010 offline pipeline scaffold; STT/LLM/TTS engines optional"
+    },
+    {
+      "id": "daemon_aid",
+      "group": "ai",
+      "broker": "aid",
+      "permissions": ["plna.permission.VOICE_LISTEN"],
+      "hal": [],
+      "status": "partial",
+      "domains": ["retail", "game_club", "smart_home"],
+      "notes": "Local GGUF intent JSON only; no shell/apt"
     },
     {
       "id": "plna_packages",

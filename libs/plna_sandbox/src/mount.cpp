@@ -24,13 +24,43 @@ bool PathIsMountpoint(std::string_view mountpoint) {
   while (std::getline(in, line)) {
     if (line.find(needle) != std::string::npos) return true;
   }
-  // Also accept non-empty dir as weak signal for FUSE that remounts oddly.
   std::error_code ec;
   if (!fs::is_empty(mountpoint, ec) && !ec) return true;
   return false;
 }
 
+// Soft-fail bind remount: EPERM/EINVAL on host scaffold is OK (no CAP_SYS_ADMIN
+// outside user ns). Inside a fresh user+mount ns, bind+remount usually works.
+bool BindRemount(const std::string& path, unsigned long extra_flags,
+                 bool required, std::string& error) {
+  std::error_code ec;
+  if (!fs::exists(path, ec) || ec) {
+    if (required) {
+      error = "missing path: " + path;
+      return false;
+    }
+    return true;
+  }
+  if (::mount(path.c_str(), path.c_str(), nullptr, MS_BIND | MS_REC, nullptr) !=
+      0) {
+    if (!required && (errno == EPERM || errno == EINVAL || errno == EACCES)) {
+      return true;
+    }
+    error = "bind " + path + ": " + std::strerror(errno);
+    return false;
+  }
+  if (::mount(nullptr, path.c_str(), nullptr,
+              MS_BIND | MS_REMOUNT | extra_flags, nullptr) != 0) {
+    if (!required && (errno == EPERM || errno == EINVAL || errno == EACCES)) {
+      return true;
+    }
+    error = "remount " + path + ": " + std::strerror(errno);
+    return false;
+  }
+  return true;
 }
+
+}  // namespace
 
 bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
                      std::string_view squashfuse_bin, std::string& error) {
@@ -50,9 +80,6 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
     return false;
   }
   if (pid == 0) {
-    // -f keeps fuse in foreground in the child; parent does not wait forever.
-    // Prefer daemonizing default: exec without -f so child usually exits after
-    // daemonize. If it stays foreground, parent times out via poll below.
     std::vector<char*> argv;
     std::string bin{squashfuse_bin};
     std::string img{image};
@@ -65,7 +92,6 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
     _exit(127);
   }
 
-  // Poll for mount readiness; do not block forever on a foreground FUSE.
   for (int i = 0; i < 100; ++i) {
     int status = 0;
     const pid_t w = ::waitpid(pid, &status, WNOHANG);
@@ -74,7 +100,6 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
         error = "squashfuse exited " + std::to_string(WEXITSTATUS(status));
         return false;
       }
-      // Child exited 0 (daemonized) — still need mount visible.
     } else if (w < 0 && errno != ECHILD) {
       error = std::string("waitpid: ") + std::strerror(errno);
       return false;
@@ -83,7 +108,6 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
     ::usleep(20000);
   }
 
-  // Timed out with empty mount — fail closed (do not pretend success).
   int status = 0;
   ::waitpid(pid, &status, WNOHANG);
   error = "squashfuse mount not ready (timeout)";
@@ -115,8 +139,8 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error) {
   return false;
 }
 
-bool SetupAppMounts(std::string_view package_root, std::string_view data_dir,
-                    std::string& error) {
+bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
+                    std::string_view data_dir, std::string& error) {
   if (::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0) {
     if (errno != EINVAL && errno != EPERM) {
       error = std::string("MS_PRIVATE: ") + std::strerror(errno);
@@ -124,18 +148,39 @@ bool SetupAppMounts(std::string_view package_root, std::string_view data_dir,
     }
   }
 
-  if (!package_root.empty() && fs::exists(package_root)) {
-    const std::string pr{package_root};
-    if (::mount(pr.c_str(), pr.c_str(), nullptr, MS_BIND | MS_REC, nullptr) ==
-        0) {
-      ::mount(nullptr, pr.c_str(), nullptr,
-              MS_BIND | MS_REMOUNT | MS_RDONLY | MS_NODEV | MS_NOSUID, nullptr);
+  // Signed app code: readable + executable, not writable, no device/suid.
+  if (!package_root.empty()) {
+    if (!BindRemount(std::string(package_root),
+                     MS_RDONLY | MS_NODEV | MS_NOSUID,
+                     /*required=*/false, error)) {
+      return false;
     }
   }
 
+  // RW cell: state only — never execute from /data (ADR-009).
   if (!data_dir.empty()) {
     fs::create_directories(data_dir);
+    if (!BindRemount(std::string(data_dir),
+                     MS_NODEV | MS_NOSUID | MS_NOEXEC,
+                     /*required=*/true, error)) {
+      return false;
+    }
   }
+
+  // Soft RO for platform trees inside the app mount ns (scaffold stand-in
+  // for dm-verity RO slots).
+  if (!sysroot.empty()) {
+    const std::string root{sysroot};
+    if (!BindRemount(root + "/system", MS_RDONLY | MS_NODEV | MS_NOSUID,
+                     /*required=*/false, error)) {
+      return false;
+    }
+    if (!BindRemount(root + "/plna", MS_RDONLY | MS_NODEV | MS_NOSUID,
+                     /*required=*/false, error)) {
+      return false;
+    }
+  }
+
   return true;
 }
 

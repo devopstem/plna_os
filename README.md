@@ -15,6 +15,8 @@ Security by devopstem — specialized OS for **retail**, **smart home**, and **G
 | [ADR-004](docs/ADR-004-ui-stack-glass-wayland.md) | UI: C++ System UI + Kotlin apps → Skia/Wayland |
 | [ADR-007](docs/ADR-007-ecosystem-capabilities.md) | HW/SW capabilities → brokers & permissions |
 | [ADR-008](docs/ADR-008-hard-core-security.md) | Hard core: TCB, OEM perms, **no asm cosplay** |
+| [ADR-009](docs/ADR-009-immutable-root-and-cells.md) | RO system slots + isolated RW cells (`noexec`) |
+| [ADR-010](docs/ADR-010-offline-voice-ai.md) | Offline Daemon: Whisper + GGUF LLM + Piper via `voiced`/`aid`/`audiod` |
 | [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | GitHub Actions + SonarCloud **hard** quality gates |
 
 **Device install:** not APK — `plna-factory-*.zip` via fastboot A/B, updates via `.plnaimg`, apps via `.plna`.  

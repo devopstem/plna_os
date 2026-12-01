@@ -37,6 +37,17 @@ cp "${ROOT}/system/policy/gpio.club.default.json" \
 mkdir -p "${KEYS}"
 "${BUILD}/tools/mkplna/mkplna" gen-keys --out "${KEYS}"
 cp "${KEYS}/publisher.pub" "${SYSROOT}/plna/keys/publishers/plna-store.pub"
+mkdir -p "${SYSROOT}/plna/voice/asr" "${SYSROOT}/plna/voice/llm" \
+  "${SYSROOT}/plna/voice/tts/voices" "${SYSROOT}/plna/voice/wake"
+cp "${ROOT}/system/policy/voice.offline.default.json" \
+  "${SYSROOT}/plna/voice/POLICY.json"
+# Install offline weights from local cache if present (never download in CI).
+if [[ -d "${ROOT}/.cache/voice-models" ]]; then
+  DOWNLOAD=0 "${ROOT}/scripts/fetch_offline_voice_models.sh" "${SYSROOT}" || true
+fi
+
+# Refresh ADR-009 RO attest after themes/keys land (init wrote an empty digest).
+"${BUILD}/system/securityd/securityd" write-ro-manifest --root "${SYSROOT}"
 
 rm -rf "${PKG}"
 "${BUILD}/tools/mkplna/mkplna" build \
@@ -62,6 +73,8 @@ PIDS+=($!)
 "${BUILD}/system/camerad/camerad" serve --root "${SYSROOT}" &
 PIDS+=($!)
 "${BUILD}/system/voiced/voiced" serve --root "${SYSROOT}" &
+PIDS+=($!)
+"${BUILD}/system/aid/aid" serve --root "${SYSROOT}" &
 PIDS+=($!)
 "${BUILD}/system/bled/bled" serve --root "${SYSROOT}" &
 PIDS+=($!)
@@ -275,13 +288,68 @@ print(f\"still bytes={j['bytes']} source={j['source']} -> {path}\")
 "
 
 echo
-echo "== voiced Daemon intent stub =="
+echo "== voiced / aid offline pipeline (ADR-010) =="
+mkdir -p "${SYSROOT}/data/system"
 "${BUILD}/tools/plna-call/plna-call" \
   --root "${SYSROOT}" \
   --token "${TOKEN}" \
   --service plna.service.voiced/v1 \
   --method status \
-  --need-perm plna.permission.VOICE_LISTEN
+  --need-perm plna.permission.VOICE_LISTEN \
+  > "${SYSROOT}/data/system/voice_status.json"
+cat "${SYSROOT}/data/system/voice_status.json"
+"${BUILD}/tools/plna-call/plna-call" \
+  --root "${SYSROOT}" \
+  --token "${TOKEN}" \
+  --service plna.service.aid/v1 \
+  --method status \
+  --need-perm plna.permission.VOICE_LISTEN \
+  > "${SYSROOT}/data/system/aid_status.json"
+cat "${SYSROOT}/data/system/aid_status.json"
+python3 -c "
+import json, pathlib
+cache = pathlib.Path('${ROOT}') / '.cache' / 'voice-models'
+vs = json.loads(pathlib.Path('${SYSROOT}/data/system/voice_status.json').read_text())
+aid = json.loads(pathlib.Path('${SYSROOT}/data/system/aid_status.json').read_text())
+models = vs.get('models', {})
+print('voiced models:', models.get('detail'))
+print('aid engine:', aid.get('engine'))
+have = (
+    cache.is_dir()
+    and (cache / 'ggml-base.bin').is_file()
+    and any(cache.glob('*.gguf'))
+    and any(cache.glob('*.onnx'))
+)
+if have:
+    assert models.get('asr') and models.get('llm') and models.get('tts'), models
+    assert aid.get('models', {}).get('llm') is True
+    print('OK: offline weights probed asr/llm/tts=yes')
+else:
+    print('NOTE: no .cache/voice-models — scaffold rules-fallback only')
+"
+"${BUILD}/tools/plna-call/plna-call" \
+  --root "${SYSROOT}" \
+  --token "${TOKEN}" \
+  --service plna.service.voiced/v1 \
+  --method utterance \
+  --need-perm plna.permission.VOICE_LISTEN \
+  --body '{"transcript":"открой планограмму"}' \
+  > "${SYSROOT}/data/system/voice_utter.json"
+cat "${SYSROOT}/data/system/voice_utter.json"
+python3 -c "
+import json, pathlib
+j = json.loads(pathlib.Path('${SYSROOT}/data/system/voice_utter.json').read_text())
+assert j.get('intent') == 'plna.intent.planogram.open', j
+assert j.get('via') in ('aid', 'rules-local-fallback'), j
+print('OK: utterance via', j.get('via'), '→', j.get('intent'))
+"
+"${BUILD}/tools/plna-call/plna-call" \
+  --root "${SYSROOT}" \
+  --token "${TOKEN}" \
+  --service plna.service.aid/v1 \
+  --method complete_intent \
+  --need-perm plna.permission.VOICE_LISTEN \
+  --body '{"transcript":"включи свет"}'
 "${BUILD}/tools/plna-call/plna-call" \
   --root "${SYSROOT}" \
   --token "${TOKEN}" \
@@ -289,6 +357,22 @@ echo "== voiced Daemon intent stub =="
   --method push_intent \
   --need-perm plna.permission.VOICE_LISTEN \
   --body '{"transcript":"open planogram aisle three","intent":"plna.intent.planogram.open","slots":{"aisle":3}}'
+"${BUILD}/tools/plna-call/plna-call" \
+  --root "${SYSROOT}" \
+  --token "${TOKEN}" \
+  --service plna.service.voiced/v1 \
+  --method speak \
+  --need-perm plna.permission.VOICE_LISTEN \
+  --body '{"text":"Планограмма открыта"}' \
+  > "${SYSROOT}/data/system/voice_speak.json"
+cat "${SYSROOT}/data/system/voice_speak.json"
+python3 -c "
+import json, pathlib
+j = json.loads(pathlib.Path('${SYSROOT}/data/system/voice_speak.json').read_text())
+assert j.get('accepted') is True, j
+assert j.get('audiod_queued') is True, j
+print('OK: speak queued to audiod')
+"
 "${BUILD}/tools/plna-call/plna-call" \
   --root "${SYSROOT}" \
   --token "${TOKEN}" \

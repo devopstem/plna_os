@@ -99,4 +99,82 @@ if grep -RInE --include='*.cpp' --include='*.hpp' 'plna-ipc' libs/plna_sandbox s
   warn "Review landlock paths mentioning plna-ipc (apps must use plna-app-ipc only)"
 fi
 
+# 9) Boot selfcheck + spawn gate must stay wired (hard).
+#    Net-namespace symbols are warn-only until that sandbox work lands.
+if [[ ! -f libs/plna_harden/src/selfcheck.cpp ]] \
+  || [[ ! -f libs/plna_harden/include/plna/harden/selfcheck.hpp ]]; then
+  fail "missing plna_harden selfcheck sources"
+fi
+if ! grep -q 'selfcheck=' system/plna-init/src/main.cpp; then
+  fail "plna-init must write a selfcheck= boot stamp"
+fi
+if ! grep -q 'device_mode' system/plna-init/src/main.cpp; then
+  fail "plna-init --device must maintain data/system/device_mode"
+fi
+if ! grep -q 'app_ipc_isolated' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck missing app_ipc_isolated"
+fi
+if ! grep -q 'boot_contract' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck missing boot_contract"
+fi
+if ! grep -q 'landlock_create_ruleset' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck missing Landlock ABI probe (landlock_create_ruleset)"
+fi
+if ! grep -q 'selfcheck=pass' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck must recognize selfcheck=pass"
+fi
+if ! grep -q 'RequireBoot' system/plna-spawn/src/main.cpp; then
+  fail "plna-spawn missing RequireBoot gate"
+fi
+if ! grep -q 'selfcheck=pass' system/plna-spawn/src/main.cpp; then
+  fail "plna-spawn must refuse launch unless selfcheck=pass"
+fi
+if ! grep -q 'PLNA_REQUIRE_BOOT_OK' system/plna-spawn/src/main.cpp \
+  || ! grep -q 'require-boot-ok' system/plna-spawn/src/main.cpp \
+  || ! grep -q 'device_mode' system/plna-spawn/src/main.cpp; then
+  fail "plna-spawn boot gate must honor PLNA_REQUIRE_BOOT_OK, --require-boot-ok, and device_mode"
+fi
+if ! grep -RIqE --include='*.cpp' --include='*.hpp' \
+    -e 'CLONE_NEWNET' -e 'enable_net_ns' \
+    libs/plna_sandbox system/plna-spawn; then
+  warn "CLONE_NEWNET / enable_net_ns not landed yet (net namespace gate still open)"
+fi
+
+# 10) ADR-009 immutable root + noexec RW cells
+if [[ ! -f docs/ADR-009-immutable-root-and-cells.md ]]; then
+  fail "missing docs/ADR-009-immutable-root-and-cells.md"
+fi
+if ! grep -q 'MS_NOEXEC' libs/plna_sandbox/src/mount.cpp; then
+  fail "SetupAppMounts must remount data cells with MS_NOEXEC"
+fi
+if ! grep -q 'mount_policy.json' system/plna-init/src/main.cpp; then
+  fail "plna-init must write data/system/mount_policy.json"
+fi
+if ! grep -q 'WriteRoManifest' system/plna-init/src/main.cpp; then
+  fail "plna-init must write RO attest manifest"
+fi
+if ! grep -q 'ro_manifest' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck missing ro_manifest gate"
+fi
+if ! grep -q 'mount_policy' libs/plna_harden/src/selfcheck.cpp; then
+  fail "selfcheck missing mount_policy gate"
+fi
+
+# 11) ADR-010 offline voice scaffold (brokers + no weight commits)
+if [[ ! -f docs/ADR-010-offline-voice-ai.md ]]; then
+  fail "missing docs/ADR-010-offline-voice-ai.md"
+fi
+if [[ ! -f system/aid/src/main.cpp ]] || [[ ! -f system/voiced/src/main.cpp ]]; then
+  fail "aid/voiced sources required for offline voice"
+fi
+if [[ ! -f libs/plna_voice/src/offline_pipeline.cpp ]]; then
+  fail "missing libs/plna_voice offline pipeline"
+fi
+if ! grep -q 'complete_intent' libs/plna_ipc/src/capability.cpp; then
+  fail "capability map missing aid complete_intent"
+fi
+if git ls-files -z | tr '\0' '\n' | grep -E '\.gguf$|ggml-.*\.bin$|/plna/voice/(asr|llm)/' >/dev/null; then
+  fail "offline voice weights must not be tracked by git"
+fi
+
 echo "OK: all static gates passed"
