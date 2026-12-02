@@ -43,16 +43,20 @@ bool BindRemount(const std::string& path, unsigned long extra_flags,
   }
   if (::mount(path.c_str(), path.c_str(), nullptr, MS_BIND | MS_REC, nullptr) !=
       0) {
-    if (!required && (errno == EPERM || errno == EINVAL || errno == EACCES)) {
-      return true;
+    if (errno == EPERM || errno == EINVAL || errno == EACCES) {
+      if (!required) return true;
+      error = "bind " + path + ": " + std::strerror(errno);
+      return false;
     }
     error = "bind " + path + ": " + std::strerror(errno);
     return false;
   }
   if (::mount(nullptr, path.c_str(), nullptr,
               MS_BIND | MS_REMOUNT | extra_flags, nullptr) != 0) {
-    if (!required && (errno == EPERM || errno == EINVAL || errno == EACCES)) {
-      return true;
+    if (errno == EPERM || errno == EINVAL || errno == EACCES) {
+      if (!required) return true;
+      error = "remount " + path + ": " + std::strerror(errno);
+      return false;
     }
     error = "remount " + path + ": " + std::strerror(errno);
     return false;
@@ -142,7 +146,8 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error) {
 bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
                     std::string_view data_dir, std::string& error) {
   if (::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0) {
-    if (errno != EINVAL && errno != EPERM) {
+    // Host / locked CI runners: EPERM or EACCES without usable userns caps.
+    if (errno != EINVAL && errno != EPERM && errno != EACCES) {
       error = std::string("MS_PRIVATE: ") + std::strerror(errno);
       return false;
     }

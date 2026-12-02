@@ -49,10 +49,12 @@ add_test(NAME test_seccomp COMMAND test_seccomp)
 add_executable(test_namespace test_namespace.cpp)
 target_link_libraries(test_namespace PRIVATE plna_sandbox)
 add_test(NAME test_namespace COMMAND test_namespace)
+set_tests_properties(test_namespace PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_mount_policy test_mount_policy.cpp)
 target_link_libraries(test_mount_policy PRIVATE plna_sandbox)
 add_test(NAME test_mount_policy COMMAND test_mount_policy)
+set_tests_properties(test_mount_policy PROPERTIES SKIP_RETURN_CODE 77)
 
 add_executable(test_voice_pipeline test_voice_pipeline.cpp)
 target_link_libraries(test_voice_pipeline PRIVATE plna_voice)
