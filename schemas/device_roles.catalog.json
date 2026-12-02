@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/device_roles.catalog.json",
+  "title": "PLNA Device Roles Catalog",
+  "description": "Blank-device enroll roles (ADR-011/012). Add rows for new verticals; do not reuse ids with new meaning.",
+  "plna_catalog_format": 1,
+  "adr": "ADR-012",
+  "form_factors": ["phone", "tablet", "panel", "desktop", "mini_pc"],
+  "roles": [
+    {
+      "id": "site.hub",
+      "form_factors": ["desktop", "mini_pc"],
+      "kiosk_default": false,
+      "summary": "Site admin hub — dashboard, enroll mint, local .plna store",
+      "domains": ["game_club", "retail", "retail_sco", "smart_home", "hospitality", "education", "logistics", "enterprise_kiosk"],
+      "typical_commands": [
+        "plna.cmd.packaged.install",
+        "plna.cmd.packaged.remove",
+        "plna.cmd.iot.scene.apply",
+        "plna.cmd.session.pc.get"
+      ]
+    },
+    {
+      "id": "club.room",
+      "form_factors": ["tablet", "panel", "phone"],
+      "kiosk_default": true,
+      "summary": "Game Club room terminal (e.g. VIP №12)",
+      "domains": ["game_club"],
+      "typical_commands": [
+        "plna.cmd.iot.light.set",
+        "plna.cmd.iot.door.unlock",
+        "plna.cmd.iot.hvac.set",
+        "plna.cmd.session.pc.get",
+        "plna.cmd.session.pc.start",
+        "plna.cmd.session.pc.stop"
+      ]
+    },
+    {
+      "id": "club.controller",
+      "form_factors": ["mini_pc", "panel"],
+      "kiosk_default": false,
+      "summary": "Back-of-house club controller",
+      "domains": ["game_club"],
+      "typical_commands": ["plna.cmd.gpio.write", "plna.cmd.iot.relay.set"]
+    },
+    {
+      "id": "retail.merchandiser",
+      "form_factors": ["phone", "tablet"],
+      "kiosk_default": true,
+      "summary": "Floor merchandiser handset",
+      "domains": ["retail"],
+      "typical_commands": [
+        "plna.cmd.media.scan.barcode",
+        "plna.cmd.media.capture.still",
+        "plna.cmd.system.network.get"
+      ]
+    },
+    {
+      "id": "retail.pos",
+      "form_factors": ["tablet", "panel", "mini_pc"],
+      "kiosk_default": true,
+      "summary": "Staffed POS",
+      "domains": ["retail"],
+      "typical_commands": [
+        "plna.cmd.media.scan.barcode",
+        "plna.cmd.peripheral.scale.read",
+        "plna.cmd.peripheral.fiscal.print"
+      ]
+    },
+    {
+      "id": "retail.self_checkout",
+      "form_factors": ["panel"],
+      "kiosk_default": true,
+      "summary": "Self-checkout lane (КСО)",
+      "domains": ["retail_sco"],
+      "typical_commands": [
+        "plna.cmd.media.scan.barcode",
+        "plna.cmd.peripheral.scale.read",
+        "plna.cmd.peripheral.fiscal.print"
+      ]
+    },
+    {
+      "id": "home.zone",
+      "form_factors": ["tablet", "panel"],
+      "kiosk_default": true,
+      "summary": "Smart-home / venue zone panel",
+      "domains": ["smart_home", "hospitality"],
+      "typical_commands": [
+        "plna.cmd.iot.light.set",
+        "plna.cmd.iot.hvac.set",
+        "plna.cmd.iot.scene.apply",
+        "plna.cmd.iot.door.lock"
+      ]
+    },
+    {
+      "id": "hospitality.room",
+      "form_factors": ["tablet", "panel"],
+      "kiosk_default": true,
+      "summary": "Hotel / room panel",
+      "domains": ["hospitality"],
+      "typical_commands": [
+        "plna.cmd.iot.light.set",
+        "plna.cmd.iot.hvac.set",
+        "plna.cmd.iot.door.unlock",
+        "plna.cmd.iot.scene.apply"
+      ]
+    },
+    {
+      "id": "education.lab",
+      "form_factors": ["tablet", "panel", "mini_pc"],
+      "kiosk_default": true,
+      "summary": "Classroom / lab terminal",
+      "domains": ["education"],
+      "typical_commands": [
+        "plna.cmd.session.pc.get",
+        "plna.cmd.iot.scene.apply",
+        "plna.cmd.media.scan.barcode"
+      ]
+    },
+    {
+      "id": "logistics.dock",
+      "form_factors": ["tablet", "phone", "panel"],
+      "kiosk_default": true,
+      "summary": "Warehouse / dock terminal",
+      "domains": ["logistics"],
+      "typical_commands": [
+        "plna.cmd.media.scan.barcode",
+        "plna.cmd.iot.relay.set",
+        "plna.cmd.system.network.get"
+      ]
+    },
+    {
+      "id": "enterprise.kiosk",
+      "form_factors": ["panel", "tablet"],
+      "kiosk_default": true,
+      "summary": "Generic locked business kiosk",
+      "domains": ["enterprise_kiosk"],
+      "typical_commands": [
+        "plna.cmd.system.network.get",
+        "plna.cmd.media.capture.still"
+      ]
+    }
+  ]
+}

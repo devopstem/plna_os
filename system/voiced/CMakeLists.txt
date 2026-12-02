@@ -1,3 +1,6 @@
 add_executable(voiced src/main.cpp)
 target_link_libraries(voiced PRIVATE plna_ipc plna_voice)
+if(PLNA_WITH_VOICE_ENGINES)
+  target_link_libraries(voiced PRIVATE plna_voice_asr plna_voice_tts)
+endif()
 target_compile_options(voiced PRIVATE -Wall -Wextra -Wpedantic)

@@ -4,7 +4,16 @@
   "title": "PLNA Ecosystem Capabilities Catalog",
   "description": "Security by devopstem — retail / smart home / Game Club. Apps never touch HAL raw.",
   "plna_catalog_format": 1,
-  "domains": ["retail", "smart_home", "game_club"],
+  "domains": [
+    "retail",
+    "retail_sco",
+    "smart_home",
+    "game_club",
+    "hospitality",
+    "education",
+    "logistics",
+    "enterprise_kiosk"
+  ],
   "layers": [
     "hardware",
     "hal",
@@ -184,6 +193,11 @@
   ],
   "device_profiles": [
     {
+      "id": "site.hub",
+      "kiosk": false,
+      "brokers": ["netd", "mqttd", "iotd", "gpiod", "packaged", "securityd", "datad"]
+    },
+    {
       "id": "retail.merchandiser",
       "kiosk": true,
       "brokers": ["netd", "bled", "camerad", "voiced", "locd"]
@@ -194,14 +208,30 @@
       "brokers": ["netd", "usbd", "camerad", "audiod"]
     },
     {
+      "id": "retail.self_checkout",
+      "kiosk": true,
+      "brokers": ["netd", "usbd", "camerad", "audiod", "inputd"]
+    },
+    {
+      "id": "club.room",
+      "kiosk": true,
+      "brokers": ["netd", "camerad", "gpiod", "iotd", "mqttd", "voiced"]
+    },
+    {
       "id": "club.kiosk",
       "kiosk": true,
-      "brokers": ["netd", "camerad", "gpiod", "mqttd", "voiced"]
+      "brokers": ["netd", "camerad", "gpiod", "mqttd", "voiced"],
+      "notes": "Legacy alias — prefer club.room (ADR-012)"
     },
     {
       "id": "club.controller",
       "kiosk": false,
-      "brokers": ["gpiod", "mqttd", "netd"]
+      "brokers": ["gpiod", "mqttd", "iotd", "netd"]
+    },
+    {
+      "id": "home.zone",
+      "kiosk": true,
+      "brokers": ["netd", "iotd", "mqttd", "voiced"]
     },
     {
       "id": "fleet.delivery",

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/products.schema.json",
+  "title": "PLNA Product Catalog Pack",
+  "description": "Business product data is NOT baked into the OS image. Hub/admin distributes signed packs (all_products_v1.json, …) into device cells. OS only defines this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plna_catalog_format", "catalog_id", "version", "products"],
+  "properties": {
+    "plna_catalog_format": { "const": 1 },
+    "catalog_id": {
+      "type": "string",
+      "description": "e.g. by.retail.products or site-local id",
+      "minLength": 1
+    },
+    "version": { "type": "integer", "minimum": 1 },
+    "locale": { "type": "string", "default": "be-BY" },
+    "currency": { "type": "string", "default": "BYN" },
+    "products": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sku", "name"],
+        "properties": {
+          "sku": { "type": "string" },
+          "barcode": { "type": "string" },
+          "name": { "type": "string" },
+          "price_minor": { "type": "integer", "minimum": 0 },
+          "vat_rate": { "type": "number" },
+          "unit": { "type": "string" },
+          "active": { "type": "boolean", "default": true }
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "sig": {
+      "type": "string",
+      "description": "Hub/site signature over canonical payload"
+    }
+  }
+}

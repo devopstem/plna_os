@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/enroll.schema.json",
+  "title": "PLNA Device Enroll Profile",
+  "description": "Signed blank-device enroll claim (ADR-011/012). Devices fail closed on invalid sig/exp/hash.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "plna_enroll_format",
+    "device_role",
+    "site_id",
+    "scope",
+    "apps",
+    "exp",
+    "sig"
+  ],
+  "properties": {
+    "plna_enroll_format": { "const": 1 },
+    "device_role": {
+      "type": "string",
+      "description": "Must exist in device_roles.catalog.json",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+    },
+    "site_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "scope": {
+      "type": "string",
+      "description": "Room/lane/zone id, e.g. vip-12 or sco-03",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "room_name": {
+      "type": "string",
+      "description": "Human label, e.g. VIP №12",
+      "maxLength": 256
+    },
+    "persist": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": [
+          "lang",
+          "theme",
+          "site_id",
+          "scope",
+          "device_role",
+          "room_name"
+        ]
+      },
+      "uniqueItems": true
+    },
+    "apps": {
+      "type": "array",
+      "minItems": 0,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "version", "url", "sha256", "publisher"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$"
+          },
+          "version": { "type": "string", "minLength": 1 },
+          "url": {
+            "type": "string",
+            "description": "Hub-only URL (plna://hub/... or https to site hub)",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "description": "SHA-256 of package content.sqfs (hex), checked before packaged install",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "publisher": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "app_config": {
+      "type": "object",
+      "description": "Per-package config objects keyed by package id",
+      "additionalProperties": { "type": "object" }
+    },
+    "caps": {
+      "type": "array",
+      "description": "Scoped capability strings, e.g. iot.room.vip-12",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_.-]*$"
+      },
+      "uniqueItems": true
+    },
+    "theme": { "type": "string" },
+    "hub": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "ipc_audience": { "type": "string" }
+      }
+    },
+    "exp": {
+      "type": "integer",
+      "description": "Unix expiry; enroll must be rejected after this",
+      "minimum": 1
+    },
+    "nonce": {
+      "type": "string",
+      "description": "One-time enroll nonce when hub requires single use"
+    },
+    "sig": {
+      "type": "string",
+      "description": "Detached or embedded signature over canonical payload (hub/site key)",
+      "minLength": 1
+    }
+  }
+}

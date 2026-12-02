@@ -81,10 +81,26 @@ Engines (llama.cpp / whisper.cpp / piper) must build for `aarch64` and `x86_64`.
 - Operator fetch script + `.gitignore` for weights; bootstrap installs from `.cache/voice-models` when present.
 - Unit test `test_voice_pipeline`.
 
-## Deferred (next tranche — engines)
+## Engines (opt-in, not the CI default)
 
-- `PLNA_WITH_VOICE_ENGINES=ON`: link whisper.cpp / llama.cpp / piper (or ONNX Runtime).
-- Real mic PCM path: `audiod.capture_*` → voiced STT → aid.
-- Real Piper PCM → `audiod.play_pcm`.
-- Optional wake-word under `/plna/voice/wake/`.
-- Publish / A/B — **not** part of this scaffold close-out.
+`PLNA_WITH_VOICE_ENGINES=OFF` by default so GitHub CI stays a userspace scaffold build.
+
+```bash
+./scripts/build_voice_engines.sh
+cmake -S . -B build -DPLNA_WITH_VOICE_ENGINES=ON
+cmake --build build
+```
+
+| Broker | Library | Role |
+|--------|---------|------|
+| `voiced` | whisper.cpp v1.9.6 | `pcm_path` float32 16 kHz → transcript |
+| `aid` | llama.cpp b12931 | GGUF → JSON, then `IntentAllowed` rail (rules if JSON fails) |
+| `voiced` | ONNX Runtime + espeak-ng | Piper → `data/system/last_tts.wav` |
+
+Weights stay in `.cache` / `/plna/voice` and are not linked into apps.
+
+## Still deferred
+
+- Live mic capture (`audiod.capture_*` device read) and speaker playback (ALSA/PipeWire).
+- Wake-word under `/plna/voice/wake/`.
+- aarch64 engine build (same script; host libs differ).

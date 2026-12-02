@@ -1,0 +1,11 @@
+PLNA OS
+Copyright (c) 2026 devopstem. All rights reserved.
+Security by devopstem.
+
+This product is licensed under the PLNA Proprietary Source License 1.0
+(see LICENSE). Attribution "Security by devopstem" must be preserved as
+required by that license.
+
+Third-party software included or linked optionally (OpenSSL, Wayland,
+SquashFS tools, whisper.cpp, llama.cpp, Piper/ONNX, etc.) is the property
+of its respective owners and is governed by its own license terms.

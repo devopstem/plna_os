@@ -21,6 +21,12 @@ int main() {
 
   assert(!plna::voice::IntentAllowed("os.apt_update"));
   assert(!plna::voice::IntentAllowed("plna.intent.shell.root"));
+  assert(!plna::voice::IntentAllowed("plna.intent.not.in.catalog"));
+
+  j = plna::voice::InferIntentRules("включи кондиционер");
+  assert(j["intent"] == "plna.intent.venue.hvac.set");
+  assert(j.contains("command"));
+  assert(j["command"] == "plna.cmd.iot.hvac.set");
 
   const auto missing = plna::voice::ResolveModelPaths("/tmp/plna-voice-missing");
   const auto p0 = plna::voice::ProbeModels(missing);

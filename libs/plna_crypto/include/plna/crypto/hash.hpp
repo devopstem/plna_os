@@ -8,6 +8,10 @@
 
 namespace plna::crypto {
 
+std::vector<uint8_t> Sha256(std::span<const uint8_t> data);
+std::string Sha256Hex(std::span<const uint8_t> data);
+std::string Sha256HexFile(std::string_view path);
+
 std::vector<uint8_t> Sha512(std::span<const uint8_t> data);
 std::string Sha512Hex(std::span<const uint8_t> data);
 std::string Sha512HexFile(std::string_view path);

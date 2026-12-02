@@ -88,3 +88,5 @@ See [`schemas/capabilities.catalog.json`](../schemas/capabilities.catalog.json) 
 **Positive:** clear product identity; every HW feature has one broker.
 
 **Non-goals:** general apt, arbitrary browsers in kiosk, apps opening raw BLE/MQTT/GPIO.
+
+**Deployment model:** blank image until signed QR enroll from a site hub; hub-only `.plna` distribution — [ADR-011](ADR-011-hub-enroll-blank-device.md).

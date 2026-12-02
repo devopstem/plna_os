@@ -1,3 +1,6 @@
 add_executable(aid src/main.cpp)
 target_link_libraries(aid PRIVATE plna_ipc plna_voice)
+if(PLNA_WITH_VOICE_ENGINES)
+  target_link_libraries(aid PRIVATE plna_voice_llm)
+endif()
 target_compile_options(aid PRIVATE -Wall -Wextra -Wpedantic)

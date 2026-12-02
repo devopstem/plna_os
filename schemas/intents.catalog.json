@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/intents.catalog.json",
+  "title": "PLNA Intent Catalog",
+  "description": "Allowlisted plna.intent.* for aid/voiced (ADR-010/012). Actuator intents must reference plna.cmd.*.",
+  "plna_catalog_format": 1,
+  "adr": "ADR-012",
+  "naming": {
+    "prefix": "plna.intent.",
+    "deny_substrings": ["apt", "shell", "root", "exec", "bash"]
+  },
+  "intents": [
+    {
+      "id": "plna.intent.unknown",
+      "command": null,
+      "summary": "Fallback — no actuator",
+      "slots": []
+    },
+    {
+      "id": "plna.intent.system.help",
+      "command": null,
+      "summary": "Explain allowed voice actions",
+      "slots": []
+    },
+    {
+      "id": "plna.intent.system.battery",
+      "command": "plna.cmd.system.power.get",
+      "summary": "Battery status",
+      "slots": []
+    },
+    {
+      "id": "plna.intent.system.network",
+      "command": "plna.cmd.system.network.get",
+      "summary": "Network status",
+      "slots": []
+    },
+    {
+      "id": "plna.intent.venue.light.set",
+      "command": "plna.cmd.iot.light.set",
+      "summary": "Domain-neutral light control (preferred)",
+      "slots": ["scope", "device_id", "on", "brightness"]
+    },
+    {
+      "id": "plna.intent.venue.door.unlock",
+      "command": "plna.cmd.iot.door.unlock",
+      "summary": "Domain-neutral door unlock",
+      "slots": ["scope", "device_id", "reason"]
+    },
+    {
+      "id": "plna.intent.venue.door.lock",
+      "command": "plna.cmd.iot.door.lock",
+      "summary": "Domain-neutral door lock",
+      "slots": ["scope", "device_id"]
+    },
+    {
+      "id": "plna.intent.venue.hvac.set",
+      "command": "plna.cmd.iot.hvac.set",
+      "summary": "HVAC / AC setpoint",
+      "slots": ["scope", "device_id", "mode", "celsius"]
+    },
+    {
+      "id": "plna.intent.venue.scene.apply",
+      "command": "plna.cmd.iot.scene.apply",
+      "summary": "Apply scene",
+      "slots": ["scope", "scene_id"]
+    },
+    {
+      "id": "plna.intent.club.light.set",
+      "command": "plna.cmd.iot.light.set",
+      "summary": "Alias — Game Club voice (maps to venue light)",
+      "alias_of": "plna.intent.venue.light.set",
+      "slots": ["scope", "device_id", "on", "brightness"],
+      "domains": ["game_club"]
+    },
+    {
+      "id": "plna.intent.club.door.unlock",
+      "command": "plna.cmd.iot.door.unlock",
+      "summary": "Alias — Game Club door",
+      "alias_of": "plna.intent.venue.door.unlock",
+      "slots": ["scope", "device_id", "reason"],
+      "domains": ["game_club"]
+    },
+    {
+      "id": "plna.intent.planogram.open",
+      "command": null,
+      "summary": "Open planogram UI (app-handled)",
+      "slots": ["aisle"],
+      "domains": ["retail"]
+    },
+    {
+      "id": "plna.intent.account.balance",
+      "command": null,
+      "summary": "Query account/balance via app",
+      "slots": [],
+      "domains": ["game_club", "retail"]
+    },
+    {
+      "id": "plna.intent.session.pc.status",
+      "command": "plna.cmd.session.pc.get",
+      "summary": "Who is on which seat/PC",
+      "slots": ["scope", "seat_id"],
+      "domains": ["game_club", "education"]
+    },
+    {
+      "id": "plna.intent.retail.scan",
+      "command": "plna.cmd.media.scan.barcode",
+      "summary": "Start barcode scan",
+      "slots": [],
+      "domains": ["retail", "retail_sco", "logistics"]
+    }
+  ]
+}

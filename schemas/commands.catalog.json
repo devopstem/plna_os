@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/commands.catalog.json",
+  "title": "PLNA Platform Command Catalog",
+  "description": "Security by devopstem — stable plna.cmd.* broker surface (ADR-012). Verticals use roles/enroll; do not fork command ids.",
+  "plna_catalog_format": 1,
+  "adr": "ADR-012",
+  "commands": [
+    {
+      "id": "plna.cmd.iot.light.set",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Set light / lamp state in a scoped zone",
+      "params": {
+        "scope": "string",
+        "device_id": "string",
+        "on": "boolean",
+        "brightness": "number?"
+      },
+      "domains": ["game_club", "smart_home", "hospitality", "retail", "education"]
+    },
+    {
+      "id": "plna.cmd.iot.light.get",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Read light state",
+      "params": { "scope": "string", "device_id": "string" },
+      "domains": ["game_club", "smart_home", "hospitality", "retail", "education"]
+    },
+    {
+      "id": "plna.cmd.iot.door.lock",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Lock door / maglock in scope",
+      "params": { "scope": "string", "device_id": "string" },
+      "domains": ["game_club", "smart_home", "hospitality", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.iot.door.unlock",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Unlock door / maglock in scope (audited)",
+      "params": { "scope": "string", "device_id": "string", "reason": "string?" },
+      "domains": ["game_club", "smart_home", "hospitality", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.iot.hvac.set",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Set HVAC / AC mode or setpoint",
+      "params": {
+        "scope": "string",
+        "device_id": "string",
+        "mode": "string?",
+        "celsius": "number?"
+      },
+      "domains": ["game_club", "smart_home", "hospitality", "education"]
+    },
+    {
+      "id": "plna.cmd.iot.relay.set",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Generic scoped relay (prefer typed light/door/hvac when known)",
+      "params": { "scope": "string", "device_id": "string", "on": "boolean" },
+      "domains": ["game_club", "smart_home", "logistics", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.iot.scene.apply",
+      "broker": "iotd",
+      "permission": "plna.permission.IOT_CONTROL",
+      "summary": "Apply named scene in scope (hub-defined)",
+      "params": { "scope": "string", "scene_id": "string" },
+      "domains": ["smart_home", "hospitality", "game_club", "education"]
+    },
+    {
+      "id": "plna.cmd.gpio.write",
+      "broker": "gpiod",
+      "permission": "plna.permission.GPIO_CONTROL",
+      "summary": "Low-level line write — OEM/integrator; apps prefer iot.*",
+      "params": { "chip": "string?", "line": "integer", "value": "integer" },
+      "domains": ["game_club", "smart_home", "logistics"]
+    },
+    {
+      "id": "plna.cmd.session.pc.get",
+      "broker": "datad",
+      "permission": "plna.permission.DATA_READ",
+      "summary": "Seat/PC session status in scope",
+      "params": { "scope": "string", "seat_id": "string?" },
+      "domains": ["game_club", "education"]
+    },
+    {
+      "id": "plna.cmd.session.pc.start",
+      "broker": "datad",
+      "permission": "plna.permission.DATA_WRITE",
+      "summary": "Start timed seat session",
+      "params": { "scope": "string", "seat_id": "string", "ttl_sec": "integer?" },
+      "domains": ["game_club", "education"]
+    },
+    {
+      "id": "plna.cmd.session.pc.stop",
+      "broker": "datad",
+      "permission": "plna.permission.DATA_WRITE",
+      "summary": "End seat session",
+      "params": { "scope": "string", "seat_id": "string" },
+      "domains": ["game_club", "education"]
+    },
+    {
+      "id": "plna.cmd.media.scan.barcode",
+      "broker": "camerad",
+      "permission": "plna.permission.CAMERA_SCAN",
+      "summary": "Scan barcode / QR via mediated camera",
+      "params": { "timeout_ms": "integer?" },
+      "domains": ["retail", "retail_sco", "logistics", "education"]
+    },
+    {
+      "id": "plna.cmd.media.capture.still",
+      "broker": "camerad",
+      "permission": "plna.permission.CAMERA",
+      "summary": "Capture still frame (PNG/JPEG path via broker)",
+      "params": {},
+      "domains": ["retail", "game_club", "logistics", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.peripheral.scale.read",
+      "broker": "usbd",
+      "permission": "plna.permission.USB_PERIPHERAL",
+      "summary": "Read weight from allowed scale",
+      "params": { "device_id": "string?" },
+      "domains": ["retail", "retail_sco"]
+    },
+    {
+      "id": "plna.cmd.peripheral.fiscal.print",
+      "broker": "usbd",
+      "permission": "plna.permission.USB_PERIPHERAL",
+      "summary": "Print fiscal / receipt job",
+      "params": { "job": "object" },
+      "domains": ["retail", "retail_sco"]
+    },
+    {
+      "id": "plna.cmd.system.network.get",
+      "broker": "netd",
+      "permission": "plna.permission.NETWORK",
+      "summary": "Network / Wi-Fi status summary",
+      "params": {},
+      "domains": ["game_club", "retail", "retail_sco", "smart_home", "hospitality", "education", "logistics", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.system.power.get",
+      "broker": "powerd",
+      "permission": "plna.permission.POWER_READ",
+      "summary": "Battery / power status",
+      "params": {},
+      "domains": ["retail", "game_club", "logistics", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.packaged.install",
+      "broker": "packaged",
+      "permission": "plna.permission.SYSTEM_UPDATE",
+      "summary": "Install signed .plna from hub allow-list only",
+      "params": { "package": "string", "version": "string?", "sha256": "string" },
+      "domains": ["game_club", "retail", "retail_sco", "smart_home", "hospitality", "education", "logistics", "enterprise_kiosk"]
+    },
+    {
+      "id": "plna.cmd.packaged.remove",
+      "broker": "packaged",
+      "permission": "plna.permission.SYSTEM_UPDATE",
+      "summary": "Remove installed .plna (admin / enroll revoke)",
+      "params": { "package": "string" },
+      "domains": ["game_club", "retail", "retail_sco", "smart_home", "hospitality", "education", "logistics", "enterprise_kiosk"]
+    }
+  ]
+}

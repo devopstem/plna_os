@@ -10,9 +10,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include "plna/catalog/commands.hpp"
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -63,6 +64,43 @@ void SeedPins(const fs::path& root) {
   };
 }
 
+plna::ipc::Response SetPin(const plna::ipc::BackendRequest& req, int num,
+                           bool value) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  std::lock_guard lock(g_gpio.mu);
+  auto it = g_gpio.pins.find(num);
+  if (it == g_gpio.pins.end()) {
+    resp.ok = false;
+    resp.error = "unknown pin";
+    return resp;
+  }
+  if (!it->second.allow_write) {
+    resp.ok = false;
+    resp.error = "pin is read-only";
+    return resp;
+  }
+  it->second.value = value;
+  std::string mode = "memory-stub";
+  std::string err;
+  if (plna::hal::GpioExport(num, err) &&
+      plna::hal::GpioSetDirection(num, true, err) &&
+      plna::hal::GpioWrite(num, value, err)) {
+    mode = "sysfs";
+  }
+  std::cout << "gpiod: SET gpio" << num << " (" << it->second.name
+            << ") = " << (value ? "HIGH" : "LOW") << " by " << req.package
+            << " [" << mode << "] cmd=plna.cmd.gpio.write\n";
+  resp.ok = true;
+  resp.body = {{"number", num},
+               {"name", it->second.name},
+               {"value", value},
+               {"mode", mode},
+               {"command", "plna.cmd.gpio.write"},
+               {"sysfs_error", err}};
+  return resp;
+}
+
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
   plna::ipc::Response resp;
   resp.id = req.id;
@@ -72,13 +110,19 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       resp.ok = true;
       resp.body = {
           {"service", "gpiod"},
-          {"version", 2},
-          {"mode", "policy+sysfs"},
+          {"version", 3},
+          {"mode", "catalog+sysfs"},
+          {"adr", "ADR-012"},
           {"pins", g_gpio.pins.size()},
           {"hal", plna::hal::ListGpioChips()},
-          {"methods", {"status", "list_pins", "get_pin", "set_pin"}},
+          {"catalog_command", "plna.cmd.gpio.write"},
+          {"methods",
+           {"status", "list_pins", "get_pin", "set_pin", "gpio.write",
+            "invoke"}},
       };
-    } else if (req.method == "list_pins") {
+      return resp;
+    }
+    if (req.method == "list_pins") {
       std::lock_guard lock(g_gpio.mu);
       nlohmann::json arr = nlohmann::json::array();
       for (const auto& [n, p] : g_gpio.pins) {
@@ -90,7 +134,9 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       }
       resp.ok = true;
       resp.body = {{"pins", arr}};
-    } else if (req.method == "get_pin") {
+      return resp;
+    }
+    if (req.method == "get_pin") {
       const int num = req.body.at("number").get<int>();
       std::lock_guard lock(g_gpio.mu);
       const auto it = g_gpio.pins.find(num);
@@ -103,42 +149,23 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
                      {"name", it->second.name},
                      {"value", it->second.value}};
       }
-    } else if (req.method == "set_pin") {
-      const int num = req.body.at("number").get<int>();
-      const bool value = req.body.at("value").get<bool>();
-      std::lock_guard lock(g_gpio.mu);
-      auto it = g_gpio.pins.find(num);
-      if (it == g_gpio.pins.end()) {
-        resp.ok = false;
-        resp.error = "unknown pin";
-      } else if (!it->second.allow_write) {
-        resp.ok = false;
-        resp.error = "pin is read-only";
-      } else {
-        it->second.value = value;
-        std::string mode = "memory-stub";
-        std::string err;
-        if (plna::hal::GpioExport(num, err) &&
-            plna::hal::GpioSetDirection(num, true, err) &&
-            plna::hal::GpioWrite(num, value, err)) {
-          mode = "sysfs";
-        } else if (!err.empty()) {
-          mode = "memory-stub";  // no privileges — keep logical state
-        }
-        std::cout << "gpiod: SET gpio" << num << " (" << it->second.name
-                  << ") = " << (value ? "HIGH" : "LOW") << " by " << req.package
-                  << " [" << mode << "]\n";
-        resp.ok = true;
-        resp.body = {{"number", num},
-                     {"name", it->second.name},
-                     {"value", value},
-                     {"mode", mode},
-                     {"sysfs_error", err}};
-      }
-    } else {
-      resp.ok = false;
-      resp.error = "unknown method";
+      return resp;
     }
+
+    const std::string body_cmd =
+        req.body.value("command", req.body.value("cmd", ""));
+    const auto resolved =
+        plna::catalog::ResolveCommandId("gpiod", req.method, body_cmd);
+    if (!resolved || *resolved != "plna.cmd.gpio.write") {
+      resp.ok = false;
+      resp.error = "DENIED: unknown or non-catalog gpio command";
+      return resp;
+    }
+    const int num = req.body.at("number").get<int>();
+    const bool value = req.body.contains("value")
+                           ? req.body.at("value").get<bool>()
+                           : req.body.value("on", false);
+    return SetPin(req, num, value);
   } catch (const std::exception& ex) {
     resp.ok = false;
     resp.error = ex.what();

@@ -23,6 +23,29 @@
     "version_code": { "type": "integer", "minimum": 1 },
     "sdk_min": { "type": "integer", "minimum": 1 },
     "sdk_target": { "type": "integer", "minimum": 1 },
+    "min_plna": {
+      "type": "string",
+      "description": "Minimum PLNA OS version (semver), e.g. 0.17.0"
+    },
+    "targets": {
+      "type": "array",
+      "description": "Compatible device_role ids from device_roles.catalog.json",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
+    "form_factors": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["phone", "tablet", "panel", "desktop", "mini_pc"]
+      },
+      "uniqueItems": true
+    },
+    "domains": {
+      "type": "array",
+      "items": { "type": "string" },
+      "uniqueItems": true
+    },
     "runtime": { "enum": ["native", "art"] },
     "entry": { "type": "string", "minLength": 1 },
     "entry_native": { "type": ["string", "null"] },

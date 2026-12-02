@@ -1,0 +1,46 @@
+{
+  "board": "generic-pc-hub",
+  "product": "PLNA Site Hub (PC / mini-PC)",
+  "arch": "x86_64",
+  "profile": "site.hub",
+  "installer": "uefi-iso",
+  "bootloader": "uefi-ab",
+  "slots": ["a", "b"],
+  "hal": ["wifi", "ethernet", "tpm2", "drm"],
+  "brokers": [
+    "netd",
+    "mqttd",
+    "iotd",
+    "gpiod",
+    "packaged",
+    "securityd",
+    "datad",
+    "voiced",
+    "audiod",
+    "powerd"
+  ],
+  "notes": "Same PLNA command surface as phone/panel (ADR-012). Hub role via enroll/claim; blank until site claim. ISO installer is mkimage target (future).",
+  "partitions": [
+    { "name": "efi_a", "size_mib": 64, "type": "esp" },
+    { "name": "efi_b", "size_mib": 64, "type": "esp" },
+    { "name": "boot_a", "size_mib": 128, "type": "boot" },
+    { "name": "boot_b", "size_mib": 128, "type": "boot" },
+    { "name": "system_a", "size_mib": 4096, "type": "system" },
+    { "name": "system_b", "size_mib": 4096, "type": "system" },
+    { "name": "plna_a", "size_mib": 1024, "type": "plna" },
+    { "name": "plna_b", "size_mib": 1024, "type": "plna" },
+    { "name": "vendor", "size_mib": 512, "type": "vendor" },
+    { "name": "userdata", "size_mib": 32768, "type": "userdata" }
+  ],
+  "factory_images": [
+    { "name": "boot", "file": "boot.img", "partition_slot": "boot_a", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "partition_slot": "system_a", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "partition_slot": "plna_a", "stub_bytes": 32768, "verity": true },
+    { "name": "vendor", "file": "vendor.img", "partition_slot": "vendor", "stub_bytes": 8192, "verity": true }
+  ],
+  "ota_payloads": [
+    { "name": "boot", "file": "boot.img", "logical": "boot", "stub_bytes": 4096 },
+    { "name": "system", "file": "system.img", "logical": "system", "stub_bytes": 65536, "verity": true },
+    { "name": "plna", "file": "plna.img", "logical": "plna", "stub_bytes": 32768, "verity": true }
+  ]
+}

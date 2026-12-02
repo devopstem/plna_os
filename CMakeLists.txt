@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(plna_os VERSION 0.16.0 LANGUAGES C CXX)
+project(plna_os VERSION 0.17.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(PLNA_BUILD_TESTS "Build unit/integration tests" ON)
+option(PLNA_WITH_VOICE_ENGINES "Link whisper.cpp, llama.cpp, and Piper (offline)" OFF)
 
 find_package(OpenSSL REQUIRED)
 find_package(Threads REQUIRED)
@@ -22,6 +23,7 @@ add_subdirectory(libs/plna_sandbox)
 add_subdirectory(libs/plna_harden)
 add_subdirectory(libs/plna_hal)
 add_subdirectory(libs/plna_sdk)
+add_subdirectory(libs/plna_catalog)
 add_subdirectory(libs/plna_voice)
 add_subdirectory(system/packaged)
 add_subdirectory(system/plna-init)
@@ -36,6 +38,7 @@ add_subdirectory(system/camerad)
 add_subdirectory(system/voiced)
 add_subdirectory(system/bled)
 add_subdirectory(system/mqttd)
+add_subdirectory(system/iotd)
 add_subdirectory(system/gpiod)
 add_subdirectory(system/usbd)
 add_subdirectory(system/powerd)
@@ -49,6 +52,7 @@ add_subdirectory(examples/hello_sdk)
 add_subdirectory(apps/retail_planogram)
 add_subdirectory(tools/mkplna)
 add_subdirectory(tools/plna-call)
+add_subdirectory(tools/plna-enroll)
 
 # Install theme into build tree for convenience
 file(COPY ${CMAKE_SOURCE_DIR}/system/themes/glass_neon.json

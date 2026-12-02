@@ -124,7 +124,8 @@ void RefreshStatus(State& st) {
   const auto ipc = fs::path(st.root) / "run" / "plna-ipc";
   for (const char* n :
        {"ipcd", "datad", "notifd", "netd", "camerad", "voiced", "bled", "mqttd",
-        "gpiod", "usbd", "powerd", "locd", "audiod", "inputd", "updated"}) {
+        "iotd", "gpiod", "usbd", "powerd", "locd", "audiod", "inputd",
+        "updated"}) {
     const bool up = fs::exists(ipc / (std::string(n) + ".sock"));
     st.services.push_back({n, up});
     if (std::string(n) == "voiced") st.daemon_online = up;

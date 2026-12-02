@@ -23,6 +23,10 @@ std::vector<uint8_t> Digest(std::span<const uint8_t> data, const EVP_MD* md) {
 
 }
 
+std::vector<uint8_t> Sha256(std::span<const uint8_t> data) {
+  return Digest(data, EVP_sha256());
+}
+
 std::vector<uint8_t> Sha512(std::span<const uint8_t> data) {
   return Digest(data, EVP_sha512());
 }
@@ -34,6 +38,20 @@ std::string ToHex(std::span<const uint8_t> bytes) {
     oss << std::setw(2) << static_cast<unsigned>(b);
   }
   return oss.str();
+}
+
+std::string Sha256Hex(std::span<const uint8_t> data) {
+  return ToHex(Sha256(data));
+}
+
+std::string Sha256HexFile(std::string_view path) {
+  std::ifstream in{std::string(path), std::ios::binary};
+  if (!in) {
+    throw std::runtime_error(std::string("cannot open: ") + std::string(path));
+  }
+  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
+                           std::istreambuf_iterator<char>());
+  return Sha256Hex(buf);
 }
 
 std::vector<uint8_t> FromHex(std::string_view hex) {

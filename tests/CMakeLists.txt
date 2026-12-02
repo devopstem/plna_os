@@ -57,3 +57,27 @@ add_test(NAME test_mount_policy COMMAND test_mount_policy)
 add_executable(test_voice_pipeline test_voice_pipeline.cpp)
 target_link_libraries(test_voice_pipeline PRIVATE plna_voice)
 add_test(NAME test_voice_pipeline COMMAND test_voice_pipeline)
+
+add_executable(test_catalog test_catalog.cpp)
+target_link_libraries(test_catalog PRIVATE plna_catalog)
+add_test(NAME test_catalog COMMAND test_catalog)
+
+add_executable(test_enroll test_enroll.cpp)
+target_link_libraries(test_enroll PRIVATE plna_catalog)
+add_test(NAME test_enroll COMMAND test_enroll)
+
+add_executable(test_enroll_cli test_enroll_cli.cpp)
+target_link_libraries(test_enroll_cli PRIVATE plna_catalog plna_crypto)
+add_dependencies(test_enroll_cli plna-enroll)
+add_test(NAME test_enroll_cli COMMAND test_enroll_cli)
+set_tests_properties(test_enroll_cli PROPERTIES
+  ENVIRONMENT "PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+add_executable(test_enroll_apps test_enroll_apps.cpp)
+target_link_libraries(test_enroll_apps PRIVATE plna_catalog plna_crypto)
+add_dependencies(test_enroll_apps plna-enroll mkplna packaged)
+add_test(NAME test_enroll_apps COMMAND test_enroll_apps)
+set_tests_properties(test_enroll_apps PROPERTIES
+  ENVIRONMENT "PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>;PLNA_MKPLNA_BIN=$<TARGET_FILE:mkplna>;PLNA_PACKAGED_BIN=$<TARGET_FILE:packaged>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})

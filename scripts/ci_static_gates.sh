@@ -177,4 +177,27 @@ if git ls-files -z | tr '\0' '\n' | grep -E '\.gguf$|ggml-.*\.bin$|/plna/voice/(
   fail "offline voice weights must not be tracked by git"
 fi
 
+# 12) ADR-012 platform catalogs (commands / intents / roles / enroll)
+if [[ ! -f docs/ADR-012-platform-command-surface.md ]]; then
+  fail "missing docs/ADR-012-platform-command-surface.md"
+fi
+for f in commands.catalog.json intents.catalog.json device_roles.catalog.json enroll.schema.json products.schema.json; do
+  if [[ ! -f "schemas/${f}" ]]; then
+    fail "missing schemas/${f} (ADR-012 foundation)"
+  fi
+done
+if [[ ! -f boards/generic-pc-hub/board.json ]]; then
+  fail "missing boards/generic-pc-hub/board.json"
+fi
+if [[ ! -f libs/plna_catalog/src/commands.cpp ]]; then
+  fail "missing plna_catalog commands.cpp"
+fi
+if [[ ! -f system/iotd/src/main.cpp ]]; then
+  fail "missing system/iotd (catalogued IoT broker)"
+fi
+if [[ ! -f tools/plna-enroll/src/main.cpp ]]; then
+  fail "missing tools/plna-enroll (mint/verify/apply)"
+fi
+python3 scripts/validate_platform_catalogs.py || fail "platform catalog validation failed"
+
 echo "OK: all static gates passed"

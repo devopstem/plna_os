@@ -7,10 +7,12 @@
 #include <string>
 #include <vector>
 
+#include "plna/catalog/intents.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
+#include "plna/voice/engines.hpp"
 #include "plna/voice/offline_pipeline.hpp"
 
 namespace fs = std::filesystem;
@@ -36,13 +38,17 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"service", "aid"},
           {"version", 1},
           {"role", "offline-llm-intent"},
-          {"engine", presence.llm ? "gguf-pending-link" : "rules-fallback"},
+          {"engine", plna::voice::VoiceEnginesLinked() && presence.llm
+                         ? "gguf"
+                         : (presence.llm ? "gguf-pending-link" : "rules-fallback")},
+          {"engines_linked", plna::voice::VoiceEnginesLinked()},
           {"models", {{"asr", presence.asr},
                       {"llm", presence.llm},
                       {"tts", presence.tts},
                       {"detail", presence.detail}}},
           {"llm_path", paths.llm_model},
           {"raw_shell", false},
+          {"intent_catalog", plna::catalog::BuiltinIntents().size()},
           {"methods", {"status", "complete_intent"}},
       };
     } else if (req.method == "complete_intent") {
@@ -53,18 +59,44 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         resp.error = "transcript required";
         return resp;
       }
-      // TODO(PLNA_WITH_VOICE_ENGINES): llama.cpp GGUF → JSON schema.
-      // Always rail through IntentAllowed after model output.
-      auto out = plna::voice::InferIntentRules(transcript);
+      nlohmann::json out = plna::voice::InferIntentRules(transcript);
       out["llm_weights"] = presence.llm;
-      if (presence.llm) {
+      if (plna::voice::VoiceEnginesLinked() && presence.llm) {
+        const auto eng =
+            plna::voice::CompleteIntentLlm(paths.llm_model, transcript);
+        if (eng.ok) {
+          try {
+            auto parsed = nlohmann::json::parse(eng.text);
+            if (parsed.is_object() && parsed.contains("intent")) {
+              out = std::move(parsed);
+              out["engine"] = "gguf";
+              out["transcript"] = transcript;
+              if (!out.contains("slots")) out["slots"] = nlohmann::json::object();
+              if (!out.contains("reply")) out["reply"] = "";
+            }
+          } catch (const std::exception& ex) {
+            out["note"] = std::string("llm JSON rejected: ") + ex.what() +
+                          " raw=" + eng.text.substr(0, 180);
+          }
+        } else {
+          out["note"] = eng.error.empty()
+                            ? "llm failed; used rules-fallback"
+                            : eng.error;
+        }
+      } else if (presence.llm) {
         out["note"] =
             "GGUF present but engine not linked; used rules-fallback";
       }
-      if (!plna::voice::IntentAllowed(out.value("intent", ""))) {
+      const std::string intent = out.value("intent", "");
+      if (!plna::voice::IntentAllowed(intent)) {
         resp.ok = false;
         resp.error = "DENIED: intent not allowlisted";
         return resp;
+      }
+      if (auto cmd = plna::catalog::IntentToCommand(intent)) {
+        out["command"] = *cmd;
+      } else {
+        out.erase("command");
       }
       resp.ok = true;
       resp.body = std::move(out);

@@ -5,6 +5,8 @@
 #include <filesystem>
 #include <fstream>
 
+#include "plna/catalog/intents.hpp"
+
 namespace fs = std::filesystem;
 
 namespace plna::voice {
@@ -64,14 +66,8 @@ ModelPresence ProbeModels(const ModelPaths& paths) {
 }
 
 bool IntentAllowed(std::string_view intent_id) {
-  if (intent_id.rfind("plna.intent.", 0) != 0) return false;
-  // Deny anything that looks like shell/package-manager escape.
-  const auto low = Lower(intent_id);
-  if (Contains(low, "apt") || Contains(low, "shell") || Contains(low, "root") ||
-      Contains(low, "exec")) {
-    return false;
-  }
-  return true;
+  // ADR-012: catalog-only allow-list (fail closed). Prefix alone is not enough.
+  return plna::catalog::IntentAllowed(intent_id);
 }
 
 nlohmann::json InferIntentRules(std::string_view transcript) {
@@ -89,16 +85,26 @@ nlohmann::json InferIntentRules(std::string_view transcript) {
     out["intent"] = intent;
     out["reply"] = reply;
     out["slots"] = std::move(slots);
+    if (auto cmd = plna::catalog::IntentToCommand(intent)) {
+      out["command"] = *cmd;
+    } else {
+      out.erase("command");
+    }
   };
 
   if (Contains(t, "планограм") || Contains(t, "planogram") ||
       Contains(t, "алле") || Contains(t, "aisle")) {
     set("plna.intent.planogram.open", "Открываю планограмму.",
         {{"aisle", 1}});
+  } else if (Contains(t, "кондиц") || Contains(t, "hvac") ||
+             Contains(t, "климат")) {
+    set("plna.intent.venue.hvac.set", "Настраиваю климат.",
+        {{"celsius", 22}});
   } else if (Contains(t, "свет") || Contains(t, "light") ||
              Contains(t, "ламп")) {
     const bool on = Contains(t, "вкл") || Contains(t, "on") ||
                     Contains(t, "зажг");
+    // Club alias kept for existing kiosk phrases; maps to same cmd.
     set("plna.intent.club.light.set",
         on ? "Включаю свет." : "Выключаю свет.",
         {{"on", on}});
@@ -113,12 +119,20 @@ nlohmann::json InferIntentRules(std::string_view transcript) {
     set("plna.intent.account.balance", "Запрашиваю счёт.");
   } else if (Contains(t, "дверь") || Contains(t, "door") ||
              Contains(t, "замок")) {
-    set("plna.intent.club.door.unlock", "Команда двери принята.",
-        {{"action", "unlock"}});
+    if (Contains(t, "закр") || Contains(t, "lock")) {
+      set("plna.intent.venue.door.lock", "Запираю дверь.",
+          {{"action", "lock"}});
+    } else {
+      set("plna.intent.club.door.unlock", "Команда двери принята.",
+          {{"action", "unlock"}});
+    }
+  } else if (Contains(t, "скан") || Contains(t, "barcode") ||
+             Contains(t, "штрих")) {
+    set("plna.intent.retail.scan", "Запускаю сканер.");
   } else if (Contains(t, "помог") || Contains(t, "help") ||
              Contains(t, "команд")) {
     set("plna.intent.system.help",
-        "Могу: планограмма, свет, батарея, сеть, счёт, дверь.");
+        "Могу: планограмма, свет, климат, батарея, сеть, счёт, дверь, сканер.");
   }
 
   if (!IntentAllowed(out["intent"].get<std::string>())) {

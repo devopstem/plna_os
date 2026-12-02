@@ -1,5 +1,6 @@
 # Build / local runtime (never publish)
 /build/
+/build-voice/
 /sysroot/
 /dist/
 /keys/

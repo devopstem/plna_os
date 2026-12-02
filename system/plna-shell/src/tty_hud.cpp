@@ -65,6 +65,7 @@ int RunTtyHud(const std::string& root, const std::string& theme_name) {
       {"voiced", ipc / "voiced.sock"},
       {"bled", ipc / "bled.sock"},
       {"mqttd", ipc / "mqttd.sock"},
+      {"iotd", ipc / "iotd.sock"},
       {"gpiod", ipc / "gpiod.sock"},
       {"usbd", ipc / "usbd.sock"},
       {"powerd", ipc / "powerd.sock"},

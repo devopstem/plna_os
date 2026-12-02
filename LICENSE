@@ -1,0 +1,136 @@
+PLNA OS Proprietary Source License 1.0
+Copyright (c) 2026 devopstem. All rights reserved.
+Security by devopstem.
+
+================================================================================
+SUMMARY (non-binding — the terms below control)
+================================================================================
+You may use and build this source for PLNA-based products, but you must keep
+devopstem copyright and attribution. You may not strip branding, claim PLNA OS
+as your own OS, or redistribute the core as a competing open-source fork without
+a written agreement. Third-party components keep their own licenses.
+
+================================================================================
+1. DEFINITIONS
+================================================================================
+"Software" means the PLNA OS source tree, binaries built from it, schemas, ADRs,
+tools, and accompanying materials in this repository, excluding third-party code
+under separate licenses (see THIRD_PARTY notices where present).
+
+"Licensor" means devopstem.
+
+"You" means any individual or legal entity exercising rights under this License.
+
+================================================================================
+2. GRANT OF RIGHTS
+================================================================================
+Subject to full compliance with this License, Licensor grants You a worldwide,
+non-exclusive, non-transferable (except as in §6), revocable license to:
+
+  (a) use, build, and run the Software for development, testing, and deployment
+      of devices and services that run PLNA OS;
+  (b) modify the Software for Your internal use and for products You ship that
+      remain clearly based on PLNA OS;
+  (c) redistribute source or binaries of the Software ONLY together with this
+      License file, the copyright notice, and required attribution (§3).
+
+No trademark license is granted except the limited attribution right in §3.
+
+================================================================================
+3. ATTRIBUTION AND COPYRIGHT (MANDATORY)
+================================================================================
+You MUST retain in all copies and substantial portions of the Software:
+
+  • this LICENSE file;
+  • copyright notices: "Copyright (c) 2024–2026 devopstem";
+  • the phrase "Security by devopstem" in user-facing security/about surfaces
+    and primary documentation derived from this tree (README, About, OOBE),
+    unless Licensor gives prior written permission to vary placement.
+
+You MUST NOT:
+
+  • remove, obscure, or alter copyright, license, or attribution notices;
+  • rebrand the Software as a third-party OS in a way that denies Licensor
+    authorship of the PLNA OS core;
+  • present modified builds as "official PLNA" without written authorization.
+
+================================================================================
+4. RESTRICTIONS
+================================================================================
+Except as expressly allowed above, You may NOT:
+
+  (a) sell, sublicense, or offer the unmodified or modified Software as a
+      standalone competing OS distribution under another brand without a
+      separate written OEM / distribution agreement with Licensor;
+  (b) use Licensor’s names, logos, or "PLNA" marks in a misleading way that
+      implies endorsement of Your unrelated product;
+  (c) strip Zero Trust / security documentation or gates solely to claim
+      compliance You do not implement;
+  (d) use the Software for unlawful purposes.
+
+App packages (`.plna`) You author remain Your copyright; they must still obey
+device policy (signed install, broker-only I/O) when running on PLNA OS.
+
+================================================================================
+5. THIRD-PARTY COMPONENTS
+================================================================================
+Optional or vendored third-party code (for example voice engines, Wayland,
+OpenSSL, SquashFS tools) is licensed under its own terms. Those terms control
+for those components. This License applies to Licensor-authored PLNA code.
+
+Offline model weights are NOT licensed under this file and MUST NOT be
+committed to this repository; obtain and use them under their upstream terms.
+
+================================================================================
+6. OEM AND COMMERCIAL DISTRIBUTION
+================================================================================
+Shipping factory images, hub appliances, or branded devices at scale that
+redistribute PLNA OS binaries is permitted for Your products under §2, provided
+§3 attribution remains. Exclusive relicensing, white-label removal of
+devopstem attribution, or transfer of Licensor copyright requires a written
+agreement with Licensor.
+
+================================================================================
+7. PATENT AND FEEDBACK
+================================================================================
+No patent license is granted except as necessary to exercise §2 for the
+Software as provided. Feedback You give Licensor may be used freely without
+obligation to You.
+
+================================================================================
+8. TERMINATION
+================================================================================
+This License terminates automatically if You breach it. Upon termination You
+must cease redistribution of the Software. §§3, 5, 7, 9, and 10 survive.
+
+================================================================================
+9. DISCLAIMER OF WARRANTY
+================================================================================
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, AND NON-INFRINGEMENT. YOU USE IT AT YOUR OWN RISK.
+
+================================================================================
+10. LIMITATION OF LIABILITY
+================================================================================
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, LICENSOR SHALL NOT BE LIABLE FOR ANY
+INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR ANY LOSS
+OF PROFITS, DATA, OR GOODWILL, ARISING FROM USE OF THE SOFTWARE, EVEN IF
+ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
+
+================================================================================
+11. GOVERNING LAW
+================================================================================
+Unless a written OEM agreement states otherwise, this License is governed by
+the laws applicable in the Licensor’s principal place of business, without
+regard to conflict-of-law rules.
+
+================================================================================
+12. CONTACT
+================================================================================
+Copyright holder: devopstem
+Project: PLNA OS
+For OEM / attribution exceptions: contact Licensor via the project’s official
+repository owner account.
+
+END OF TERMS

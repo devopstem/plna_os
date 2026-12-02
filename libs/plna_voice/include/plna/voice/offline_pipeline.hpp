@@ -28,10 +28,10 @@ struct ModelPresence {
 ModelPresence ProbeModels(const ModelPaths& paths);
 
 // Rule-based offline NLU used when LLM weights are absent (and as deny-rail
-// after LLM): only plna.intent.* prefixes from POLICY / built-in map.
+// after LLM): only catalogued plna.intent.* (ADR-012).
 nlohmann::json InferIntentRules(std::string_view transcript);
 
-// Returns true if intent id is allowlisted (plna.intent. system/club/retail…).
+// True iff intent is in schemas/intents.catalog.json builtins (fail closed).
 bool IntentAllowed(std::string_view intent_id);
 
 }
