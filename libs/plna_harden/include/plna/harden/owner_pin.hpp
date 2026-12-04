@@ -24,7 +24,15 @@ bool OwnerPinConfigured(std::string_view root);
 PinResult SetRecoverySecret(std::string_view root, std::string_view secret);
 PinResult CheckRecoverySecret(std::string_view root, std::string_view secret);
 
-// After successful recovery check: wipe recovery material and require new PIN.
+// Wipe recovery verifier only (does not touch owner PIN).
+PinResult ClearRecoverySecret(std::string_view root);
+
+// Atomic recovery: check secret → set new owner PIN → clear recovery.
+// If SetOwnerPin fails, recovery material stays intact.
+PinResult RecoverOwnerPin(std::string_view root, std::string_view secret,
+                          std::string_view new_pin);
+
+// Deprecated name kept for callers: clears recovery only (not owner PIN).
 PinResult ConsumeRecoveryAndClearPin(std::string_view root);
 
-}  // namespace plna::harden
+}

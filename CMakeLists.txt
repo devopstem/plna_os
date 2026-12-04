@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(plna_os VERSION 0.18.0 LANGUAGES C CXX)
+project(plna_os VERSION 0.19.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,7 @@ add_subdirectory(tools/plna-enroll)
 
 # Install theme into build tree for convenience
 file(COPY ${CMAKE_SOURCE_DIR}/system/themes/glass_neon.json
+          ${CMAKE_SOURCE_DIR}/system/themes/graphite.json
      DESTINATION ${CMAKE_BINARY_DIR}/themes)
 
 if(PLNA_BUILD_TESTS)

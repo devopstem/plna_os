@@ -1,8 +1,10 @@
 // com.plna.hub.dashboard — site hub enroll mint/list UI (ADR-011).
 // Security by devopstem. No raw sockets/HW: forks allowlisted plna-enroll only.
 #include <cairo/cairo.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-client.h>
@@ -33,7 +35,7 @@ constexpr int kH = 640;
 
 struct Options {
   std::string enrolls_dir = "data/hub/enrolls";
-  std::string enroll_bin = "plna-enroll";
+  std::string enroll_bin;  // absolute only (PLNA_ENROLL_BIN / --enroll-bin)
   std::string hub_priv;
   std::string hub_id = "site-hub-1";
   std::string hub_ipv4 = "192.168.1.10";
@@ -75,7 +77,11 @@ struct State {
 };
 
 int RunEnroll(std::vector<std::string> argv) {
-  if (argv.empty()) return 127;
+  if (argv.empty() || argv[0].empty() || argv[0][0] != '/' ||
+      argv[0].find("..") != std::string::npos) {
+    return 127;
+  }
+  if (::access(argv[0].c_str(), X_OK) != 0) return 127;
   const pid_t pid = ::fork();
   if (pid < 0) return 127;
   if (pid == 0) {
@@ -105,9 +111,44 @@ void RefreshList(State& st) {
   if (st.selected >= static_cast<int>(st.profiles.size())) st.selected = 0;
 }
 
+bool HubPrivPathOk(const std::string& priv_path, std::string* why) {
+  static constexpr const char* kPrefix = "/data/hub/keys/";
+  if (priv_path.size() <= std::strlen(kPrefix) ||
+      priv_path.compare(0, std::strlen(kPrefix), kPrefix) != 0) {
+    if (why) *why = "DENIED: hub priv must start with /data/hub/keys/";
+    return false;
+  }
+  if (priv_path.find("..") != std::string::npos) {
+    if (why) *why = "DENIED: hub priv path";
+    return false;
+  }
+  const int fd = ::open(priv_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    if (why) *why = "DENIED: hub priv open";
+    return false;
+  }
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 32) {
+    ::close(fd);
+    if (why) *why = "DENIED: hub priv not 32-byte regular file";
+    return false;
+  }
+  if ((st.st_mode & 077) != 0) {
+    ::close(fd);
+    if (why) *why = "DENIED: hub priv mode must be 0600";
+    return false;
+  }
+  ::close(fd);
+  return true;
+}
+
 bool MintProfile(State& st) {
-  if (st.opt.hub_priv.empty()) {
-    st.status = "DENIED: --hub-priv required (hub key stays off-image)";
+  if (const char* e = std::getenv("PLNA_HUB_PRIV")) {
+    if (*e) st.opt.hub_priv = e;
+  }
+  std::string why;
+  if (!HubPrivPathOk(st.opt.hub_priv, &why)) {
+    st.status = why;
     return false;
   }
   if (!fs::exists(st.opt.enroll_bin)) {
@@ -115,6 +156,13 @@ bool MintProfile(State& st) {
     return false;
   }
   fs::create_directories(st.opt.enrolls_dir);
+  if (st.opt.scope.find('/') != std::string::npos ||
+      st.opt.scope.find("..") != std::string::npos ||
+      st.opt.role.find('/') != std::string::npos ||
+      st.opt.role.find("..") != std::string::npos) {
+    st.status = "DENIED: bad scope/role";
+    return false;
+  }
   const auto out =
       fs::path(st.opt.enrolls_dir) /
       (st.opt.scope + "-" + st.opt.role + ".json");
@@ -276,8 +324,12 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
     }
   }
 }
-void PointerEnter(void*, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t,
-                  wl_fixed_t) {}
+void PointerEnter(void* data, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t sx,
+                  wl_fixed_t sy) {
+  auto* st = static_cast<State*>(data);
+  st->px = wl_fixed_to_double(sx);
+  st->py = wl_fixed_to_double(sy);
+}
 void PointerLeave(void*, wl_pointer*, uint32_t, wl_surface*) {}
 void PointerAxis(void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) {}
 void PointerFrame(void*, wl_pointer*) {}
@@ -320,8 +372,8 @@ void RegistryGlobal(void* data, wl_registry* registry, uint32_t name,
     st->wm_base = static_cast<xdg_wm_base*>(
         wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
   } else if (std::strcmp(iface, "wl_seat") == 0) {
-    st->seat = static_cast<wl_seat*>(
-        wl_registry_bind(registry, name, &wl_seat_interface, 5));
+    st->seat = static_cast<wl_seat*>(wl_registry_bind(
+        registry, name, &wl_seat_interface, version >= 5 ? 5 : version));
     wl_seat_add_listener(st->seat, &kSeatListener, st);
   }
 }

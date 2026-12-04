@@ -1,20 +1,97 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "plna/ipc/socket_util.hpp"
 
+#include <limits.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
+#include <string>
+#include <vector>
 
 namespace plna::ipc {
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string ReadExe(pid_t pid) {
+  if (pid <= 0) return {};
+  char buf[PATH_MAX];
+  const std::string link = "/proc/" + std::to_string(pid) + "/exe";
+  const ssize_t n = ::readlink(link.c_str(), buf, sizeof(buf) - 1);
+  if (n <= 0) return {};
+  buf[n] = '\0';
+  std::string exe(buf, static_cast<size_t>(n));
+  if (exe.find(" (deleted)") != std::string::npos) return {};
+  if (exe.empty() || exe[0] != '/') return {};
+  return exe;
+}
+
+// Exact match against allowlisted absolute paths (canonical). Basename alone
+// is not enough — a same-UID copy named "ipcd" must not pass.
+bool ExeIsAllowlisted(const std::string& exe, const char* want_base,
+                      const char* env_override) {
+  if (exe.empty() || !want_base) return false;
+  std::error_code ec;
+  const fs::path canon = fs::weakly_canonical(exe, ec);
+  if (ec) return false;
+  if (canon.filename() != want_base) return false;
+
+  std::vector<fs::path> allowed;
+  if (env_override) {
+    if (const char* e = std::getenv(env_override)) {
+      if (*e) allowed.emplace_back(e);
+    }
+  }
+  if (const char* root = std::getenv("PLNA_ROOT")) {
+    allowed.push_back(fs::path(root) / "bin" / want_base);
+    allowed.push_back(fs::path(root) / "system" / want_base / want_base);
+  }
+  char self[PATH_MAX];
+  const ssize_t n = ::readlink("/proc/self/exe", self, sizeof(self) - 1);
+  if (n > 0) {
+    self[n] = '\0';
+    const fs::path me(self);
+    // build tree: .../system/netd/netd → .../system/<want>/<want>
+    allowed.push_back(me.parent_path().parent_path() / want_base / want_base);
+    // installed siblings: .../bin/netd → .../bin/<want>
+    allowed.push_back(me.parent_path() / want_base);
+  }
+
+  for (const auto& cand : allowed) {
+    if (cand.empty() || cand.string()[0] != '/') continue;
+    if (cand.string().find("..") != std::string::npos) continue;
+    const fs::path ac = fs::weakly_canonical(cand, ec);
+    if (ec) continue;
+    if (ac == canon) return true;
+  }
+  return false;
+}
+
+bool PeerTrusted(pid_t pid, uid_t peer_uid) {
+  // Brokers are same-UID host scaffold; cross-UID is always deny.
+  if (peer_uid != ::getuid()) return false;
+  const std::string exe = ReadExe(pid);
+  if (exe.empty()) return false;
+  if (ExeIsAllowlisted(exe, "ipcd", "PLNA_IPCD_BIN")) return true;
+  // System shell OOBE dials netd/camerad directly (gateway MAC still required).
+  if (ExeIsAllowlisted(exe, "plna-shell", "PLNA_SHELL_BIN")) return true;
+  return false;
+}
+
+}
 
 int ListenUnix(std::string_view path) {
-  std::filesystem::path p{std::string(path)};
-  std::filesystem::create_directories(p.parent_path());
+  fs::path p{std::string(path)};
+  fs::create_directories(p.parent_path());
   std::error_code ec;
-  std::filesystem::remove(p, ec);
+  fs::remove(p, ec);
 
   const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
   if (fd < 0) return -1;
@@ -32,8 +109,9 @@ int ListenUnix(std::string_view path) {
     ::close(fd);
     return -1;
   }
-  // Same-UID host scaffold: deny other users from connecting to brokers.
-  ::chmod(p.c_str(), 0600);
+  if (::fchmod(fd, 0600) != 0) {
+    ::chmod(p.c_str(), 0600);
+  }
   if (::listen(fd, 16) != 0) {
     ::close(fd);
     return -1;
@@ -63,6 +141,20 @@ int ConnectUnix(std::string_view path) {
 
 void CloseFd(int fd) {
   if (fd >= 0) ::close(fd);
+}
+
+bool AcceptBrokerPeer(int client_fd) {
+  if (client_fd < 0) return false;
+  // Demo/CI only — never default-on in production paths.
+  if (const char* e = std::getenv("PLNA_ALLOW_BROKER_DIRECT")) {
+    if (e[0] == '1' && e[1] == '\0') return true;
+  }
+  ucred cred{};
+  socklen_t len = sizeof(cred);
+  if (::getsockopt(client_fd, SOL_SOCKET, SO_PEERCRED, &cred, &len) != 0) {
+    return false;
+  }
+  return PeerTrusted(cred.pid, cred.uid);
 }
 
 }

@@ -38,7 +38,9 @@ bool ReadSalt(const fs::path& path, std::string* out) {
 }
 
 bool WriteSalt(const fs::path& path, const std::string& salt) {
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+  const int fd = ::open(path.c_str(),
+                        O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
+                        0600);
   if (fd < 0) return false;
   const ssize_t n = ::write(fd, salt.data(), salt.size());
   ::close(fd);
@@ -97,7 +99,9 @@ PinResult SetMacFile(const fs::path& cell, const char* json_name,
   const auto jp = cell / json_name;
   const auto sp = cell / salt_name;
   {
-    const int fd = ::open(jp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    const int fd = ::open(jp.c_str(),
+                          O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
+                          0600);
     if (fd < 0) {
       r.error = "DENIED: cannot write pin verifier";
       return r;
@@ -154,7 +158,7 @@ PinResult CheckMacFile(const fs::path& cell, const char* json_name,
   return r;
 }
 
-}  // namespace
+}
 
 PinResult SetOwnerPin(std::string_view root, std::string_view pin) {
   return SetMacFile(fs::path(std::string(root)) / "data" / "system",
@@ -182,16 +186,34 @@ PinResult CheckRecoverySecret(std::string_view root, std::string_view secret) {
                       "recovery_pin.json", "recovery_pin.salt", secret);
 }
 
-PinResult ConsumeRecoveryAndClearPin(std::string_view root) {
+PinResult ClearRecoverySecret(std::string_view root) {
   PinResult r;
   const fs::path cell = fs::path(std::string(root)) / "data" / "system";
-  std::error_code ec;
-  fs::remove(cell / "recovery_pin.json", ec);
-  fs::remove(cell / "recovery_pin.salt", ec);
-  fs::remove(cell / "owner_pin.json", ec);
-  fs::remove(cell / "owner_pin.salt", ec);
+  std::error_code ec1, ec2;
+  fs::remove(cell / "recovery_pin.json", ec1);
+  fs::remove(cell / "recovery_pin.salt", ec2);
+  if (fs::exists(cell / "recovery_pin.json") ||
+      fs::exists(cell / "recovery_pin.salt")) {
+    r.error = "DENIED: recovery secret still present";
+    return r;
+  }
   r.ok = true;
   return r;
 }
 
-}  // namespace plna::harden
+PinResult RecoverOwnerPin(std::string_view root, std::string_view secret,
+                          std::string_view new_pin) {
+  auto chk = CheckRecoverySecret(root, secret);
+  if (!chk.ok) return chk;
+  // Set new PIN first — recovery stays until this succeeds.
+  auto set = SetOwnerPin(root, new_pin);
+  if (!set.ok) return set;
+  return ClearRecoverySecret(root);
+}
+
+PinResult ConsumeRecoveryAndClearPin(std::string_view root) {
+  // Historical name: never delete owner PIN here (that race wiped the device).
+  return ClearRecoverySecret(root);
+}
+
+}

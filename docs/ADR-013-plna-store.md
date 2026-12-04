@@ -79,9 +79,9 @@ Served only by Hub-mode `plna-stored` (not by apps):
 | `GET /v1/catalog` | Signed `index.json` (+ `.sig`) |
 | `GET /v1/pkgs/{id}/{version}/bundle` | Package directory stream |
 
-AuthZ MVP: enrolled site capability (HMAC) + hub pubkey pin. Fail closed on missing/invalid auth. Anonymity to “the whole Internet” is forbidden.
+AuthZ MVP: `{hub-store}/site.token` (0600) required on every GET as `X-Plna-Hub-Token` / `Authorization: Bearer`. Terminals install the same bytes as `data/system/hub.site.token` at enroll apply. Default Hub bind is `127.0.0.1` (`--listen-addr` for LAN). Anonymity to “the whole Internet” is forbidden.
 
-Hub LAN is TLS (rustls). First Hub start generates `{hub-store}/tls/hub.crt` and `hub.key` when both are missing. Terminals do not trust that cert anonymously. Enroll apply (later) writes `{sysroot}/data/system/hub.tls.crt` when the hub certificate is provided. Alternatively the signed enroll `hub.tls_pin_sha256` is the SHA-256 hex of the certificate DER. `netd` `http_get_hub` uses TLS unless signed `hub.tls` is false; a request body may force TLS on and cannot downgrade. No pin and no `hub.tls.crt` is DENIED.
+Hub LAN is TLS (rustls). First Hub start generates `{hub-store}/tls/hub.crt` and `hub.key` when both are missing (create uses `O_NOFOLLOW|O_EXCL`; symlink plant is DENIED). Terminals do not trust that cert anonymously. Enroll apply copies `hub.crt` → `{sysroot}/data/system/hub.tls.crt` (or requires signed `hub.tls_pin_sha256`). `netd` `http_get_hub` uses TLS unless signed `hub.tls` is false; a request body may force TLS on and cannot downgrade. No pin and no `hub.tls.crt` is DENIED. Brokers also require `SO_PEERCRED` peer `ipcd` / `plna-shell` (tests: `PLNA_ALLOW_BROKER_DIRECT=1` or `test_*`).
 
 ### Local IPC (`plna.service.stored/v1`)
 
@@ -104,6 +104,8 @@ Methods (permission-mapped in ipcd): `status`, `catalog_list`, `ingest_local`, `
 Apps and Store UI **must not** call `socket`/`connect`/`bind`. All egress:
 
 `caller → ipcd → netd` (or Hub `stored` LAN bind as a broker).
+
+`http_get_hub` paths are allowlisted (`/v1/catalog`, `/v1/catalog.sig`, `/v1/pkgs/{id}/{ver}/bundle`). Hub plaintext (`hub.tls: false` or body `tls:false`) is **DENIED**. Connect uses enrolled **ipv4 only** (no DNS — anti-rebind).
 
 Today `netd` blocks RFC1918 / link-local / loopback for generic `http_get`. Terminal→Hub therefore requires a **hub allowlist**:
 

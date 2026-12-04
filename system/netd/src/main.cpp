@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <memory>
 #include <csignal>
 #include <cstdint>
@@ -177,6 +178,37 @@ bool PathSafe(const std::string& path) {
   return true;
 }
 
+// Hub store paths only (ADR-013). No arbitrary GET against the hub port.
+bool HubStorePathSafe(const std::string& path) {
+  if (!PathSafe(path)) return false;
+  if (path == "/v1/catalog" || path == "/v1/catalog.sig") return true;
+  // /v1/pkgs/<id>/<version>/bundle
+  constexpr const char* kPref = "/v1/pkgs/";
+  if (path.rfind(kPref, 0) != 0) return false;
+  if (path.size() < sizeof("/v1/pkgs/a/b/bundle")) return false;
+  if (path.find("..") != std::string::npos) return false;
+  const auto rest = path.substr(std::strlen(kPref));
+  const auto slash1 = rest.find('/');
+  if (slash1 == std::string::npos || slash1 == 0) return false;
+  const auto rest2 = rest.substr(slash1 + 1);
+  const auto slash2 = rest2.find('/');
+  if (slash2 == std::string::npos || slash2 == 0) return false;
+  if (rest2.substr(slash2) != "/bundle") return false;
+  const auto id = rest.substr(0, slash1);
+  const auto ver = rest2.substr(0, slash2);
+  auto ok_seg = [](const std::string& s) {
+    if (s.empty() || s.size() > 128) return false;
+    for (unsigned char c : s) {
+      const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '.' || c == '_' ||
+                      c == '-';
+      if (!ok) return false;
+    }
+    return true;
+  };
+  return ok_seg(id) && ok_seg(ver);
+}
+
 // Never allow as hub target even when signed into enroll (fail closed).
 bool HubIpv4NeverAllowed(std::uint32_t be) {
   const std::uint32_t ip = ntohl(be);
@@ -282,18 +314,21 @@ HubEndpoint LoadEnrolledHubEndpoint(const fs::path& root) {
   return ep;
 }
 
-// Body may force TLS on. It cannot downgrade. Signed hub.tls=false is the
-// only plaintext opt-out; otherwise the hub port is always TLS.
+// Hub fetch is always TLS. Body may only force TLS on; signed hub.tls=false
+// is rejected (plaintext hub LAN is fail-closed).
 bool WantHubTls(const nlohmann::json& body, const HubEndpoint& ep) {
-  bool use_tls = true;
-  if (ep.tls_known) use_tls = ep.tls;
+  if (ep.tls_known && !ep.tls) {
+    throw std::runtime_error("DENIED: hub plaintext forbidden");
+  }
   if (body.contains("tls")) {
     if (!body["tls"].is_boolean()) {
       throw std::runtime_error("DENIED: hub tls flag invalid");
     }
-    if (body["tls"].get<bool>()) use_tls = true;
+    if (!body["tls"].get<bool>()) {
+      throw std::runtime_error("DENIED: hub plaintext forbidden");
+    }
   }
-  return use_tls;
+  return true;
 }
 
 // Preview is a JSON string. Binary hub bundles (PLNA1) are not UTF-8;
@@ -515,11 +550,35 @@ ssize_t IoRead(SSL* ssl, int fd, char* buf, size_t cap) {
 
 // Does not close fd. Caller owns the socket (and optional SSL session).
 nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
-                            const std::string& path, size_t max_bytes) {
+                            const std::string& path, size_t max_bytes,
+                            const fs::path& root) {
+  std::string hub_tok;
+  {
+    const fs::path tok_path = root / "data" / "system" / "hub.site.token";
+    const int tfd =
+        ::open(tok_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (tfd >= 0) {
+      char tbuf[512];
+      const ssize_t tn = ::read(tfd, tbuf, sizeof(tbuf) - 1);
+      ::close(tfd);
+      if (tn > 0) {
+        hub_tok.assign(tbuf, static_cast<size_t>(tn));
+        while (!hub_tok.empty() &&
+               (hub_tok.back() == '\n' || hub_tok.back() == '\r' ||
+                hub_tok.back() == ' ')) {
+          hub_tok.pop_back();
+        }
+      }
+    }
+  }
+  if (hub_tok.size() < 16) {
+    throw std::runtime_error("hub site token missing");
+  }
   std::ostringstream req;
   req << "GET " << (path.empty() ? "/" : path) << " HTTP/1.1\r\n"
       << "Host: " << host_header << "\r\n"
-      << "User-Agent: plna-netd/0.17\r\n"
+      << "User-Agent: plna-netd/0.18\r\n"
+      << "X-Plna-Hub-Token: " << hub_tok << "\r\n"
       << "Connection: close\r\n\r\n";
   const auto req_s = req.str();
   if (!IoWrite(ssl, fd, req_s.data(), req_s.size())) {
@@ -604,8 +663,12 @@ bool ConnectWithTimeout(int fd, const sockaddr* addr, socklen_t len,
 // checked before connect so a missing anchor does not open a socket.
 nlohmann::json HttpGetHub(const HubEndpoint& ep, const std::string& path,
                           size_t max_bytes, bool use_tls, const fs::path& root) {
-  if (!PathSafe(path)) {
+  if (!HubStorePathSafe(path)) {
     throw std::runtime_error("path blocked by netd policy");
+  }
+  if (!ep.connect_is_ipv4) {
+    // No DNS for hub fetch — enroll must carry authoritative ipv4 (anti-rebind).
+    throw std::runtime_error("DENIED: enroll hub ipv4 required");
   }
   std::optional<HubTlsTrust> trust;
   if (use_tls) {
@@ -613,52 +676,23 @@ nlohmann::json HttpGetHub(const HubEndpoint& ep, const std::string& path,
   }
   constexpr int kConnectTimeoutMs = 1500;
   Socket sock;
-  if (ep.connect_is_ipv4) {
-    sock.fd = ::socket(AF_INET, SOCK_STREAM, 0);
-    if (sock.fd < 0) throw std::runtime_error("socket failed");
-    SetSocketTimeouts(sock.fd);
-    sockaddr_in sa{};
-    sa.sin_family = AF_INET;
-    sa.sin_port = htons(static_cast<uint16_t>(ep.port));
-    sa.sin_addr = ep.connect_ipv4;
-    if (!ConnectWithTimeout(sock.fd, reinterpret_cast<sockaddr*>(&sa),
-                            sizeof(sa), kConnectTimeoutMs)) {
-      throw std::runtime_error("connect failed");
-    }
-  } else {
-    addrinfo hints{};
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_STREAM;
-    addrinfo* res = nullptr;
-    const std::string port_s = std::to_string(ep.port);
-    if (::getaddrinfo(ep.connect_host.c_str(), port_s.c_str(), &hints, &res) !=
-        0) {
-      throw std::runtime_error("DNS failed");
-    }
-    for (auto* p = res; p; p = p->ai_next) {
-      if (p->ai_family != AF_INET) continue;
-      auto* in = reinterpret_cast<sockaddr_in*>(p->ai_addr);
-      if (HubIpv4NeverAllowed(in->sin_addr.s_addr)) continue;
-      const int fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-      if (fd < 0) continue;
-      SetSocketTimeouts(fd);
-      if (ConnectWithTimeout(fd, p->ai_addr, p->ai_addrlen, kConnectTimeoutMs)) {
-        sock.fd = fd;
-        break;
-      }
-      ::close(fd);
-    }
-    ::freeaddrinfo(res);
-    if (sock.fd < 0) {
-      throw std::runtime_error("host resolves only to blocked addresses");
-    }
+  sock.fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (sock.fd < 0) throw std::runtime_error("socket failed");
+  SetSocketTimeouts(sock.fd);
+  sockaddr_in sa{};
+  sa.sin_family = AF_INET;
+  sa.sin_port = htons(static_cast<uint16_t>(ep.port));
+  sa.sin_addr = ep.connect_ipv4;
+  if (!ConnectWithTimeout(sock.fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa),
+                          kConnectTimeoutMs)) {
+    throw std::runtime_error("connect failed");
   }
   if (use_tls) {
     HubTlsSession tls;
     HandshakeHubTls(sock.fd, ep, &*trust, &tls);
-    return HttpExchange(sock.fd, tls.ssl, ep.host_header, path, max_bytes);
+    return HttpExchange(sock.fd, tls.ssl, ep.host_header, path, max_bytes, root);
   }
-  return HttpExchange(sock.fd, nullptr, ep.host_header, path, max_bytes);
+  return HttpExchange(sock.fd, nullptr, ep.host_header, path, max_bytes, root);
 }
 
 nlohmann::json ResolveHost(const std::string& host) {
@@ -793,7 +827,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"ifaces", ifaces},
           {"methods",
            {"status", "resolve", "http_get", "http_get_hub", "wifi_status",
-            "ifaces", "wifi_list_trusted", "wifi_connect_trusted",
+            "ifaces", "wifi_list_trusted", "wifi_scan", "wifi_connect_trusted",
             "wifi_failover"}},
           {"hub_fetch", "enroll-bound only (ADR-013)"},
       };
@@ -856,6 +890,54 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       std::lock_guard lock(g_wifi.mu);
       resp.ok = true;
       resp.body = {{"trusted", g_wifi.trusted}};
+    } else if (req.method == "wifi_scan") {
+      // Mediated scan (nmcli). Apps cannot dial netd.sock (Landlock app-ipc only),
+      // but any package with NETWORK may reach this via ipcd — intentional for now;
+      // tighten to shell-only perm if SSID privacy becomes a product requirement.
+      nlohmann::json networks = nlohmann::json::array();
+      FILE* pipe = ::popen(
+          "nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
+      if (pipe) {
+        char line[512];
+        while (std::fgets(line, sizeof(line), pipe) && networks.size() < 24) {
+          std::string row(line);
+          while (!row.empty() &&
+                 (row.back() == '\n' || row.back() == '\r')) {
+            row.pop_back();
+          }
+          if (row.empty()) continue;
+          const auto c1 = row.find(':');
+          if (c1 == std::string::npos) continue;
+          const auto c2 = row.find(':', c1 + 1);
+          std::string ssid = row.substr(0, c1);
+          if (ssid.empty() || ssid == "--") continue;
+          bool bad = false;
+          for (unsigned char ch : ssid) {
+            if (ch < 32 || ch > 126) {
+              bad = true;
+              break;
+            }
+          }
+          if (bad || ssid.size() > 32) continue;
+          int signal = 0;
+          std::string security;
+          if (c2 != std::string::npos) {
+            try {
+              signal = std::stoi(row.substr(c1 + 1, c2 - c1 - 1));
+            } catch (...) {
+              signal = 0;
+            }
+            security = row.substr(c2 + 1);
+          }
+          networks.push_back({{"ssid", ssid},
+                              {"signal", signal},
+                              {"security", security}});
+        }
+        ::pclose(pipe);
+      }
+      resp.ok = true;
+      resp.body = {{"networks", networks},
+                   {"source", networks.empty() ? "empty" : "nmcli"}};
     } else if (req.method == "wifi_connect_trusted") {
       const std::string ssid = req.body.at("ssid").get<std::string>();
       std::lock_guard lock(g_wifi.mu);
@@ -930,15 +1012,20 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      auto req = plna::ipc::ParseBackendRequest(raw);
-      const std::string secret = plna::ipc::DefaultIpcSecret();
-      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
-                                          req.gateway, secret)) {
+      if (!plna::ipc::AcceptBrokerPeer(cfd)) {
         resp.ok = false;
-        resp.id = req.id;
-        resp.error = "DENIED: backend gateway (call via ipcd)";
+        resp.error = "DENIED: peer not ipcd";
       } else {
-        resp = Handle(req, root);
+        auto req = plna::ipc::ParseBackendRequest(raw);
+        const std::string secret = plna::ipc::DefaultIpcSecret();
+        if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                            req.gateway, secret)) {
+          resp.ok = false;
+          resp.id = req.id;
+          resp.error = "DENIED: backend gateway (call via ipcd)";
+        } else {
+          resp = Handle(req, root);
+        }
       }
     } catch (const std::exception& ex) {
       resp.ok = false;

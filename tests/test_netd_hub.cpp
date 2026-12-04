@@ -164,7 +164,17 @@ int main() {
     auto r = CallNetd(sock, "http_get_hub",
                       {{"path", "/v1/catalog"}, {"tls", false}});
     Require(!r.ok, "tls downgrade deny");
-    Require(Err(r).find("tls") != std::string::npos, "downgrade text");
+    Require(Err(r).find("tls") != std::string::npos ||
+                Err(r).find("plaintext") != std::string::npos,
+            "downgrade text");
+  }
+  // Arbitrary hub paths are denied (catalog/pkgs only).
+  {
+    auto r = CallNetd(sock, "http_get_hub", {{"path", "/secret"}});
+    Require(!r.ok, "path allowlist deny");
+    Require(Err(r).find("path") != std::string::npos ||
+                Err(r).find("blocked") != std::string::npos,
+            "path allowlist text");
   }
   // Malformed signed pin fails closed. Connect is not attempted.
   draft["hub"]["tls_pin_sha256"] = "not-a-pin";

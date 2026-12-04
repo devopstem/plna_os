@@ -60,8 +60,8 @@ Hub may be installed from a factory/ISO-style PLNA image (same rules as tablets:
 ### First claim (hub or first admin device)
 
 1. Factory leaves the device **unclaimed** (no site password in the image).
-2. First-boot / claim flow: language, timezone, **owner PIN** (hashed via `securityd` / sealed storage), optional site name.
-3. Owner PIN unlocks hub admin UI and kiosk-exit / policy screens.
+2. **Hub PC only** (`boards/generic-pc-hub`, profile `site.hub`): Wayland Hub OOBE — language (EN/RU) → network (Offline or preferred SSID via mediated `wifi_scan`) → hub name → **strong owner password** (8..32 mixed) → self-signed Ed25519 site-hub keys + enroll → sign-in → glass **Home** (clock + dock). Terminals/tablets stay blank-until-QR (no Hub OOBE).
+3. Owner password is stored as HMAC-SHA-512 verifier (`owner_pin`); unlocks F2 System Setup, Hub Home lock, and kiosk-exit / policy screens. Re-claim is denied once enroll is present.
 
 ### Recovery (owner only)
 

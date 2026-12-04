@@ -1,6 +1,6 @@
 # PLNA OS
 
-**v0.18.0** — Security by **devopstem**.  
+**v0.19.0** — Security by **devopstem**.  
 Specialized Zero Trust OS for **retail**, **smart home**, **Game Club**, self-checkout, and related kiosks — **not** a general Linux desktop.
 
 [![CI](https://github.com/devopstem/plna_os/actions/workflows/ci.yml/badge.svg)](https://github.com/devopstem/plna_os/actions/workflows/ci.yml)
@@ -18,7 +18,7 @@ One userspace platform, many device roles:
 | Piece | Role |
 |-------|------|
 | Blank image | Device knows nothing until QR / enroll from the site hub |
-| Hub (PC / mini-PC) | Dashboard, mint enroll, local `.plna` store (TLS on LAN) |
+| Hub (PC / mini-PC) | First-boot Hub OOBE → glass Home; mint enroll; local `.plna` store (TLS on LAN) |
 | Terminals | Language → trusted Wi‑Fi → enroll → owner PIN → kiosk apps |
 | Brokers | Apps never own Wi‑Fi, camera, mic, GPIO, MQTT raw |
 
@@ -52,22 +52,21 @@ Apps are signed `.plna` packages only. IPC is Zero Trust: capability tokens (HMA
 
 ---
 
-## v0.18.0 highlights
+## v0.19.0 highlights
 
-- **GPL-3.0** — project license (was proprietary source-available)
-- **ADR-013 PLNA Store** — Rust `plna-stored` Hub/Terminal; LAN TLS; Terminal fetch via `netd` `http_get_hub` (pin or `hub.tls.crt`)
-- **OOBE** — blank device: lang → trusted Wi‑Fi (`wifi_connect_trusted`) → enroll → owner PIN; Wayland seat + TTY / `--oobe-apply`
-- **camerad `decode_qr`** — mediated QR; OOBE can consume `data/system/oobe_qr.png`
-- **Hub dashboard** — `apps/hub_dashboard` mint/list enroll via `plna-enroll` (no app sockets)
-- Owner PIN (HMAC-SHA-512 + salt), recovery schema, enroll hub TLS install on apply
+- **Hub PC OOBE** (`site.hub` / `generic-pc-hub` only) — language (EN/RU) → network (Offline / `netd` `wifi_scan`) → hub name → strong owner password → self-signed Ed25519 claim → sign-in → welcome
+- **Hub Home** — after claim: clock + hub name + bottom dock (Apps / Devices / Network / Settings / Lock); no desktop file clutter
+- **F2 System Setup** — theme / language / brightness; owner unlock accepts **full keyboard** passwords (same secret as Hub OOBE)
+- **Owner PIN / Hub password** — HMAC-SHA-512 + salt; Hub policy 8..32 mixed (upper/lower/digit/symbol); re-claim denied
+- Demo helper: `scripts/run_hub_oobe_demo.sh` / `--home` (requires `PLNA_DEMO=1` for `--seed-hub-home`)
 
-### Earlier (0.17)
+### Earlier (0.18)
 
-ADR-011/012 enroll + command surface; `plna-enroll` mint/verify/apply; catalogued `iotd` / `gpiod` / `aid`.
+GPL-3.0; ADR-013 PLNA Store (`plna-stored`); terminal OOBE; camerad `decode_qr`; hub dashboard mint/list.
 
-### Earlier (0.16–0.14)
+### Earlier (0.17–0.14)
 
-Hard-core boot gates, RO cells, offline voice scaffold, planogram `.plna`, SDK ABI 1.0.
+ADR-011/012 enroll + command surface; hard-core boot gates; offline voice scaffold; planogram `.plna`; SDK ABI 1.0.
 
 ---
 
@@ -78,6 +77,7 @@ Hard-core boot gates, RO cells, offline voice scaffold, planogram `.plna`, SDK A
 - Unsigned or hash-mismatched `.plna` / enroll → **DENIED**
 - Offline voice → allowlisted `plna.intent.*` only (never shell / `apt`)
 - Do not commit `keys/`, `.env`, private `.pem`, or voice weights (`*.gguf`, `ggml-*.bin`)
+- CI bots are TCB: GitHub Actions CI, CodeQL (`security-and-quality` + `security-extended`), SonarCloud Quality Gate + **AI Code Assurance** (`sonar.qualitygate.wait=true`) — see [docs/CI-CD-QUALITY-GATES.md](docs/CI-CD-QUALITY-GATES.md)
 
 ---
 
@@ -103,7 +103,14 @@ Dev keys: `keys/dev/` via demo (**gitignored**). Voice weights: `.cache/voice-mo
   --launch ./build/apps/retail_planogram/planogram
 ```
 
-Enroll / OOBE smoke:
+Hub OOBE / Home smoke (needs `WAYLAND_DISPLAY`):
+
+```bash
+./scripts/run_hub_oobe_demo.sh          # blank Hub first-boot
+./scripts/run_hub_oobe_demo.sh --home   # claimed Hub Home (PLNA_DEMO=1)
+```
+
+Enroll / terminal OOBE smoke:
 
 ```bash
 # mint: tools/plna-enroll  |  hub UI: apps/hub_dashboard

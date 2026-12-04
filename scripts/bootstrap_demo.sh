@@ -27,6 +27,8 @@ ctest --test-dir "${BUILD}" --output-on-failure
 "${BUILD}/system/plna-init/plna-init" --root "${SYSROOT}"
 mkdir -p "${SYSROOT}/plna/themes" "${SYSROOT}/data/system"
 cp "${ROOT}/system/themes/glass_neon.json" "${SYSROOT}/plna/themes/"
+cp "${ROOT}/system/themes/graphite.json" "${SYSROOT}/plna/themes/"
+# Demo default remains terminal/kiosk unless PLNA_BOARD_PROFILE=site.hub.
 cp "${ROOT}/system/policy/kiosk.retail.merchandiser.json" \
   "${SYSROOT}/data/system/kiosk.json"
 cp "${ROOT}/system/policy/wifi.trusted.default.json" \

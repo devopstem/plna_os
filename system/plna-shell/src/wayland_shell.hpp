@@ -11,6 +11,8 @@ struct KioskPolicy {
   std::string launcher_package;
   bool allow_install = true;
   bool allow_settings = true;
+  // "owner_pin" → exit/settings require PIN (fail closed: refuse without UI).
+  std::string settings_gate;
 };
 
 struct ShellOptions {

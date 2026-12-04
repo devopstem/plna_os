@@ -1,0 +1,15 @@
+{
+  "name": "graphite",
+  "accent": "#7DD3FC",
+  "accent_secondary": "#94A3B8",
+  "glass_opacity": 0.62,
+  "blur_px": 20,
+  "background": "#0B0F14",
+  "font_ui": "JetBrains Mono",
+  "font_display": "Space Grotesk",
+  "wallpaper": "void-grid",
+  "motion": {
+    "orb_pulse_ms": 2000,
+    "surface_fade_ms": 200
+  }
+}

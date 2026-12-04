@@ -2,8 +2,17 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 
 #include "plna/harden/owner_pin.hpp"
+
+namespace {
+void ScrubString(std::string* s) {
+  if (!s || s->empty()) return;
+  explicit_bzero(s->data(), s->size());
+  s->clear();
+}
+}
 
 namespace plna::shell {
 namespace {
@@ -18,7 +27,7 @@ std::string DropPath(const std::string& root) {
   return root + "/" + kDefaultEnrollDrop;
 }
 
-}  // namespace
+}
 
 void OobeUiInit(OobeUi* ui, const std::string& root) {
   if (!ui) return;
@@ -125,10 +134,10 @@ static bool FinishPin(OobeUi* ui, const std::string& root) {
     return true;
   }
   auto r = plna::harden::SetOwnerPin(root, ui->pin);
+  ScrubString(&ui->pin);
+  ScrubString(&ui->pin_confirm);
   if (!r.ok) {
     ui->status = r.error;
-    ui->pin.clear();
-    ui->pin_confirm.clear();
     ui->focus_path = true;
     return true;
   }
@@ -259,4 +268,4 @@ bool OobeUiKey(OobeUi* ui, const std::string& root, uint32_t keysym,
   return false;
 }
 
-}  // namespace plna::shell
+}

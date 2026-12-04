@@ -13,7 +13,7 @@ members = [
 edition = "2021"
 license = "GPL-3.0-only"
 authors = ["devopstem"]
-version = "0.18.0"
+version = "0.19.0"
 
 [workspace.dependencies]
 # Exact pins — no *, no latest (ADR-013 supply-chain). Lockfile is authoritative.

@@ -22,7 +22,8 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
   rules.push_back({req.data_dir, "rw"});
   // Apps may talk ONLY to the app-facing ipcd dir — broker socks live under
   // run/plna-ipc/ and are intentionally not in the Landlock allow-list.
-  rules.push_back({req.root + "/run/plna-app-ipc", "ro"});
+  // ipc: AF_UNIX connect to ipcd + nested Wayland under plna-app-ipc.
+  rules.push_back({req.root + "/run/plna-app-ipc", "ipc"});
   rules.push_back({req.root + "/plna/themes", "ro"});
   rules.push_back({req.root + "/system/lib", "ro"});
   rules.push_back({"/lib", "ro"});

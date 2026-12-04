@@ -2,14 +2,23 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cstring>
 #include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <strings.h>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#include "hub_claim.hpp"
 #include "oobe.hpp"
 #include "tty_hud.hpp"
 #include "wayland_shell.hpp"
+
+#include "plna/harden/owner_pin.hpp"
+
+namespace fs = std::filesystem;
 
 namespace {
 
@@ -28,11 +37,7 @@ int DumpPng(const std::string& path) {
   cairo_set_source_rgb(cr, 0.92, 0.95, 0.98);
   cairo_set_font_size(cr, 30);
   cairo_move_to(cr, 185, 78);
-  cairo_show_text(cr, "SHELL");
-  cairo_set_source_rgb(cr, 0.75, 0.9, 0.75);
-  cairo_set_font_size(cr, 16);
-  cairo_move_to(cr, 48, 120);
-  cairo_show_text(cr, "Security by devopstem");
+  cairo_show_text(cr, "OS");
   const cairo_status_t st = cairo_surface_write_to_png(s, path.c_str());
   cairo_destroy(cr);
   cairo_surface_destroy(s);
@@ -57,6 +62,7 @@ int main(int argc, char** argv) {
   std::string packaged_bin;
   std::string securityd_bin = "securityd";
   std::string owner_pin;
+  bool seed_hub_home = false;  // demo/debug only — claim blank site.hub then UI
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -67,6 +73,7 @@ int main(int argc, char** argv) {
     else if (a == "--no-nested") nested = false;
     else if (a == "--kiosk") opt.kiosk = true;
     else if (a == "--oobe") force_oobe = true;
+    else if (a == "--seed-hub-home") seed_hub_home = true;
     else if (a == "--oobe-apply") oobe_apply = true;
     else if (a == "--enroll-profile" && i + 1 < argc) enroll_profile = argv[++i];
     else if (a == "--hub-pub" && i + 1 < argc) hub_pub = argv[++i];
@@ -86,6 +93,7 @@ int main(int argc, char** argv) {
           << "  plna-shell --oobe-apply --root <sysroot> --enroll-profile <json> "
              "--hub-pub <pub> [--hub-store <dir>]\n"
           << "  plna-shell --dump-png <file.png>\n"
+          << "  plna-shell --wayland --seed-hub-home --root <sysroot>  (demo home)\n"
           << "Blank device (no enroll.json) → OOBE: lang → wifi stub → enroll.\n";
       return 0;
     }
@@ -113,6 +121,37 @@ int main(int argc, char** argv) {
   try {
     if (!dump_png.empty()) return DumpPng(dump_png);
 
+    if (seed_hub_home) {
+      // Demo/debug only — never default-on in production images.
+      const char* demo = std::getenv("PLNA_DEMO");
+      if (!demo || demo[0] != '1' || demo[1] != '\0') {
+        std::cerr << "DENIED: --seed-hub-home requires PLNA_DEMO=1\n";
+        return 2;
+      }
+      // Ensure site.hub board + claim so Hub home is visible.
+      fs::create_directories(fs::path(opt.root) / "etc" / "plna");
+      fs::create_directories(fs::path(opt.root) / "data" / "system");
+      {
+        std::ofstream o(fs::path(opt.root) / "etc" / "plna" / "board.json");
+        o << R"({"board":"generic-pc-hub","profile":"site.hub"})" << "\n";
+      }
+      if (plna::shell::NeedsHubClaim(opt.root)) {
+        plna::shell::HubClaimInput in;
+        in.lang = "en";
+        in.hub_name = "PLNA Hub";
+        in.owner_pin = "PlnaHub1!";
+        in.wifi_ssid.clear();
+        std::string err;
+        if (!plna::shell::CompleteHubClaim(opt.root, in, &err)) {
+          explicit_bzero(in.owner_pin.data(), in.owner_pin.size());
+          std::cerr << err << "\n";
+          return 1;
+        }
+        explicit_bzero(in.owner_pin.data(), in.owner_pin.size());
+        std::cout << "seed-hub-home: claimed (demo password; PLNA_DEMO=1)\n";
+      }
+    }
+
     if (oobe_apply) {
       if (enroll_profile.empty() || hub_pub.empty() || owner_pin.empty()) {
         std::cerr << "DENIED: --oobe-apply needs --enroll-profile, --hub-pub, "
@@ -135,30 +174,26 @@ int main(int argc, char** argv) {
         return 1;
       }
       {
-        std::vector<std::string> cmd = {securityd_bin, "set-owner-pin", "--root",
-                                        opt.root, "--pin", owner_pin};
-        // Reuse shell fork via applying again is heavy — call securityd like oobe.
-        const pid_t pid = ::fork();
-        if (pid == 0) {
-          std::vector<char*> av;
-          for (auto& s : cmd) av.push_back(s.data());
-          av.push_back(nullptr);
-          ::execv(av[0], av.data());
-          _exit(127);
-        }
-        int st = 0;
-        ::waitpid(pid, &st, 0);
-        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
-          std::cerr << "DENIED: set-owner-pin failed\n";
+        auto r = plna::harden::SetOwnerPin(opt.root, owner_pin);
+        explicit_bzero(owner_pin.data(), owner_pin.size());
+        owner_pin.clear();
+        if (!r.ok) {
+          std::cerr << "DENIED: set-owner-pin failed: " << r.error << "\n";
           return 1;
         }
       }
+      (void)securityd_bin;
       std::cout << "oobe-apply ok\n";
       return 0;
     }
 
-    const bool blank = force_oobe || plna::shell::NeedsOobe(opt.root);
+    // Hub PC claim is Wayland-first; TTY force_oobe stays terminal enroll path.
+    const bool blank = force_oobe || plna::shell::NeedsTerminalOobe(opt.root);
     if (mode == "tty" || (!(mode == "wayland" || std::getenv("WAYLAND_DISPLAY")))) {
+      if (plna::shell::NeedsHubClaim(opt.root)) {
+        std::cerr << "plna-shell: hub PC claim requires Wayland (site.hub)\n";
+        return 2;
+      }
       if (blank) {
         return plna::shell::RunOobeTty(opt.root, enroll_bin, hub_pub, hub_store,
                                       packaged_bin, securityd_bin);
