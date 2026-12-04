@@ -1,12 +1,16 @@
 #include "comp_server.hpp"
 
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <unistd.h>
 #include <wayland-server.h>
 #include <wayland-server-protocol.h>
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <vector>
@@ -406,7 +410,48 @@ bool NestedCompositor::Start(const std::string& socket_name, std::string& error)
   impl_->loop = wl_display_get_event_loop(impl_->display);
 
   socket_name_ = socket_name.empty() ? "plna-0" : socket_name;
-  if (wl_display_add_socket(impl_->display, socket_name_.c_str()) != 0) {
+  // Absolute path → bind under sysroot run/plna-app-ipc (Landlock-visible).
+  // Relative name → legacy XDG_RUNTIME_DIR (demos without a sysroot).
+  if (!socket_name_.empty() && socket_name_[0] == '/') {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::create_directories(fs::path(socket_name_).parent_path(), ec);
+    fs::remove(socket_name_, ec);
+    const int sfd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (sfd < 0) {
+      error = "nested wayland socket() failed";
+      wl_display_destroy(impl_->display);
+      impl_->display = nullptr;
+      return false;
+    }
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (socket_name_.size() >= sizeof(addr.sun_path)) {
+      ::close(sfd);
+      error = "nested wayland path too long";
+      wl_display_destroy(impl_->display);
+      impl_->display = nullptr;
+      return false;
+    }
+    std::memcpy(addr.sun_path, socket_name_.data(), socket_name_.size());
+    if (::bind(sfd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0 ||
+        ::listen(sfd, 128) != 0) {
+      ::close(sfd);
+      error = "nested wayland bind/listen failed";
+      wl_display_destroy(impl_->display);
+      impl_->display = nullptr;
+      return false;
+    }
+    ::fchmod(sfd, 0600);
+    if (wl_display_add_socket_fd(impl_->display, sfd) != 0) {
+      ::close(sfd);
+      error = "wl_display_add_socket_fd failed";
+      wl_display_destroy(impl_->display);
+      impl_->display = nullptr;
+      return false;
+    }
+    // display owns the fd after success.
+  } else if (wl_display_add_socket(impl_->display, socket_name_.c_str()) != 0) {
     error = "wl_display_add_socket failed (is " + socket_name_ + " in use?)";
     wl_display_destroy(impl_->display);
     impl_->display = nullptr;

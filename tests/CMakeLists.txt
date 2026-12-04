@@ -91,7 +91,7 @@ target_link_libraries(test_netd_hub PRIVATE plna_catalog plna_crypto plna_ipc)
 add_dependencies(test_netd_hub netd)
 add_test(NAME test_netd_hub COMMAND test_netd_hub)
 set_tests_properties(test_netd_hub PROPERTIES
-  ENVIRONMENT "PLNA_NETD_BIN=$<TARGET_FILE:netd>"
+  ENVIRONMENT "PLNA_NETD_BIN=$<TARGET_FILE:netd>;PLNA_ALLOW_BROKER_DIRECT=1"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)
 
@@ -109,11 +109,29 @@ add_executable(test_owner_pin test_owner_pin.cpp)
 target_link_libraries(test_owner_pin PRIVATE plna_harden)
 add_test(NAME test_owner_pin COMMAND test_owner_pin)
 
+add_executable(test_setup_prefs
+  test_setup_prefs.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/setup.cpp)
+target_include_directories(test_setup_prefs PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
+target_link_libraries(test_setup_prefs PRIVATE plna_json)
+add_test(NAME test_setup_prefs COMMAND test_setup_prefs)
+
+add_executable(test_hub_claim
+  test_hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/oobe.cpp)
+target_include_directories(test_hub_claim PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
+target_link_libraries(test_hub_claim PRIVATE
+  plna_json plna_catalog plna_crypto plna_harden plna_ipc)
+add_test(NAME test_hub_claim COMMAND test_hub_claim)
+
 add_executable(test_camerad_qr test_camerad_qr.cpp)
 target_link_libraries(test_camerad_qr PRIVATE plna_ipc plna_crypto)
 add_dependencies(test_camerad_qr camerad)
 add_test(NAME test_camerad_qr COMMAND test_camerad_qr)
 set_tests_properties(test_camerad_qr PROPERTIES
-  ENVIRONMENT "PLNA_CAMERAD_BIN=$<TARGET_FILE:camerad>"
+  ENVIRONMENT "PLNA_CAMERAD_BIN=$<TARGET_FILE:camerad>;PLNA_ALLOW_BROKER_DIRECT=1"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)

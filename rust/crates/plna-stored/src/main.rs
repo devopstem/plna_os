@@ -26,7 +26,8 @@ fn usage() {
            --listen-port <port>  Hub LAN bind port (default: --hub-port)\n\
            --packaged <bin>      Path to packaged (install TCB)\n\n\
          Fail closed. No telemetry. Terminal has no Internet client.\n\
-         Hub listens on 0.0.0.0 with TLS and serves /v1/catalog and bundles.\n\
+         Hub listens on 127.0.0.1 by default (use --listen-addr) with TLS;\n\
+         GETs require X-Plna-Hub-Token matching hub_store/site.token.\n\
          First start writes {{hub-store}}/tls/hub.crt and hub.key if missing.\n\
          Terminals trust that cert only after enroll apply copies it to\n\
          data/system/hub.tls.crt, or via enroll hub.tls_pin_sha256. This\n\
@@ -37,6 +38,7 @@ fn usage() {
 struct Parsed {
     cfg: StoreConfig,
     listen_port: u16,
+    listen_addr: Ipv4Addr,
 }
 
 fn parse_args(args: &[String]) -> Result<Parsed, String> {
@@ -48,6 +50,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut hub_host: Option<String> = None;
     let mut hub_port: u16 = 8743;
     let mut listen_port: Option<u16> = None;
+    let mut listen_addr = Ipv4Addr::LOCALHOST;
     let mut packaged = PathBuf::from("packaged");
 
     let mut i = 0usize;
@@ -99,6 +102,11 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                         .parse()
                         .map_err(|_| "bad --listen-port")?,
                 );
+            }
+            "--listen-addr" => {
+                i += 1;
+                let s = args.get(i).ok_or("missing --listen-addr")?;
+                listen_addr = s.parse().map_err(|_| "bad --listen-addr")?;
             }
             "--packaged" => {
                 i += 1;
@@ -172,7 +180,11 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
         return Err("listen port invalid".into());
     }
 
-    Ok(Parsed { cfg, listen_port })
+    Ok(Parsed {
+        cfg,
+        listen_port,
+        listen_addr,
+    })
 }
 
 fn main() -> ExitCode {
@@ -181,7 +193,11 @@ fn main() -> ExitCode {
         usage();
         return ExitCode::from(2);
     }
-    let Parsed { cfg, listen_port } = match parse_args(&args) {
+    let Parsed {
+        cfg,
+        listen_port,
+        listen_addr,
+    } = match parse_args(&args) {
         Ok(c) => c,
         Err(e) if e.is_empty() => return ExitCode::SUCCESS,
         Err(e) => {
@@ -202,7 +218,11 @@ fn main() -> ExitCode {
                 eprintln!("{e}");
                 return ExitCode::FAILURE;
             }
-            let listener = match hub_http::bind_hub_listener(listen_port) {
+            if let Err(e) = hub_http::ensure_site_token(&cfg.hub_store) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+            let listener = match hub_http::bind_hub_listener_on(listen_addr, listen_port) {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
@@ -210,9 +230,10 @@ fn main() -> ExitCode {
                 }
             };
             println!(
-                "plna-stored mode=hub root={} hub_store={} listen=0.0.0.0:{} tls=hub.crt status=ready",
+                "plna-stored mode=hub root={} hub_store={} listen={}:{} tls=hub.crt token=site.token status=ready",
                 cfg.sysroot.display(),
                 cfg.hub_store.display(),
+                listen_addr,
                 listen_port
             );
             if let Err(e) = hub_http::serve_hub_listener(listener, &cfg.hub_store) {

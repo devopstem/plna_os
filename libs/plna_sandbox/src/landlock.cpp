@@ -45,11 +45,16 @@ std::uint64_t AccessFor(std::string_view mode) {
   const std::uint64_t ro =
       LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
       LANDLOCK_ACCESS_FS_EXECUTE;
+  // ipc: connect to AF_UNIX under the path (needs WRITE_FILE) — no create.
+  const std::uint64_t ipc =
+      LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
+      LANDLOCK_ACCESS_FS_WRITE_FILE;
   const std::uint64_t rw =
       ro | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE |
       LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_MAKE_DIR |
       LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REMOVE_DIR;
   if (mode == "rw") return rw;
+  if (mode == "ipc") return ipc;
   if (mode == "ro") return ro;
   return 0;
 }

@@ -52,8 +52,8 @@ bool IsStrictlyInside(const fs::path& root, const fs::path& file) {
   return fi != full.end();
 }
 
-// Canonicalize and require the file to live strictly under root.
-// Symlinks are resolved; a link that leaves the sysroot is a denial.
+// QR PNG inbox only: data/system/oobe_qr.png or data/system/qr/*.png
+// (not the whole sysroot). Symlinks that leave the inbox are DENIED.
 bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
                          fs::path& out, std::string& error) {
   if (raw.empty() || raw.size() > 4096 ||
@@ -71,9 +71,17 @@ bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
   fs::path candidate{raw};
   if (candidate.is_relative()) candidate = canon_root / candidate;
   const fs::path canon = fs::weakly_canonical(candidate, ec);
-  if (ec || canon.empty() || !canon.is_absolute() ||
-      !IsStrictlyInside(canon_root, canon)) {
+  if (ec || canon.empty() || !canon.is_absolute()) {
     error = "DENIED: png_path escape";
+    return false;
+  }
+  const fs::path oobe_drop = canon_root / "data" / "system" / "oobe_qr.png";
+  const fs::path qr_inbox = canon_root / "data" / "system" / "qr";
+  const bool in_drop = (canon == oobe_drop);
+  const bool in_inbox = IsStrictlyInside(qr_inbox, canon) &&
+                        canon.extension() == ".png";
+  if (!in_drop && !in_inbox) {
+    error = "DENIED: png_path inbox";
     return false;
   }
   out = canon;
@@ -496,15 +504,20 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
-      auto req = plna::ipc::ParseBackendRequest(raw);
-      const std::string secret = plna::ipc::DefaultIpcSecret();
-      if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
-                                          req.gateway, secret)) {
+      if (!plna::ipc::AcceptBrokerPeer(cfd)) {
         resp.ok = false;
-        resp.id = req.id;
-        resp.error = "DENIED: backend gateway (call via ipcd)";
+        resp.error = "DENIED: peer not ipcd";
       } else {
-        resp = Handle(req, root);
+        auto req = plna::ipc::ParseBackendRequest(raw);
+        const std::string secret = plna::ipc::DefaultIpcSecret();
+        if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
+                                            req.gateway, secret)) {
+          resp.ok = false;
+          resp.id = req.id;
+          resp.error = "DENIED: backend gateway (call via ipcd)";
+        } else {
+          resp = Handle(req, root);
+        }
       }
     } catch (const std::exception& ex) {
       resp.ok = false;

@@ -116,15 +116,9 @@ int CmdRecoverOwner(const std::vector<std::string>& args) {
     Usage();
     return 2;
   }
-  const auto chk = plna::harden::CheckRecoverySecret(root, secret);
-  if (!chk.ok) {
-    std::cerr << chk.error << "\n";
-    return 1;
-  }
-  (void)plna::harden::ConsumeRecoveryAndClearPin(root);
-  const auto set = plna::harden::SetOwnerPin(root, new_pin);
-  if (!set.ok) {
-    std::cerr << set.error << "\n";
+  const auto r = plna::harden::RecoverOwnerPin(root, secret, new_pin);
+  if (!r.ok) {
+    std::cerr << r.error << "\n";
     return 1;
   }
   // Recovery is one-shot: re-set required via set-recovery after claim.

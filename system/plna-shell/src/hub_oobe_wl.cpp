@@ -1,0 +1,735 @@
+#include "hub_oobe_wl.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <string_view>
+#include <vector>
+
+#include "plna/harden/owner_pin.hpp"
+
+namespace plna::shell {
+namespace {
+
+void Scrub(std::string* s) {
+  if (!s || s->empty()) return;
+  explicit_bzero(s->data(), s->size());
+  s->clear();
+}
+
+const char* kNamePresets[] = {"PLNA Hub", "Game Club", "Retail Store",
+                              "Smart Home"};
+
+bool Hit(double x, double y, double bx, double by, double w, double h) {
+  return x >= bx && x <= bx + w && y >= by && y <= by + h;
+}
+
+void ClampWifiScroll(HubOobeUi* ui) {
+  if (!ui) return;
+  const int n = static_cast<int>(ui->wifi_scan.size());
+  const int max_scroll = std::max(0, n - kHubWifiVisible);
+  if (ui->wifi_scroll < 0) ui->wifi_scroll = 0;
+  if (ui->wifi_scroll > max_scroll) ui->wifi_scroll = max_scroll;
+}
+
+void SyncStatus(HubOobeUi* ui) {
+  if (!ui) return;
+  const bool ru = ui->lang == "ru";
+  switch (ui->step) {
+    case HubOobeStep::Language:
+      ui->status = ru ? "Выберите язык" : "Select language";
+      break;
+    case HubOobeStep::Network:
+      ui->status = ru ? "Сеть" : "Network";
+      break;
+    case HubOobeStep::Profile:
+      ui->status = ru ? "Имя хаба" : "Hub name";
+      break;
+    case HubOobeStep::Password:
+      ui->status = ui->password_first
+                       ? (ru ? "Создайте пароль" : "Create password")
+                       : (ru ? "Подтвердите пароль" : "Confirm password");
+      break;
+    case HubOobeStep::Keys:
+      ui->status = ru ? "Создание ключей…" : "Creating keys…";
+      break;
+    case HubOobeStep::Login:
+      ui->status = ru ? "Вход" : "Sign in";
+      break;
+    case HubOobeStep::Splash:
+      ui->status = ru ? "Добро пожаловать" : "Welcome";
+      break;
+    case HubOobeStep::Done:
+      break;
+  }
+}
+
+std::string* ActiveField(HubOobeUi* ui) {
+  if (!ui) return nullptr;
+  if (ui->step == HubOobeStep::Password) {
+    return ui->password_first ? &ui->password : &ui->password_confirm;
+  }
+  if (ui->step == HubOobeStep::Login) return &ui->login_password;
+  return nullptr;
+}
+
+std::string PasswordRejectReason(std::string_view pw, bool ru) {
+  if (pw.size() < 8) {
+    return ru ? "Минимум 8 символов" : "Need at least 8 characters";
+  }
+  if (pw.size() > kHubPasswordMax) {
+    return ru ? "Слишком длинный" : "Password too long";
+  }
+  bool lower = false, upper = false, digit = false, special = false;
+  for (unsigned char c : pw) {
+    if (c < 32 || c > 126) {
+      return ru ? "Только латиница / ASCII" : "Printable ASCII only";
+    }
+    if (c >= 'a' && c <= 'z') lower = true;
+    else if (c >= 'A' && c <= 'Z') upper = true;
+    else if (c >= '0' && c <= '9') digit = true;
+    else special = true;
+  }
+  if (!lower) return ru ? "Нужна строчная буква (a-z)" : "Need a lowercase letter";
+  if (!upper) return ru ? "Нужна ЗАГЛАВНАЯ (A-Z) — Shift" : "Need an UPPERCASE letter (Shift)";
+  if (!digit) return ru ? "Нужна цифра" : "Need a digit";
+  if (!special) return ru ? "Нужен символ (!@#…)" : "Need a symbol (!@#…)";
+  if (pw == "Password1!" || pw == "Passw0rd!" || pw == "Admin123!") {
+    return ru ? "Слишком простой пароль" : "Password too common";
+  }
+  std::string err;
+  if (!ValidHubPassword(pw, &err)) {
+    return ru ? "Пароль не принят" : err;
+  }
+  return {};
+}
+
+bool GoBack(HubOobeUi* ui, const std::string& root) {
+  if (!ui) return false;
+  ui->field_error.clear();
+  switch (ui->step) {
+    case HubOobeStep::Network:
+      ui->step = HubOobeStep::Language;
+      break;
+    case HubOobeStep::Profile:
+      ui->step = HubOobeStep::Network;
+      HubOobeUiRefreshScan(ui, root);
+      break;
+    case HubOobeStep::Password:
+      if (!ui->password_first) {
+        ui->password_first = true;
+        Scrub(&ui->password_confirm);
+        SyncStatus(ui);
+        return true;
+      }
+      Scrub(&ui->password);
+      Scrub(&ui->password_confirm);
+      ui->osk_shift = false;
+      ui->step = HubOobeStep::Profile;
+      break;
+    case HubOobeStep::Login:
+      Scrub(&ui->login_password);
+      ui->login_error = false;
+      return true;
+    default:
+      return false;
+  }
+  SyncStatus(ui);
+  return true;
+}
+
+bool FinishKeys(HubOobeUi* ui, const std::string& root) {
+  HubClaimInput in;
+  in.lang = ui->lang;
+  in.hub_name = ui->hub_name;
+  in.owner_pin = ui->password;
+  in.wifi_ssid = ui->wifi_ssid;
+  std::string err;
+  if (!CompleteHubClaim(root, in, &err)) {
+    Scrub(&ui->password);
+    Scrub(&ui->password_confirm);
+    ui->field_error = err;
+    ui->status = err;
+    ui->step = HubOobeStep::Password;
+    ui->password_first = true;
+    ui->login_shake = 1.0;
+    return true;
+  }
+  Scrub(&ui->password);
+  Scrub(&ui->password_confirm);
+  ui->login_password.clear();
+  ui->field_error.clear();
+  ui->step = HubOobeStep::Login;
+  SyncStatus(ui);
+  return true;
+}
+
+bool LetterUpper(HubOobeUi* ui, bool shift_mod) {
+  const bool up = (shift_mod || (ui && ui->osk_shift)) ^ (ui && ui->caps_lock);
+  return up;
+}
+
+bool AppendKey(std::string* field, HubOobeUi* ui, uint32_t linux_code,
+               bool shift) {
+  if (!field || field->size() >= kHubPasswordMax) return false;
+  char ch = 0;
+  const bool up = LetterUpper(ui, shift);
+  if (linux_code >= 2 && linux_code <= 10) {
+    const char* dig = shift || (ui && ui->osk_shift) ? "!@#$%^&*(" : "123456789";
+    ch = dig[linux_code - 2];
+  } else if (linux_code == 11) {
+    ch = (shift || (ui && ui->osk_shift)) ? ')' : '0';
+  } else if (linux_code >= 16 && linux_code <= 25) {
+    const char* row = "qwertyuiop";
+    ch = row[linux_code - 16];
+    if (up) ch = static_cast<char>(ch - 'a' + 'A');
+  } else if (linux_code >= 30 && linux_code <= 38) {
+    const char* row = "asdfghjkl";
+    ch = row[linux_code - 30];
+    if (up) ch = static_cast<char>(ch - 'a' + 'A');
+  } else if (linux_code >= 44 && linux_code <= 50) {
+    const char* row = "zxcvbnm";
+    ch = row[linux_code - 44];
+    if (up) ch = static_cast<char>(ch - 'a' + 'A');
+  } else if (linux_code == 12) {
+    ch = (shift || (ui && ui->osk_shift)) ? '_' : '-';
+  } else if (linux_code == 13) {
+    ch = (shift || (ui && ui->osk_shift)) ? '+' : '=';
+  } else if (linux_code == 26) {
+    ch = (shift || (ui && ui->osk_shift)) ? '{' : '[';
+  } else if (linux_code == 27) {
+    ch = (shift || (ui && ui->osk_shift)) ? '}' : ']';
+  } else if (linux_code == 39) {
+    ch = (shift || (ui && ui->osk_shift)) ? ':' : ';';
+  } else if (linux_code == 40) {
+    ch = (shift || (ui && ui->osk_shift)) ? '"' : '\'';
+  } else if (linux_code == 41) {
+    ch = (shift || (ui && ui->osk_shift)) ? '~' : '`';
+  } else if (linux_code == 43) {
+    ch = (shift || (ui && ui->osk_shift)) ? '|' : '\\';
+  } else if (linux_code == 51) {
+    ch = (shift || (ui && ui->osk_shift)) ? '<' : ',';
+  } else if (linux_code == 52) {
+    ch = (shift || (ui && ui->osk_shift)) ? '>' : '.';
+  } else if (linux_code == 53) {
+    ch = (shift || (ui && ui->osk_shift)) ? '?' : '/';
+  } else if (linux_code == 57) {
+    ch = ' ';
+  }
+  if (!ch) return false;
+  *field += ch;
+  if (ui && ui->osk_shift && ch != ' ') ui->osk_shift = false;
+  if (ui) ui->field_error.clear();
+  return true;
+}
+
+void PlaceNav(HubOobeLayout* L, double y) {
+  L->back_y = y;
+  L->next_y = y;
+  L->back_x = L->cx - 12.0 - L->back_w;
+  L->next_x = L->cx + 12.0;
+  L->cont_x = L->next_x;
+  L->cont_y = y;
+  L->cont_w = L->next_w;
+  L->cont_h = L->next_h;
+}
+
+struct OskKey {
+  std::string label;
+  char ch = 0;  // 0 = special
+  enum class Kind { Char, Shift, Backspace, Space } kind = Kind::Char;
+  double x = 0, y = 0, w = 0, h = 0;
+};
+
+std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit,
+                             bool caps) {
+  std::vector<OskKey> keys;
+  for (int r = 0; r < kHubOskRowCount; ++r) {
+    const char* row = kHubOskRows[r];
+    const double y = L.osk_y0 + static_cast<double>(r) * L.osk_row_h;
+    if (r < 4) {
+      const int n = static_cast<int>(std::strlen(row));
+      const double total =
+          static_cast<double>(n) * L.osk_key_w +
+          static_cast<double>(n - 1) * L.osk_gap;
+      double x = L.cx - total / 2.0;
+      for (int i = 0; i < n; ++i) {
+        OskKey k;
+        char c = row[i];
+        if (c >= 'a' && c <= 'z' && (shift_lit || caps)) {
+          c = static_cast<char>(c - 'a' + 'A');
+        }
+        k.ch = c;
+        k.label.assign(1, c);
+        k.kind = OskKey::Kind::Char;
+        k.x = x;
+        k.y = y;
+        k.w = L.osk_key_w;
+        k.h = L.osk_key_h;
+        keys.push_back(k);
+        x += L.osk_key_w + L.osk_gap;
+      }
+    } else {
+      // Sh | Sp | Bk | .-_
+      const char* parts[] = {"Sh", "Sp", "Bk", ".", "-", "_"};
+      const int n = 6;
+      const double widths[] = {56, 120, 56, 34, 34, 34};
+      double total = 0;
+      for (int i = 0; i < n; ++i) total += widths[i] + (i ? L.osk_gap : 0);
+      double x = L.cx - total / 2.0;
+      for (int i = 0; i < n; ++i) {
+        OskKey k;
+        k.x = x;
+        k.y = y;
+        k.w = widths[i];
+        k.h = L.osk_key_h;
+        k.label = parts[i];
+        if (i == 0) {
+          k.kind = OskKey::Kind::Shift;
+        } else if (i == 1) {
+          k.kind = OskKey::Kind::Space;
+          k.ch = ' ';
+        } else if (i == 2) {
+          k.kind = OskKey::Kind::Backspace;
+        } else {
+          k.kind = OskKey::Kind::Char;
+          k.ch = parts[i][0];
+        }
+        keys.push_back(k);
+        x += widths[i] + L.osk_gap;
+      }
+    }
+  }
+  return keys;
+}
+
+bool HitOsk(HubOobeUi* ui, const HubOobeLayout& L, double x, double y) {
+  if (!ui) return false;
+  auto keys = BuildOsk(L, ui->osk_shift, ui->caps_lock);
+  for (const auto& k : keys) {
+    if (!Hit(x, y, k.x, k.y, k.w, k.h)) continue;
+    std::string* field = ActiveField(ui);
+    if (!field) return false;
+    if (k.kind == OskKey::Kind::Shift) {
+      ui->osk_shift = !ui->osk_shift;
+      return true;
+    }
+    if (k.kind == OskKey::Kind::Backspace) {
+      if (!field->empty()) field->pop_back();
+      ui->field_error.clear();
+      ui->login_error = false;
+      return true;
+    }
+    if (k.kind == OskKey::Kind::Space || k.kind == OskKey::Kind::Char) {
+      return HubOobeUiAppendChar(ui, k.ch);
+    }
+  }
+  return false;
+}
+
+}
+
+HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
+  HubOobeLayout L;
+  if (width < 640) width = 960;
+  L.cx = width / 2.0;
+  L.en_x = L.cx - L.lang_gap / 2.0 - L.lang_w;
+  L.ru_x = L.cx + L.lang_gap / 2.0;
+  L.offline_x = L.cx - L.offline_w / 2.0;
+  L.list_x = L.cx - L.list_w / 2.0;
+  L.list_frame_h =
+      static_cast<double>(kHubWifiVisible) * (L.list_h + L.list_gap) - L.list_gap;
+  L.scroll_y = L.list_y0 + L.list_frame_h + 10;
+  L.scroll_up_x = L.cx - L.scroll_w - 8;
+  L.scroll_dn_x = L.cx + 8;
+  L.field_x = L.cx - L.field_w / 2.0;
+  L.toggle_x = L.cx - L.toggle_w - 8;
+  L.clear_x = L.cx + 8;
+  L.clear_y = L.toggle_y;
+  L.profile_x = L.cx - L.profile_w / 2.0;
+
+  if (step == HubOobeStep::Password || step == HubOobeStep::Login) {
+    L.title_y = 168;
+    L.field_y = 198;
+    L.login_y = L.field_y;
+    L.toggle_y = 250;
+    L.clear_y = L.toggle_y;
+    L.osk_y0 = 298;
+    L.osk_key_w = 34;
+    L.osk_key_h = 30;
+    L.osk_gap = 4;
+    L.osk_row_h = 34;
+    const double osk_bottom =
+        L.osk_y0 + static_cast<double>(kHubOskRowCount) * L.osk_row_h;
+    PlaceNav(&L, osk_bottom + 10);
+    L.login_btn_y = L.next_y;
+    return L;
+  }
+
+  double nav_y = 400;
+  if (step == HubOobeStep::Network) {
+    nav_y = L.scroll_y + L.scroll_h + 16;
+  } else if (step == HubOobeStep::Profile) {
+    nav_y = L.profile_y0 + 4.0 * (L.profile_h + L.profile_gap) + 8;
+  } else if (step == HubOobeStep::Language) {
+    nav_y = L.cont_y;
+  }
+  PlaceNav(&L, nav_y);
+  if (step == HubOobeStep::Language) {
+    L.cont_x = L.cx - L.cont_w / 2.0;
+    L.next_x = L.cont_x;
+  }
+  return L;
+}
+
+int HubOobeStepIndex(HubOobeStep s) {
+  switch (s) {
+    case HubOobeStep::Language:
+      return 0;
+    case HubOobeStep::Network:
+      return 1;
+    case HubOobeStep::Profile:
+      return 2;
+    case HubOobeStep::Password:
+    case HubOobeStep::Keys:
+      return 3;
+    case HubOobeStep::Login:
+    case HubOobeStep::Splash:
+    case HubOobeStep::Done:
+      return 4;
+  }
+  return 0;
+}
+
+const char* HubOobeTitle(const HubOobeUi& ui) {
+  const bool ru = ui.lang == "ru";
+  switch (ui.step) {
+    case HubOobeStep::Language:
+      return ru ? "Выберите язык" : "Select language";
+    case HubOobeStep::Network:
+      return ru ? "Сеть" : "Network";
+    case HubOobeStep::Profile:
+      return ru ? "Имя хаба" : "Hub name";
+    case HubOobeStep::Password:
+      return ui.password_first ? (ru ? "Создайте пароль" : "Create password")
+                              : (ru ? "Подтвердите пароль" : "Confirm password");
+    case HubOobeStep::Keys:
+      return ru ? "Ключи безопасности" : "Security keys";
+    case HubOobeStep::Login:
+      return ru ? "Вход" : "Sign in";
+    case HubOobeStep::Splash:
+      return ru ? "Добро пожаловать в PLNA OS" : "Welcome to PLNA OS";
+    case HubOobeStep::Done:
+      return "";
+  }
+  return "Select language";
+}
+
+void HubOobeUiRefreshScan(HubOobeUi* ui, const std::string& root) {
+  if (!ui) return;
+  ui->wifi_scanning = true;
+  ui->wifi_scan = ScanWifiViaNetd(root);
+  ui->wifi_scanning = false;
+  ui->wifi_scroll = 0;
+  ClampWifiScroll(ui);
+}
+
+void HubOobeUiInit(HubOobeUi* ui, const std::string& root) {
+  if (!ui) return;
+  *ui = HubOobeUi{};
+  ui->open = true;
+  ui->lang = "en";
+  ui->show_password = true;
+  ui->show_login = true;
+  HubOobeUiRefreshScan(ui, root);
+  SyncStatus(ui);
+}
+
+bool HubOobeUiAppendChar(HubOobeUi* ui, char ch) {
+  if (!ui || !ch) return false;
+  std::string* field = ActiveField(ui);
+  if (!field || field->size() >= kHubPasswordMax) return false;
+  *field += ch;
+  if (ui->osk_shift && ch != ' ') ui->osk_shift = false;
+  ui->field_error.clear();
+  ui->login_error = false;
+  return true;
+}
+
+bool HubOobeUiTick(HubOobeUi* ui) {
+  if (!ui || !ui->open || ui->done) return false;
+  if (ui->login_shake > 0) {
+    ui->login_shake -= 0.15;
+    if (ui->login_shake < 0) ui->login_shake = 0;
+    return true;
+  }
+  if (ui->step == HubOobeStep::Splash) {
+    if (std::chrono::steady_clock::now() >= ui->splash_until) {
+      ui->done = true;
+      ui->go_dashboard = true;
+      ui->step = HubOobeStep::Done;
+      ui->open = false;
+      Scrub(&ui->password);
+      Scrub(&ui->login_password);
+      return true;
+    }
+    return true;
+  }
+  return false;
+}
+
+bool HubOobeUiScroll(HubOobeUi* ui, int discrete_steps) {
+  if (!ui || ui->step != HubOobeStep::Network) return false;
+  if (discrete_steps == 0) return false;
+  ui->wifi_scroll += discrete_steps;
+  ClampWifiScroll(ui);
+  return true;
+}
+
+bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
+                    int width) {
+  if (!ui || !ui->open || ui->done) return false;
+  if (ui->step == HubOobeStep::Splash || ui->step == HubOobeStep::Keys) {
+    return false;
+  }
+  const HubOobeLayout L = HubOobeMakeLayout(width, ui->step);
+  const bool ru = ui->lang == "ru";
+
+  if (ui->step != HubOobeStep::Language &&
+      Hit(x, y, L.back_x, L.back_y, L.back_w, L.back_h)) {
+    return GoBack(ui, root);
+  }
+
+  if (ui->step == HubOobeStep::Language) {
+    if (Hit(x, y, L.en_x, L.lang_y, L.lang_w, L.lang_h)) {
+      ui->lang = "en";
+      SyncStatus(ui);
+      return true;
+    }
+    if (Hit(x, y, L.ru_x, L.lang_y, L.lang_w, L.lang_h)) {
+      ui->lang = "ru";
+      SyncStatus(ui);
+      return true;
+    }
+    if (Hit(x, y, L.cont_x, L.cont_y, L.cont_w, L.cont_h)) {
+      ui->step = HubOobeStep::Network;
+      HubOobeUiRefreshScan(ui, root);
+      SyncStatus(ui);
+      return true;
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::Network) {
+    if (Hit(x, y, L.offline_x, L.offline_y, L.offline_w, L.offline_h)) {
+      ui->wifi_ssid.clear();
+      ui->wifi_index = -1;
+      ui->step = HubOobeStep::Profile;
+      SyncStatus(ui);
+      return true;
+    }
+    if (Hit(x, y, L.scroll_up_x, L.scroll_y, L.scroll_w, L.scroll_h)) {
+      ui->wifi_scroll -= 1;
+      ClampWifiScroll(ui);
+      return true;
+    }
+    if (Hit(x, y, L.scroll_dn_x, L.scroll_y, L.scroll_w, L.scroll_h)) {
+      ui->wifi_scroll += 1;
+      ClampWifiScroll(ui);
+      return true;
+    }
+    const int n = static_cast<int>(ui->wifi_scan.size());
+    for (int row = 0; row < kHubWifiVisible; ++row) {
+      const int idx = ui->wifi_scroll + row;
+      if (idx < 0 || idx >= n) break;
+      const double top =
+          L.list_y0 + static_cast<double>(row) * (L.list_h + L.list_gap);
+      if (Hit(x, y, L.list_x, top, L.list_w, L.list_h)) {
+        ui->wifi_index = idx;
+        ui->wifi_ssid = ui->wifi_scan[static_cast<size_t>(idx)].ssid;
+        std::string err;
+        PersistPreferredWifi(root, ui->wifi_ssid, &err);
+        ui->step = HubOobeStep::Profile;
+        SyncStatus(ui);
+        return true;
+      }
+    }
+    if (Hit(x, y, L.list_x, L.list_y0, L.list_w, L.list_frame_h)) {
+      HubOobeUiRefreshScan(ui, root);
+      return true;
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::Profile) {
+    for (int i = 0; i < 4; ++i) {
+      const double top =
+          L.profile_y0 + static_cast<double>(i) * (L.profile_h + L.profile_gap);
+      if (Hit(x, y, L.profile_x, top, L.profile_w, L.profile_h)) {
+        ui->name_index = i;
+        ui->hub_name = kNamePresets[i];
+        ui->step = HubOobeStep::Password;
+        ui->password_first = true;
+        ui->show_password = true;
+        ui->osk_shift = false;
+        ui->field_error.clear();
+        Scrub(&ui->password);
+        Scrub(&ui->password_confirm);
+        SyncStatus(ui);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::Password) {
+    if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
+      ui->show_password = !ui->show_password;
+      return true;
+    }
+    if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
+      if (ui->password_first) Scrub(&ui->password);
+      else Scrub(&ui->password_confirm);
+      ui->field_error.clear();
+      return true;
+    }
+    if (HitOsk(ui, L, x, y)) return true;
+    if (Hit(x, y, L.next_x, L.next_y, L.next_w, L.next_h)) {
+      if (ui->password_first) {
+        const std::string why = PasswordRejectReason(ui->password, ru);
+        if (!why.empty()) {
+          ui->field_error = why;
+          ui->status = why;
+          ui->login_shake = 1.0;
+          return true;
+        }
+        ui->password_first = false;
+        ui->field_error.clear();
+        Scrub(&ui->password_confirm);
+        SyncStatus(ui);
+        return true;
+      }
+      if (ui->password != ui->password_confirm) {
+        ui->field_error =
+            ru ? "Пароли не совпали — начните снова" : "Mismatch — start over";
+        ui->status = ui->field_error;
+        Scrub(&ui->password_confirm);
+        ui->password_first = true;
+        ui->login_shake = 1.0;
+        return true;
+      }
+      ui->field_error.clear();
+      ui->step = HubOobeStep::Keys;
+      return FinishKeys(ui, root);
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::Login) {
+    if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
+      ui->show_login = !ui->show_login;
+      return true;
+    }
+    if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
+      Scrub(&ui->login_password);
+      ui->login_error = false;
+      ui->field_error.clear();
+      return true;
+    }
+    if (HitOsk(ui, L, x, y)) return true;
+    if (Hit(x, y, L.next_x, L.login_btn_y, L.next_w, L.next_h)) {
+      auto r = plna::harden::CheckOwnerPin(root, ui->login_password);
+      if (!r.ok) {
+        ui->login_error = true;
+        ui->login_shake = 1.0;
+        ui->field_error = ru ? "Неверный пароль" : "Wrong password";
+        ui->status = ui->field_error;
+        Scrub(&ui->login_password);
+        return true;
+      }
+      ui->login_error = false;
+      ui->field_error.clear();
+      Scrub(&ui->login_password);
+      Scrub(&ui->password);
+      ui->step = HubOobeStep::Splash;
+      ui->splash_until =
+          std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      SyncStatus(ui);
+      return true;
+    }
+    return false;
+  }
+  return false;
+}
+
+bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
+                  bool shift) {
+  if (!ui || !ui->open || ui->done) return false;
+  if (ui->step == HubOobeStep::Splash) return false;
+
+  if (linux_code == 58) {  // CapsLock
+    ui->caps_lock = !ui->caps_lock;
+    return true;
+  }
+  if (linux_code == 1) {  // Esc → Back
+    return GoBack(ui, root);
+  }
+  if (linux_code == 28) {  // Enter
+    if (ui->step == HubOobeStep::Language) {
+      ui->step = HubOobeStep::Network;
+      HubOobeUiRefreshScan(ui, root);
+      SyncStatus(ui);
+      return true;
+    }
+    if (ui->step == HubOobeStep::Password || ui->step == HubOobeStep::Login) {
+      // Use a wide synthetic width; click path rebuilds layout from width+step.
+      const HubOobeLayout L = HubOobeMakeLayout(960, ui->step);
+      return HubOobeUiClick(ui, root, L.next_x + 1, L.next_y + 1, 960);
+    }
+  }
+
+  if (linux_code == 14 || linux_code == 111) {
+    if (ui->step == HubOobeStep::Password) {
+      std::string* f =
+          ui->password_first ? &ui->password : &ui->password_confirm;
+      if (!f->empty()) f->pop_back();
+      ui->field_error.clear();
+      return true;
+    }
+    if (ui->step == HubOobeStep::Login) {
+      if (!ui->login_password.empty()) ui->login_password.pop_back();
+      ui->login_error = false;
+      ui->field_error.clear();
+      return true;
+    }
+  }
+
+  if (ui->step == HubOobeStep::Password) {
+    std::string* f = ui->password_first ? &ui->password : &ui->password_confirm;
+    if (AppendKey(f, ui, linux_code, shift)) return true;
+  }
+  if (ui->step == HubOobeStep::Login) {
+    if (AppendKey(&ui->login_password, ui, linux_code, shift)) return true;
+  }
+  (void)root;
+  return false;
+}
+
+std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift,
+                                      bool caps) {
+  std::vector<HubOskKey> out;
+  auto keys = BuildOsk(L, shift, caps);
+  out.reserve(keys.size());
+  for (const auto& k : keys) {
+    HubOskKey r;
+    r.x = k.x;
+    r.y = k.y;
+    r.w = k.w;
+    r.h = k.h;
+    r.label = k.label;
+    r.lit = (k.kind == OskKey::Kind::Shift && shift);
+    out.push_back(std::move(r));
+  }
+  return out;
+}
+
+}

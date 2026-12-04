@@ -29,8 +29,24 @@ int main() {
                                            "recovery-secret-16chars-min")
              .ok);
   assert(!plna::harden::CheckRecoverySecret(root.string(), "nope").ok);
-  assert(plna::harden::ConsumeRecoveryAndClearPin(root.string()).ok);
-  assert(!plna::harden::OwnerPinConfigured(root.string()));
+
+  // Bad new PIN must not consume recovery or wipe owner.
+  assert(!plna::harden::RecoverOwnerPin(root.string(),
+                                        "recovery-secret-16chars-min", "123456")
+              .ok);
+  assert(plna::harden::OwnerPinConfigured(root.string()));
+  assert(plna::harden::CheckRecoverySecret(root.string(),
+                                           "recovery-secret-16chars-min")
+             .ok);
+
+  assert(plna::harden::RecoverOwnerPin(root.string(),
+                                       "recovery-secret-16chars-min",
+                                       "NeonClub9!")
+             .ok);
+  assert(plna::harden::CheckOwnerPin(root.string(), "NeonClub9!").ok);
+  assert(!plna::harden::CheckRecoverySecret(root.string(),
+                                            "recovery-secret-16chars-min")
+              .ok);
 
   fs::remove_all(root);
   std::cout << "test_owner_pin OK\n";

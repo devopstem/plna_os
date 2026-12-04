@@ -31,6 +31,11 @@ add_executable(plna-shell
   src/comp_server.cpp
   src/oobe.cpp
   src/oobe_wl.cpp
+  src/hub_claim.cpp
+  src/hub_oobe_wl.cpp
+  src/hub_home_wl.cpp
+  src/setup.cpp
+  src/setup_wl.cpp
   ${PLNA_WL_GEN}/xdg-shell-protocol.c
 )
 
@@ -46,6 +51,7 @@ target_link_directories(plna-shell PRIVATE ${PLNA_HOST_SDK}/lib)
 target_link_libraries(plna-shell PRIVATE
   plna_json
   plna_catalog
+  plna_crypto
   plna_harden
   plna_ipc
   wayland-client

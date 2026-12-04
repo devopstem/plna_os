@@ -1,17 +1,23 @@
 #include "oobe.hpp"
 
+#include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <ctime>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "plna/catalog/enroll_bind.hpp"
+#include "plna/harden/owner_pin.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
@@ -50,19 +56,21 @@ std::string ReadDeviceRole(const fs::path& root) {
   return role;
 }
 
-}  // namespace
+}
 
 bool NeedsOobe(const std::string& root) {
   plna::catalog::EnrollBind bind;
-  const auto v = plna::catalog::LoadEnrollBind(root, &bind);
-  if (!v.ok) return true;  // corrupt enroll → force OOBE / fail closed UX
+  const auto now = static_cast<std::int64_t>(std::time(nullptr));
+  // Forged/unsigned enroll.json must not clear blank-device gate.
+  const auto v = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
+  if (!v.ok) return true;
   return !bind.present;
 }
 
 bool WriteLocale(const std::string& root, const std::string& lang,
                  std::string* error) {
-  if (lang != "en" && lang != "ru") {
-    if (error) *error = "DENIED: lang must be en|ru";
+  if (lang != "en" && lang != "ru" && lang != "be") {
+    if (error) *error = "DENIED: lang must be en|ru|be";
     return false;
   }
   const fs::path cell = fs::path(root) / "data" / "system";
@@ -85,38 +93,110 @@ bool WriteLocale(const std::string& root, const std::string& lang,
 std::vector<std::string> ListTrustedSsids(const std::string& root) {
   std::vector<std::string> out;
   const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
+  if (!fs::exists(p)) return out;
+  try {
+    std::ifstream in(p);
+    auto j = json::parse(in);
+    if (j.contains("trusted") && j["trusted"].is_array()) {
+      for (const auto& t : j["trusted"]) {
+        const auto ssid = t.value("ssid", "");
+        if (!ssid.empty()) out.push_back(ssid);
+      }
+    }
+  } catch (...) {
+    out.clear();
+  }
+  return out;
+}
+
+std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
+  std::vector<WifiScanEntry> out;
+  const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
+  if (!fs::exists(sock)) return out;
+  const int fd = plna::ipc::ConnectUnix(sock.string());
+  if (fd < 0) return out;
+  plna::ipc::BackendRequest req;
+  req.id = "oobe-wifi-scan";
+  req.package = "os.plna.shell";
+  req.method = "wifi_scan";
+  req.body = json::object();
+  const std::string secret = plna::ipc::DefaultIpcSecret();
+  req.gateway = plna::ipc::MintBackendGateway(req.id, req.package, req.method,
+                                              secret);
+  if (!plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(req))) {
+    plna::ipc::CloseFd(fd);
+    return out;
+  }
+  std::string raw;
+  if (!plna::ipc::ReadFrame(fd, raw)) {
+    plna::ipc::CloseFd(fd);
+    return out;
+  }
+  plna::ipc::CloseFd(fd);
+  const auto resp = plna::ipc::ParseResponse(raw);
+  if (!resp.ok || !resp.body.contains("networks") ||
+      !resp.body["networks"].is_array()) {
+    return out;
+  }
+  for (const auto& n : resp.body["networks"]) {
+    WifiScanEntry e;
+    e.ssid = n.value("ssid", "");
+    e.signal = n.value("signal", 0);
+    e.security = n.value("security", "");
+    if (!e.ssid.empty()) out.push_back(std::move(e));
+  }
+  return out;
+}
+
+bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
+                          std::string* error) {
+  if (ssid.empty() || ssid.size() > 32 ||
+      ssid.find('\n') != std::string::npos) {
+    if (error) *error = "DENIED: invalid ssid";
+    return false;
+  }
+  const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
+  json j = json::object();
   if (fs::exists(p)) {
     try {
       std::ifstream in(p);
-      auto j = json::parse(in);
-      if (j.contains("trusted") && j["trusted"].is_array()) {
-        for (const auto& t : j["trusted"]) {
-          const auto ssid = t.value("ssid", "");
-          if (!ssid.empty()) out.push_back(ssid);
-        }
-      }
+      j = json::parse(in);
     } catch (...) {
-      // fall through to defaults
+      j = json::object();
     }
   }
-  if (out.empty()) {
-    out.push_back("PLNA-Store");
-    out.push_back("PLNA-GameClub");
+  if (!j.contains("trusted") || !j["trusted"].is_array()) {
+    j["trusted"] = json::array();
   }
-  return out;
+  j["preferred_ssid"] = ssid;
+  j["active_ssid"] = ssid;
+  j["link"] = "selected-pending";
+  std::error_code ec;
+  fs::create_directories(p.parent_path(), ec);
+  std::ofstream o(p);
+  if (!o) {
+    if (error) *error = "DENIED: cannot write wifi_profiles";
+    return false;
+  }
+  o << j.dump(2) << "\n";
+  return true;
 }
 
 bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
                         std::string* error) {
   // Mediated path: system shell → netd.sock wifi_connect_trusted (gateway hop).
-  // No raw Wi-Fi from apps. If netd sock missing (dev), stub profiles only.
+  // No raw Wi-Fi from apps. Stub only with PLNA_OOBE_ALLOW_WIFI_STUB=1.
   if (ssid.empty() || ssid.find('\n') != std::string::npos) {
     if (error) *error = "DENIED: invalid ssid";
     return false;
   }
   const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
   if (!fs::exists(sock)) {
-    return StubConnectWifi(root, ssid, error);
+    if (const char* e = std::getenv("PLNA_OOBE_ALLOW_WIFI_STUB")) {
+      if (e[0] == '1' && e[1] == '\0') return StubConnectWifi(root, ssid, error);
+    }
+    if (error) *error = "DENIED: netd down";
+    return false;
   }
   const int fd = plna::ipc::ConnectUnix(sock.string());
   if (fd < 0) {
@@ -155,8 +235,87 @@ bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
   return true;
 }
 
+namespace {
+
+bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
+                         std::string* error) {
+  std::error_code ec;
+  if (fs::is_symlink(src, ec) || ec) {
+    if (error) *error = "DENIED: source symlink";
+    return false;
+  }
+  const int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (sfd < 0) {
+    if (error) *error = "DENIED: open source";
+    return false;
+  }
+  struct stat st {};
+  if (::fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+      st.st_size > 256 * 1024) {
+    ::close(sfd);
+    if (error) *error = "DENIED: source not regular";
+    return false;
+  }
+  std::vector<char> buf(static_cast<size_t>(st.st_size));
+  const ssize_t n = ::read(sfd, buf.data(), buf.size());
+  ::close(sfd);
+  if (n != static_cast<ssize_t>(buf.size())) {
+    if (error) *error = "DENIED: read source";
+    return false;
+  }
+  fs::create_directories(dst.parent_path(), ec);
+  fs::remove(dst, ec);
+  const int dfd =
+      ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
+  if (dfd < 0) {
+    if (error) *error = "DENIED: create dest";
+    return false;
+  }
+  const ssize_t w = ::write(dfd, buf.data(), buf.size());
+  ::close(dfd);
+  if (w != static_cast<ssize_t>(buf.size())) {
+    fs::remove(dst, ec);
+    if (error) *error = "DENIED: write dest";
+    return false;
+  }
+  return true;
+}
+
+void RollbackEnrollCell(const std::string& root) {
+  const fs::path cell = fs::path(root) / "data" / "system";
+  std::error_code ec;
+  for (const char* name :
+       {"enroll.json", "device_role", "kiosk.json", "store_terminal.json",
+        "hub.tls.crt", "hub.site.token"}) {
+    fs::remove(cell / name, ec);
+  }
+}
+
+}
+
 bool InstallHubTlsCert(const std::string& root, const std::string& hub_store,
-                       std::string* error) {
+                       const std::string& profile_path, std::string* error) {
+  bool has_pin = false;
+  bool needs_hub = false;
+  if (!profile_path.empty()) {
+    try {
+      std::ifstream in(profile_path);
+      auto j = json::parse(in);
+      if (j.contains("hub") && j["hub"].is_object()) {
+        needs_hub = true;
+        if (j["hub"].contains("tls_pin_sha256") &&
+            j["hub"]["tls_pin_sha256"].is_string() &&
+            j["hub"]["tls_pin_sha256"].get<std::string>().size() == 64) {
+          has_pin = true;
+        }
+      }
+    } catch (...) {
+      if (error) *error = "DENIED: enroll profile corrupt";
+      return false;
+    }
+  }
+
   fs::path src;
   if (const char* e = std::getenv("PLNA_HUB_TLS_CRT")) {
     if (*e) src = e;
@@ -164,23 +323,38 @@ bool InstallHubTlsCert(const std::string& root, const std::string& hub_store,
   if (src.empty() && !hub_store.empty()) {
     src = fs::path(hub_store) / "tls" / "hub.crt";
   }
-  if (src.empty() || !fs::is_regular_file(src)) {
-    // Optional when enroll carries tls_pin_sha256; netd fails closed otherwise.
+
+  const bool have_src = !src.empty() && fs::exists(src);
+  if (needs_hub && !has_pin && !have_src) {
+    if (error) *error = "DENIED: hub TLS cert or tls_pin_sha256 required";
+    return false;
+  }
+  if (!have_src) {
+    // Pin-only enroll: ok without local cert file.
     return true;
   }
-  std::error_code ec;
-  if (fs::is_symlink(src, ec)) {
-    if (error) *error = "DENIED: hub.tls.crt source is symlink";
-    return false;
-  }
-  const fs::path dst =
-      fs::path(root) / "data" / "system" / "hub.tls.crt";
-  fs::create_directories(dst.parent_path(), ec);
-  fs::remove(dst, ec);
-  fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
-  if (ec) {
-    if (error) *error = "DENIED: cannot install hub.tls.crt";
-    return false;
+
+  const fs::path dst = fs::path(root) / "data" / "system" / "hub.tls.crt";
+  if (!CopyNofollowRegular(src, dst, error)) return false;
+
+  // Site LAN token for netd → hub GETs (required for every hub enroll).
+  if (needs_hub) {
+    if (hub_store.empty()) {
+      if (error) *error = "DENIED: hub store required for site.token";
+      return false;
+    }
+    const fs::path tok_src = fs::path(hub_store) / "site.token";
+    if (!fs::exists(tok_src)) {
+      if (error) *error = "DENIED: hub site.token missing";
+      return false;
+    }
+    const fs::path tok_dst =
+        fs::path(root) / "data" / "system" / "hub.site.token";
+    if (!CopyNofollowRegular(tok_src, tok_dst, error)) return false;
+    if (::chmod(tok_dst.c_str(), 0600) != 0) {
+      if (error) *error = "DENIED: chmod hub.site.token";
+      return false;
+    }
   }
   return true;
 }
@@ -292,17 +466,27 @@ bool WriteKioskAfterEnroll(const std::string& root,
                            const std::string& device_role, std::string* error) {
   const fs::path cell = fs::path(root) / "data" / "system";
   fs::create_directories(cell);
-  json j{{"mode", "kiosk"},
+  // Defaults match catalog kiosk_default=false (desktop + PIN-gated setup).
+  json j{{"mode", "desktop"},
          {"allow_install", false},
          {"allow_settings", false},
          {"settings_gate", "owner_pin"},
          {"device_role", device_role},
          {"source", "oobe"}};
-  if (device_role.find("retail") != std::string::npos) {
-    j["launcher_package"] = "com.plna.retail.planogram";
-  } else if (device_role.find("club") != std::string::npos) {
+  if (device_role == "club.room") {
+    j["mode"] = "kiosk";
     j["launcher_package"] = "com.plna.club.room";
+  } else if (device_role == "retail.merchandiser") {
+    j["mode"] = "kiosk";
+    j["launcher_package"] = "com.plna.retail.planogram";
+  } else if (device_role == "retail.pos" ||
+             device_role == "retail.self_checkout" ||
+             device_role == "home.zone" ||
+             device_role == "hospitality.room" ||
+             device_role == "education.lab") {
+    j["mode"] = "kiosk";
   }
+  // site.hub / club.controller / unknown → desktop (no forced launcher).
   std::ofstream o(cell / "kiosk.json");
   if (!o) {
     if (error) *error = "DENIED: cannot write kiosk.json";
@@ -386,8 +570,19 @@ bool ResolveLauncherBinary(const std::string& root, const std::string& package_i
   const fs::path bin = rootfs / entry;
   std::error_code ec;
   const auto canon_root = fs::weakly_canonical(rootfs, ec);
+  if (ec) {
+    if (error) *error = "DENIED: launcher rootfs";
+    return false;
+  }
   const auto canon_bin = fs::weakly_canonical(bin, ec);
-  if (ec || canon_bin.string().rfind(canon_root.string(), 0) != 0) {
+  if (ec) {
+    if (error) *error = "DENIED: launcher path";
+    return false;
+  }
+  const auto& rs = canon_root.string();
+  const auto& bs = canon_bin.string();
+  if (bs != rs && (bs.size() <= rs.size() || bs.compare(0, rs.size(), rs) != 0 ||
+                   bs[rs.size()] != '/')) {
     if (error) *error = "DENIED: launcher path escape";
     return false;
   }
@@ -423,6 +618,10 @@ bool ApplyEnrollFromFile(const std::string& root, const std::string& enroll_bin,
     }
   }
 
+  // Trust material before apply so a TLS denial cannot leave a half-enrolled
+  // device that skips OOBE.
+  if (!InstallHubTlsCert(root, hub_store, profile_path, error)) return false;
+
   std::vector<std::string> apply = {enroll_bin, "apply", "--root", root,
                                     "--profile", profile_path, "--pub",
                                     hub_pub_path};
@@ -436,19 +635,25 @@ bool ApplyEnrollFromFile(const std::string& root, const std::string& enroll_bin,
   }
   const int ac = RunCmd(apply);
   if (ac != 0) {
+    RollbackEnrollCell(root);
     if (error) *error = "DENIED: enroll apply failed";
     return false;
   }
 
-  if (!InstallHubTlsCert(root, hub_store, error)) return false;
-
   const auto role = ReadDeviceRole(root);
   if (role.empty()) {
+    RollbackEnrollCell(root);
     if (error) *error = "DENIED: device_role missing after apply";
     return false;
   }
-  if (!WriteKioskAfterEnroll(root, role, error)) return false;
-  if (!WriteTerminalStoreConfig(root, error)) return false;
+  if (!WriteKioskAfterEnroll(root, role, error)) {
+    RollbackEnrollCell(root);
+    return false;
+  }
+  if (!WriteTerminalStoreConfig(root, error)) {
+    RollbackEnrollCell(root);
+    return false;
+  }
   return true;
 }
 
@@ -523,14 +728,18 @@ int RunOobeTty(const std::string& root, const std::string& enroll_bin,
     std::cerr << "DENIED: PIN mismatch\n";
     return 1;
   }
-  std::string secbin = securityd_bin.empty() ? "securityd" : securityd_bin;
-  if (const char* e = std::getenv("PLNA_SECURITYD_BIN")) secbin = e;
-  if (RunCmd({secbin, "set-owner-pin", "--root", root, "--pin", pin}) != 0) {
-    std::cerr << "DENIED: set-owner-pin failed\n";
-    return 1;
+  (void)securityd_bin;
+  {
+    auto r = plna::harden::SetOwnerPin(root, pin);
+    explicit_bzero(line.data(), line.size());
+    explicit_bzero(const_cast<char*>(pin.data()), pin.size());
+    if (!r.ok) {
+      std::cerr << "DENIED: set-owner-pin failed: " << r.error << "\n";
+      return 1;
+    }
   }
   std::cout << "  enrolled + owner PIN set. Relaunch shell for kiosk.\n";
   return 0;
 }
 
-}  // namespace plna::shell
+}

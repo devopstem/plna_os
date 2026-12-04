@@ -137,9 +137,10 @@ int main() {
   fs::remove_all(tmp);
   const fs::path root = tmp / "sys";
   fs::create_directories(root / "run" / "plna-ipc");
+  fs::create_directories(root / "data" / "system" / "qr");
   fs::create_directories(tmp / "outside_dir");
 
-  const fs::path qr = root / "qr.png";
+  const fs::path qr = root / "data" / "system" / "oobe_qr.png";
   const int gen = GenerateQr(qr);
   if (gen == 77) {
     fs::remove_all(tmp);
@@ -147,15 +148,20 @@ int main() {
   }
   Require(gen == 0, "generate qr");
 
+  fs::copy_file(qr, root / "data" / "system" / "qr" / "scan.png");
   fs::copy_file(qr, tmp / "outside.png");
   fs::copy_file(qr, tmp / "outside_dir" / "qr.png");
   fs::create_symlink(tmp / "outside_dir", root / "sub");
   fs::create_symlink("/etc/passwd", root / "passwd_link");
-  fs::create_symlink(qr, root / "alias.png");
+  fs::create_symlink(qr, root / "data" / "system" / "qr" / "alias.png");
   {
-    std::ofstream note(root / "note.txt");
+    std::ofstream note(root / "data" / "system" / "qr" / "note.txt");
     note << "not a png\n";
   }
+  auto JailDeny = [](const std::string& err) {
+    return err.find("escape") != std::string::npos ||
+           err.find("inbox") != std::string::npos;
+  };
 
   const auto png = ReadAll(qr);
   Require(png.size() > 32, "qr bytes");
@@ -178,23 +184,19 @@ int main() {
   // Path jail — fail closed before trusting a decode.
   {
     auto r = Call(sock, "decode_qr", {{"png_path", "/etc/passwd"}});
-    Require(!r.ok && Err(r).find("png_path escape") != std::string::npos,
-            "absolute escape: " + Err(r));
+    Require(!r.ok && JailDeny(Err(r)), "absolute escape: " + Err(r));
   }
   {
     auto r = Call(sock, "decode_qr", {{"png_path", "../outside.png"}});
-    Require(!r.ok && Err(r).find("png_path escape") != std::string::npos,
-            "relative escape: " + Err(r));
+    Require(!r.ok && JailDeny(Err(r)), "relative escape: " + Err(r));
   }
   {
     auto r = Call(sock, "decode_qr", {{"png_path", "sub/qr.png"}});
-    Require(!r.ok && Err(r).find("png_path escape") != std::string::npos,
-            "symlink dir escape: " + Err(r));
+    Require(!r.ok && JailDeny(Err(r)), "symlink dir escape: " + Err(r));
   }
   {
     auto r = Call(sock, "decode_qr", {{"png_path", "passwd_link"}});
-    Require(!r.ok && Err(r).find("png_path escape") != std::string::npos,
-            "symlink file escape: " + Err(r));
+    Require(!r.ok && JailDeny(Err(r)), "symlink file escape: " + Err(r));
   }
   {
     const fs::path evil = tmp / "sys-evil" / "x.png";
@@ -202,12 +204,11 @@ int main() {
     std::ofstream o(evil);
     o << "x";
     auto r = Call(sock, "decode_qr", {{"png_path", evil.string()}});
-    Require(!r.ok && Err(r).find("png_path escape") != std::string::npos,
-            "prefix sibling escape: " + Err(r));
+    Require(!r.ok && JailDeny(Err(r)), "prefix sibling escape: " + Err(r));
   }
   {
     auto r = Call(sock, "decode_qr",
-                  {{"png_b64", b64}, {"png_path", "qr.png"}});
+                  {{"png_b64", b64}, {"png_path", "data/system/oobe_qr.png"}});
     Require(!r.ok && Err(r).find("ambiguous") != std::string::npos,
             "ambiguous input: " + Err(r));
   }
@@ -216,10 +217,14 @@ int main() {
     Require(!r.ok && Err(r).find("DENIED") != std::string::npos, "empty body");
   }
   {
-    auto r = Call(sock, "decode_qr", {{"png_path", "note.txt"}});
-    Require(!r.ok && Err(r).find("escape") == std::string::npos,
-            "inside non-png is not an escape");
-    Require(!r.ok && Err(r).find("DENIED") != std::string::npos, "inside non-png denied");
+    auto r = Call(sock, "decode_qr",
+                  {{"png_path", "data/system/qr/note.txt"}});
+    Require(!r.ok && Err(r).find("DENIED") != std::string::npos,
+            "inside non-png denied: " + Err(r));
+  }
+  {
+    auto r = Call(sock, "decode_qr", {{"png_path", "qr.png"}});
+    Require(!r.ok && JailDeny(Err(r)), "outside inbox: " + Err(r));
   }
 
   auto decoded = Call(sock, "decode_qr", {{"png_b64", b64}});
@@ -237,19 +242,27 @@ int main() {
           "b64 count");
 
   {
-    auto r = Call(sock, "decode_qr", {{"png_path", "qr.png"}});
+    auto r = Call(sock, "decode_qr",
+                  {{"png_path", "data/system/oobe_qr.png"}});
     Require(r.ok && HasText(r.body, "plna-test-qr"),
-            "relative path: " + Err(r));
+            "oobe drop: " + Err(r));
   }
   {
     auto r = Call(sock, "decode_qr", {{"png_path", qr.string()}});
     Require(r.ok && HasText(r.body, "plna-test-qr"),
-            "absolute inside: " + Err(r));
+            "absolute oobe drop: " + Err(r));
   }
   {
-    auto r = Call(sock, "decode_qr", {{"png_path", "alias.png"}});
+    auto r = Call(sock, "decode_qr",
+                  {{"png_path", "data/system/qr/scan.png"}});
     Require(r.ok && HasText(r.body, "plna-test-qr"),
-            "symlink inside: " + Err(r));
+            "inbox scan: " + Err(r));
+  }
+  {
+    auto r = Call(sock, "decode_qr",
+                  {{"png_path", "data/system/qr/alias.png"}});
+    Require(r.ok && HasText(r.body, "plna-test-qr"),
+            "symlink inside inbox: " + Err(r));
   }
   {
     // 1x1 PNG — valid image, no symbol. Caller treats count 0 as fail-closed.

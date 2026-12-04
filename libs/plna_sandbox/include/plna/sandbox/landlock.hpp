@@ -7,7 +7,7 @@ namespace plna::sandbox {
 
 struct PathRule {
   std::string path;
-  std::string access;  // rw | ro | none
+  std::string access;  // rw | ro | ipc | none
 };
 
 // Applies Landlock FS rules. Requires NO_NEW_PRIVS already or sets it.

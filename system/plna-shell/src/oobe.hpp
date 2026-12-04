@@ -31,6 +31,19 @@ bool WriteLocale(const std::string& root, const std::string& lang,
 // Trusted SSIDs from wifi_profiles / policy stub (no raw net).
 std::vector<std::string> ListTrustedSsids(const std::string& root);
 
+struct WifiScanEntry {
+  std::string ssid;
+  int signal = 0;
+  std::string security;
+};
+
+// Mediated netd wifi_scan (nmcli). Empty if netd down / no radio.
+std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root);
+
+// Record preferred SSID without claiming a live association.
+bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
+                          std::string* error);
+
 // Record stub connect into wifi_profiles.json (netd-compatible shape).
 bool StubConnectWifi(const std::string& root, const std::string& ssid,
                      std::string* error);
@@ -39,10 +52,10 @@ bool StubConnectWifi(const std::string& root, const std::string& ssid,
 bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
                         std::string* error);
 
-// Copy hub_store/tls/hub.crt (or PLNA_HUB_TLS_CRT) → data/system/hub.tls.crt.
-// No symlink follow. Optional when enroll has tls_pin_sha256.
+// Copy hub_store/tls/hub.crt (+ site.token) → data/system/. Fail closed when
+// enroll hub has no tls_pin_sha256 and no cert. No symlink follow.
 bool InstallHubTlsCert(const std::string& root, const std::string& hub_store,
-                       std::string* error);
+                       const std::string& profile_path, std::string* error);
 
 // If enroll_path missing: camerad decode_qr on data/system/oobe_qr.png → write drop.
 bool TryConsumeCameradQr(const std::string& root, const std::string& enroll_path,
@@ -73,4 +86,4 @@ int RunOobeTty(const std::string& root, const std::string& enroll_bin,
                const std::string& hub_pub, const std::string& hub_store,
                const std::string& packaged_bin, const std::string& securityd_bin);
 
-}  // namespace plna::shell
+}

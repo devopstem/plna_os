@@ -75,7 +75,16 @@ int main() {
   {
     std::ofstream crt(hub_store / "tls" / "hub.crt");
     crt << "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----\n";
+    std::ofstream tok(hub_store / "site.token");
+    tok << "0123456789abcdef0123456789abcdef\n";
   }
+  fs::create_directories(root / "data" / "system");
+  {
+    std::ofstream wifi(root / "data" / "system" / "wifi_profiles.json");
+    wifi << R"({"trusted":[{"ssid":"PLNA-Store","priority":100}]})"
+         << "\n";
+  }
+  ::setenv("PLNA_OOBE_ALLOW_WIFI_STUB", "1", 1);
 
   {
     std::ostringstream cmd;

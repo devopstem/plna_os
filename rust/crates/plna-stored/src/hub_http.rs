@@ -289,8 +289,102 @@ fn parse_request_line(head: &[u8]) -> Option<(String, String)> {
     Some((method.to_string(), path.to_string()))
 }
 
+fn header_value(head: &[u8], name: &str) -> Option<String> {
+    let text = std::str::from_utf8(head).ok()?;
+    let want = name.to_ascii_lowercase();
+    for line in text.lines().skip(1) {
+        if line.trim().is_empty() {
+            break;
+        }
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        if k.trim().to_ascii_lowercase() == want {
+            return Some(v.trim().to_string());
+        }
+    }
+    None
+}
+
+/// Site LAN token at `{hub_store}/site.token` (0600). Required for all GETs.
+pub fn ensure_site_token(hub_store: &Path) -> Result<String, String> {
+    use std::os::unix::fs::PermissionsExt;
+    let path = hub_store.join("site.token");
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if meta.file_type().is_symlink() {
+            return Err("DENIED: site.token symlink".into());
+        }
+    }
+    if regular_file(&path) {
+        let meta = fs::metadata(&path).map_err(|e| format!("DENIED: site.token: {e}"))?;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+            let meta2 = fs::metadata(&path).map_err(|e| format!("DENIED: site.token: {e}"))?;
+            if meta2.permissions().mode() & 0o077 != 0 {
+                return Err("DENIED: site.token mode must be 0600".into());
+            }
+        }
+        let raw = read_nofollow(&path, 256).map_err(|e| format!("DENIED: site.token: {e}"))?;
+        let tok = String::from_utf8(raw)
+            .map_err(|_| "DENIED: site.token".to_string())?
+            .trim()
+            .to_string();
+        if tok.len() < 16 {
+            return Err("DENIED: site.token weak".into());
+        }
+        return Ok(tok);
+    }
+    let mut buf = [0u8; 32];
+    getrandom_fill(&mut buf)?;
+    let tok = hex::encode(buf);
+    write_mode_nofollow_excl(&path, &format!("{tok}\n"), 0o600)?;
+    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    Ok(tok)
+}
+
+fn getrandom_fill(buf: &mut [u8]) -> Result<(), String> {
+    use std::fs::File;
+    use std::io::Read;
+    File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(buf))
+        .map_err(|e| format!("DENIED: urandom: {e}"))
+}
+
+fn constant_time_eq(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn authorize_hub(head: &[u8], hub_store: &Path) -> Result<(), String> {
+    let expect = ensure_site_token(hub_store)?;
+    let got = header_value(head, "x-plna-hub-token")
+        .or_else(|| {
+            header_value(head, "authorization").and_then(|v| {
+                let v = v.trim();
+                v.strip_prefix("Bearer ")
+                    .or_else(|| v.strip_prefix("bearer "))
+                    .map(|s| s.trim().to_string())
+            })
+        })
+        .unwrap_or_default();
+    if !constant_time_eq(&got, &expect) {
+        return Err("DENIED: hub token".into());
+    }
+    Ok(())
+}
+
 fn handle_client(stream: &mut (impl Read + Write), hub_store: &Path) -> std::io::Result<()> {
     let head = read_head(stream)?;
+    if authorize_hub(&head, hub_store).is_err() {
+        return write_reply(stream, &denied(401));
+    }
     let reply = match parse_request_line(&head) {
         Some((method, path)) => hub_reply(hub_store, &method, &path),
         None => denied(400),
@@ -344,13 +438,17 @@ fn regular_file(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn write_mode(path: &Path, data: &str, mode: u32) -> Result<(), String> {
+/// Create-only write; never follows symlinks (O_NOFOLLOW|O_EXCL).
+fn write_mode_nofollow_excl(path: &Path, data: &str, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::OpenOptionsExt;
+    if path.exists() || fs::symlink_metadata(path).is_ok() {
+        return Err("DENIED: hub tls path exists".into());
+    }
     let mut f = fs::OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(mode)
+        .custom_flags(0x20000) // O_NOFOLLOW
         .open(path)
         .map_err(|e| format!("DENIED: hub tls write: {e}"))?;
     f.write_all(data.as_bytes())
@@ -365,23 +463,43 @@ fn write_mode(path: &Path, data: &str, mode: u32) -> Result<(), String> {
 /// `hub.crt` to `{sysroot}/data/system/hub.tls.crt`, or `hub.tls_pin_sha256`
 /// over the certificate DER. This function does not copy the cert.
 pub fn ensure_hub_tls(hub_store: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
     let dir = hub_store.join("tls");
     match fs::symlink_metadata(&dir) {
         Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
             return Err("DENIED: hub tls dir".into());
         }
-        Ok(_) => {}
+        Ok(_) => {
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
         Err(_) => {
             fs::create_dir_all(&dir).map_err(|e| format!("DENIED: hub tls dir: {e}"))?;
-            use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         }
     }
     let crt = dir.join("hub.crt");
     let key = dir.join("hub.key");
+    // Symlink plant → DENIED (do not generate through a link).
+    for p in [&crt, &key] {
+        if let Ok(meta) = fs::symlink_metadata(p) {
+            if meta.file_type().is_symlink() {
+                return Err("DENIED: hub tls symlink".into());
+            }
+        }
+    }
     let have_crt = regular_file(&crt);
     let have_key = regular_file(&key);
     if have_crt && have_key {
+        let key_meta = fs::metadata(&key).map_err(|e| format!("DENIED: hub.key: {e}"))?;
+        let key_mode = key_meta.permissions().mode() & 0o777;
+        if key_mode & 0o077 != 0 {
+            let _ = fs::set_permissions(&key, fs::Permissions::from_mode(0o600));
+            let key_meta2 =
+                fs::metadata(&key).map_err(|e| format!("DENIED: hub.key: {e}"))?;
+            if key_meta2.permissions().mode() & 0o077 != 0 {
+                return Err("DENIED: hub.key mode must be 0600".into());
+            }
+        }
         return Ok(());
     }
     if have_crt || have_key {
@@ -399,8 +517,8 @@ pub fn ensure_hub_tls(hub_store: &Path) -> Result<(), String> {
     let cert = params
         .self_signed(&kp)
         .map_err(|e| format!("DENIED: hub tls cert: {e}"))?;
-    write_mode(&key, &pem_encode("PRIVATE KEY", kp.serialized_der()), 0o600)?;
-    write_mode(&crt, &pem_encode("CERTIFICATE", cert.der()), 0o644)?;
+    write_mode_nofollow_excl(&key, &pem_encode("PRIVATE KEY", kp.serialized_der()), 0o600)?;
+    write_mode_nofollow_excl(&crt, &pem_encode("CERTIFICATE", cert.der()), 0o644)?;
     Ok(())
 }
 
@@ -459,17 +577,23 @@ fn complete_hub_tls(
     io_result
 }
 
-/// Bind `0.0.0.0:port`. Failure is DENIED — caller must exit.
+/// Bind hub listener. Default host is loopback (fail closed).
+/// Pass `0.0.0.0` only with an explicit site token (always required on GETs).
 pub fn bind_hub_listener(port: u16) -> Result<TcpListener, String> {
+    bind_hub_listener_on(Ipv4Addr::LOCALHOST, port)
+}
+
+pub fn bind_hub_listener_on(host: Ipv4Addr, port: u16) -> Result<TcpListener, String> {
     if port == 0 {
         return Err("DENIED: listen port invalid".into());
     }
-    let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, port));
+    let addr = SocketAddr::from((host, port));
     TcpListener::bind(addr).map_err(|e| format!("DENIED: bind {addr}: {e}"))
 }
 
 /// HTTPS accept loop until the listener closes. Missing TLS material is DENIED.
 pub fn serve_hub_listener(listener: TcpListener, hub_store: &Path) -> Result<(), String> {
+    ensure_site_token(hub_store)?;
     let cfg = hub_tls_config(hub_store)?;
     for conn in listener.incoming() {
         let mut stream = match conn {
@@ -658,11 +782,11 @@ mod tests {
         let name = rustls::pki_types::ServerName::try_from("plna-hub".to_string()).unwrap();
         let mut conn = rustls::ClientConnection::new(Arc::new(client_cfg), name).unwrap();
         let mut stream = rustls::Stream::new(&mut conn, &mut tcp);
-        stream
-            .write_all(
-                b"GET /v1/catalog HTTP/1.1\r\nHost: plna-hub\r\nConnection: close\r\n\r\n",
-            )
-            .unwrap();
+        let tok = ensure_site_token(&hub).unwrap();
+        let req = format!(
+            "GET /v1/catalog HTTP/1.1\r\nHost: plna-hub\r\nX-Plna-Hub-Token: {tok}\r\nConnection: close\r\n\r\n"
+        );
+        stream.write_all(req.as_bytes()).unwrap();
         let mut resp = Vec::new();
         let mut tmp = [0u8; 1024];
         loop {
