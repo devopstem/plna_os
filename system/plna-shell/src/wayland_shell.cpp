@@ -22,6 +22,8 @@
 #include <nlohmann/json.hpp>
 
 #include "comp_server.hpp"
+#include "oobe.hpp"
+#include "oobe_wl.hpp"
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -84,6 +86,15 @@ struct State {
   NestedCompositor* nested = nullptr;
   std::vector<NestedSurfaceView> nested_views;
   std::vector<pid_t> child_pids;
+  bool blank_device = false;
+  OobeUi oobe;
+  ShellOptions opt;
+
+  wl_seat* seat = nullptr;
+  wl_pointer* pointer = nullptr;
+  wl_keyboard* keyboard = nullptr;
+  double pointer_x = 0;
+  double pointer_y = 0;
 };
 
 Theme LoadTheme(const fs::path& root, const std::string& name) {
@@ -113,9 +124,9 @@ KioskPolicy LoadKiosk(const fs::path& root, bool force) {
   k.enabled = force || k.mode == "kiosk" || k.mode == "soft";
   k.launcher_package = j.value("launcher_package", "");
   k.allow_install = j.value("allow_install", !k.enabled);
+  // Fail closed: only explicit JSON true enables settings. "admin_pin" ≠ allow.
   const auto settings = j.value("allow_settings", json(false));
-  k.allow_settings = settings.is_boolean() ? settings.get<bool>()
-                                           : settings.get<std::string>() != "false";
+  k.allow_settings = settings.is_boolean() && settings.get<bool>();
   return k;
 }
 
@@ -303,7 +314,70 @@ void Paint(State& st) {
   cairo_move_to(cr, 48, 112);
   cairo_show_text(cr, "Security by devopstem  ·  glass_neon");
 
-  if (st.kiosk.enabled) {
+  if (st.blank_device) {
+    DrawGlassPanel(cr, 48, 140, st.width - 96, st.height - 200, 0.88);
+    cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g,
+                         st.theme.accent_b);
+    cairo_set_font_size(cr, 26);
+    cairo_move_to(cr, 72, 180);
+    cairo_show_text(cr, "BLANK DEVICE · OOBE");
+    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
+    cairo_set_font_size(cr, 14);
+    cairo_move_to(cr, 72, 210);
+    cairo_show_text(cr, st.oobe.status.c_str());
+    if (st.oobe.step == OobeStep::Language) {
+      cairo_rectangle(cr, 72, 230, 120, 44);
+      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.35);
+      cairo_fill(cr);
+      cairo_rectangle(cr, 220, 230, 120, 44);
+      cairo_fill(cr);
+      cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
+      cairo_move_to(cr, 110, 258);
+      cairo_show_text(cr, "EN");
+      cairo_move_to(cr, 260, 258);
+      cairo_show_text(cr, "RU");
+    } else if (st.oobe.step == OobeStep::Network) {
+      auto ssids = ListTrustedSsids(st.root);
+      for (size_t i = 0; i < ssids.size(); ++i) {
+        const double top = 230.0 + static_cast<double>(i) * 40.0;
+        cairo_rectangle(cr, 72, top, 360, 36);
+        cairo_set_source_rgba(cr, 0.22, 1.0, 0.08,
+                              i == static_cast<size_t>(st.oobe.wifi_index) ? 0.45
+                                                                          : 0.2);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+        cairo_move_to(cr, 88, top + 24);
+        cairo_show_text(cr, ssids[i].c_str());
+      }
+    } else if (st.oobe.step == OobeStep::Enroll) {
+      cairo_rectangle(cr, 72, 280, 200, 44);
+      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.4);
+      cairo_fill(cr);
+      cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
+      cairo_move_to(cr, 120, 308);
+      cairo_show_text(cr, "APPLY");
+    } else if (st.oobe.step == OobeStep::Pin) {
+      const char* labels[12] = {"1", "2", "3", "4", "5", "6",
+                                "7", "8", "9", "CLR", "0", "OK"};
+      for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 3; ++col) {
+          const double bx = 72 + col * 70;
+          const double by = 230 + row * 50;
+          cairo_rectangle(cr, bx, by, 60, 40);
+          cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
+          cairo_fill(cr);
+          cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+          cairo_move_to(cr, bx + 18, by + 26);
+          cairo_show_text(cr, labels[row * 3 + col]);
+        }
+      }
+      std::string masked(st.oobe.focus_path ? st.oobe.pin.size()
+                                            : st.oobe.pin_confirm.size(),
+                         '*');
+      cairo_move_to(cr, 300, 250);
+      cairo_show_text(cr, masked.c_str());
+    }
+  } else if (st.kiosk.enabled) {
     cairo_set_source_rgba(cr, 1.0, 0.35, 0.1, 0.9);
     cairo_rectangle(cr, 48, 122, 120, 22);
     cairo_fill(cr);
@@ -436,6 +510,92 @@ void Paint(State& st) {
   st.dirty = false;
 }
 
+void PointerEnter(void*, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t,
+                  wl_fixed_t) {}
+void PointerLeave(void*, wl_pointer*, uint32_t, wl_surface*) {}
+void PointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t sx,
+                   wl_fixed_t sy) {
+  auto* st = static_cast<State*>(data);
+  st->pointer_x = wl_fixed_to_double(sx);
+  st->pointer_y = wl_fixed_to_double(sy);
+}
+void PointerButton(void* data, wl_pointer*, uint32_t /*serial*/,
+                   uint32_t /*time*/, uint32_t button, uint32_t state) {
+  auto* st = static_cast<State*>(data);
+  // BTN_LEFT = 0x110
+  if (!st->blank_device || button != 0x110u ||
+      state != WL_POINTER_BUTTON_STATE_PRESSED) {
+    return;
+  }
+  if (OobeUiClick(&st->oobe, st->root, st->pointer_x, st->pointer_y,
+                  st->opt.enroll_bin, st->opt.hub_pub, st->opt.hub_store,
+                  st->opt.packaged_bin, st->opt.securityd_bin)) {
+    st->dirty = true;
+    if (st->oobe.done) st->blank_device = NeedsOobe(st->root);
+  }
+}
+void PointerAxis(void*, wl_pointer*, uint32_t, uint32_t, wl_fixed_t) {}
+void PointerFrame(void*, wl_pointer*) {}
+void PointerAxisSource(void*, wl_pointer*, uint32_t) {}
+void PointerAxisStop(void*, wl_pointer*, uint32_t, uint32_t) {}
+void PointerAxisDiscrete(void*, wl_pointer*, uint32_t, int32_t) {}
+const wl_pointer_listener kPointerListener = {
+    .enter = PointerEnter,
+    .leave = PointerLeave,
+    .motion = PointerMotion,
+    .button = PointerButton,
+    .axis = PointerAxis,
+    .frame = PointerFrame,
+    .axis_source = PointerAxisSource,
+    .axis_stop = PointerAxisStop,
+    .axis_discrete = PointerAxisDiscrete,
+};
+
+void KeyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) {
+  if (fd >= 0) ::close(fd);
+}
+void KeyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}
+void KeyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) {}
+void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*/,
+                 uint32_t key, uint32_t state) {
+  auto* st = static_cast<State*>(data);
+  if (!st->blank_device || state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+  // Wayland key = linux evdev keycode − 8; convert back for OobeUiKey.
+  const uint32_t linux_code = key + 8;
+  if (OobeUiKey(&st->oobe, st->root, linux_code, "", st->opt.enroll_bin,
+                st->opt.hub_pub, st->opt.hub_store, st->opt.packaged_bin,
+                st->opt.securityd_bin)) {
+    st->dirty = true;
+    if (st->oobe.done) st->blank_device = NeedsOobe(st->root);
+  }
+}
+void KeyboardModifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t,
+                       uint32_t, uint32_t) {}
+void KeyboardRepeatInfo(void*, wl_keyboard*, int32_t, int32_t) {}
+const wl_keyboard_listener kKeyboardListener = {
+    KeyboardKeymap, KeyboardEnter,    KeyboardLeave,
+    KeyboardKey,    KeyboardModifiers, KeyboardRepeatInfo};
+
+void SeatCapabilities(void* data, wl_seat* seat, uint32_t caps) {
+  auto* st = static_cast<State*>(data);
+  if ((caps & WL_SEAT_CAPABILITY_POINTER) && !st->pointer) {
+    st->pointer = wl_seat_get_pointer(seat);
+    wl_pointer_add_listener(st->pointer, &kPointerListener, st);
+  } else if (!(caps & WL_SEAT_CAPABILITY_POINTER) && st->pointer) {
+    wl_pointer_release(st->pointer);
+    st->pointer = nullptr;
+  }
+  if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !st->keyboard) {
+    st->keyboard = wl_seat_get_keyboard(seat);
+    wl_keyboard_add_listener(st->keyboard, &kKeyboardListener, st);
+  } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && st->keyboard) {
+    wl_keyboard_release(st->keyboard);
+    st->keyboard = nullptr;
+  }
+}
+void SeatName(void*, wl_seat*, const char*) {}
+const wl_seat_listener kSeatListener = {SeatCapabilities, SeatName};
+
 void RegistryGlobal(void* data, wl_registry* registry, uint32_t name,
                     const char* interface, uint32_t version) {
   auto* st = static_cast<State*>(data);
@@ -449,6 +609,11 @@ void RegistryGlobal(void* data, wl_registry* registry, uint32_t name,
     st->wm_base = static_cast<xdg_wm_base*>(
         wl_registry_bind(registry, name, &xdg_wm_base_interface,
                          version >= 2 ? 2 : 1));
+  } else if (std::strcmp(interface, wl_seat_interface.name) == 0) {
+    st->seat = static_cast<wl_seat*>(
+        wl_registry_bind(registry, name, &wl_seat_interface,
+                         version >= 5 ? 5 : version));
+    wl_seat_add_listener(st->seat, &kSeatListener, st);
   }
 }
 void RegistryRemove(void*, wl_registry*, uint32_t) {}
@@ -505,8 +670,11 @@ pid_t LaunchOnNested(const std::string& bin, const std::string& socket) {
 int RunWaylandShell(const ShellOptions& opt) {
   State st;
   st.root = opt.root;
+  st.opt = opt;
   st.theme = LoadTheme(opt.root, opt.theme);
   st.kiosk = LoadKiosk(opt.root, opt.kiosk);
+  st.blank_device = NeedsOobe(opt.root);
+  if (st.blank_device) OobeUiInit(&st.oobe, st.root);
   RefreshStatus(st);
 
   NestedCompositor nested;
@@ -560,6 +728,23 @@ int RunWaylandShell(const ShellOptions& opt) {
       st.child_pids.push_back(pid);
       std::cout << "plna-shell: launched " << app << " pid=" << pid
                 << " on " << opt.nested_socket << "\n";
+    }
+  }
+
+  // Enrolled kiosk: auto-exec resolved launcher_package (fail closed on escape).
+  if (!st.blank_device && st.kiosk.enabled && opt.nested &&
+      !st.kiosk.launcher_package.empty() && opt.launch.empty()) {
+    std::string bin;
+    std::string err;
+    if (ResolveLauncherBinary(st.root, st.kiosk.launcher_package, &bin, &err)) {
+      const pid_t pid = LaunchOnNested(bin, opt.nested_socket);
+      if (pid > 0) {
+        st.child_pids.push_back(pid);
+        std::cout << "plna-shell: kiosk launcher " << st.kiosk.launcher_package
+                  << " -> " << bin << " pid=" << pid << "\n";
+      }
+    } else {
+      std::cerr << "plna-shell: launcher not started: " << err << "\n";
     }
   }
 

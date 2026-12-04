@@ -166,7 +166,7 @@ nlohmann::json MakeEnrollDraft(std::string_view device_role,
       {"room_name", std::string(room_name)},
       {"persist", {"lang", "theme", "site_id", "scope", "device_role"}},
       {"apps", nlohmann::json::array()},
-      {"caps", nlohmann::json::array()},
+      {"caps", nlohmann::json::array({"iot.room." + std::string(scope)})},
       {"exp", exp_unix},
       {"sig", "UNSIGNED"},
   };

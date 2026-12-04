@@ -4,10 +4,13 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
+
+#include <nlohmann/json.hpp>
 
 #include "plna/catalog/enroll.hpp"
 
-// Runtime bind of actuators to signed enroll scope (ADR-011). Fail closed.
+// Runtime bind of actuators to signed enroll (ADR-011). Fail closed.
 namespace plna::catalog {
 
 struct EnrollBind {
@@ -15,6 +18,9 @@ struct EnrollBind {
   std::string scope;
   std::string device_role;
   std::int64_t exp = 0;
+  std::vector<std::string> caps;
+  std::string sig;
+  nlohmann::json raw = nlohmann::json::object();
 };
 
 // Reads data/system/enroll.json. Missing file => present=false (unenrolled OK).
@@ -27,5 +33,19 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
                                     std::string_view requested_scope,
                                     std::int64_t now_unix,
                                     std::string* effective_scope);
+
+// When caps[] non-empty: require iot.room.<scope> or iot.<scope>.
+// Empty caps + enrolled: scope bind only (legacy mint).
+EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
+                                    std::string_view scope);
+
+// Re-verify Ed25519 using data/system/enroll.hub.pub + persisted sig.
+// Missing hub pub while enrolled with sig → DENIED.
+EnrollValidation VerifyPersistedEnroll(const std::filesystem::path& sysroot,
+                                       std::int64_t now_unix,
+                                       EnrollBind* out);
+
+// Compact signed profile for QR (no whitespace). Caller encodes to transport.
+std::string EnrollQrPayload(const nlohmann::json& signed_profile);
 
 }  // namespace plna::catalog

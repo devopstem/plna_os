@@ -1,0 +1,23 @@
+[package]
+name = "plna-stored"
+description = "PLNA Store broker — Hub LAN serve or Terminal mode (ADR-013)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "plna-stored"
+path = "src/main.rs"
+
+[dependencies]
+plna-store-core = { path = "../plna-store-core" }
+plna-net = { path = "../plna-net", default-features = false, features = ["terminal_hub_only"] }
+serde_json = { workspace = true }
+rustls = { workspace = true }
+rustls-pemfile = { workspace = true }
+rcgen = { workspace = true }
+
+[dev-dependencies]
+sha2 = { workspace = true }
+hex = { workspace = true }

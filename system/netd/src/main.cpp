@@ -1,8 +1,17 @@
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netdb.h>
+#include <poll.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/time.h>
 #include <unistd.h>
 
+#include <openssl/ssl.h>
+
+#include <algorithm>
+#include <chrono>
+#include <memory>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
@@ -11,12 +20,16 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/base64.hpp"
+#include "plna/crypto/hash.hpp"
 #include "plna/hal/sysfs.hpp"
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
@@ -156,10 +169,496 @@ bool SockAddrBlocked(const sockaddr* sa) {
 }
 
 bool PathSafe(const std::string& path) {
+  if (path.empty() || path[0] != '/') return false;
+  if (path.find("://") != std::string::npos) return false;
   for (char c : path) {
     if (c == '\r' || c == '\n' || c == '\0') return false;
   }
   return true;
+}
+
+// Never allow as hub target even when signed into enroll (fail closed).
+bool HubIpv4NeverAllowed(std::uint32_t be) {
+  const std::uint32_t ip = ntohl(be);
+  const std::uint8_t a = static_cast<std::uint8_t>((ip >> 24) & 0xff);
+  if (a == 0) return true;    // 0.0.0.0/8
+  if (a == 127) return true;  // loopback
+  if (a == 169 && ((ip >> 16) & 0xff) == 254) return true;  // link-local
+  if (a >= 224) return true;  // multicast / reserved
+  return false;
+}
+
+bool HubHostNameSafe(const std::string& host) {
+  if (host.empty() || HostNameBlocked(host)) return false;
+  for (unsigned char c : host) {
+    if (c <= 32 || c == '/' || c == ':' || c == '\\' || c == '@') return false;
+  }
+  return true;
+}
+
+struct HubEndpoint {
+  std::string host_header;
+  std::string connect_host;
+  bool connect_is_ipv4 = false;
+  in_addr connect_ipv4{};
+  int port = 0;
+  // Signed enroll hub.tls. Absent → tls_known false (netd still uses TLS).
+  bool tls_known = false;
+  bool tls = false;
+  // Lowercase hex SHA-256 of the hub certificate DER, or empty.
+  std::string tls_pin_sha256;
+};
+
+bool HubPinHex(const std::string& pin) {
+  if (pin.size() != 64) return false;
+  for (unsigned char c : pin) {
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
+                     (c >= 'A' && c <= 'F');
+    if (!hex) return false;
+  }
+  return true;
+}
+
+HubEndpoint LoadEnrolledHubEndpoint(const fs::path& root) {
+  const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                       std::chrono::system_clock::now().time_since_epoch())
+                       .count();
+  plna::catalog::EnrollBind bind;
+  const auto v = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
+  if (!v.ok) throw std::runtime_error(v.error);
+  if (!bind.present) throw std::runtime_error("DENIED: enroll missing");
+  if (!bind.raw.contains("hub") || !bind.raw["hub"].is_object()) {
+    throw std::runtime_error("DENIED: enroll hub missing");
+  }
+  const auto& hub = bind.raw["hub"];
+  HubEndpoint ep;
+  if (!hub.contains("port") || !hub["port"].is_number_integer()) {
+    throw std::runtime_error("DENIED: enroll hub port missing");
+  }
+  ep.port = hub["port"].get<int>();
+  if (ep.port < 1 || ep.port > 65535) {
+    throw std::runtime_error("DENIED: enroll hub port missing");
+  }
+  const std::string host = hub.value("host", "");
+  const std::string ipv4 = hub.value("ipv4", "");
+  if (host.empty() && ipv4.empty()) {
+    throw std::runtime_error("DENIED: enroll hub endpoint missing");
+  }
+  if (!host.empty() && !HubHostNameSafe(host)) {
+    throw std::runtime_error("DENIED: enroll hub host blocked");
+  }
+  if (!ipv4.empty()) {
+    if (::inet_pton(AF_INET, ipv4.c_str(), &ep.connect_ipv4) != 1) {
+      throw std::runtime_error("DENIED: enroll hub ipv4 invalid");
+    }
+    if (HubIpv4NeverAllowed(ep.connect_ipv4.s_addr)) {
+      throw std::runtime_error("DENIED: enroll hub address blocked");
+    }
+    ep.connect_is_ipv4 = true;
+    ep.connect_host = ipv4;
+  } else {
+    ep.connect_host = host;
+  }
+  ep.host_header = !host.empty() ? host : ipv4;
+  if (hub.contains("tls")) {
+    if (!hub["tls"].is_boolean()) {
+      throw std::runtime_error("DENIED: hub tls flag invalid");
+    }
+    ep.tls_known = true;
+    ep.tls = hub["tls"].get<bool>();
+  }
+  if (hub.contains("tls_pin_sha256") && !hub["tls_pin_sha256"].is_null()) {
+    if (!hub["tls_pin_sha256"].is_string()) {
+      throw std::runtime_error("DENIED: hub tls pin invalid");
+    }
+    const auto pin = hub["tls_pin_sha256"].get<std::string>();
+    if (!pin.empty()) {
+      if (!HubPinHex(pin)) {
+        throw std::runtime_error("DENIED: hub tls pin invalid");
+      }
+      ep.tls_pin_sha256 = LowerAscii(pin);
+    }
+  }
+  return ep;
+}
+
+// Body may force TLS on. It cannot downgrade. Signed hub.tls=false is the
+// only plaintext opt-out; otherwise the hub port is always TLS.
+bool WantHubTls(const nlohmann::json& body, const HubEndpoint& ep) {
+  bool use_tls = true;
+  if (ep.tls_known) use_tls = ep.tls;
+  if (body.contains("tls")) {
+    if (!body["tls"].is_boolean()) {
+      throw std::runtime_error("DENIED: hub tls flag invalid");
+    }
+    if (body["tls"].get<bool>()) use_tls = true;
+  }
+  return use_tls;
+}
+
+// Preview is a JSON string. Binary hub bundles (PLNA1) are not UTF-8;
+// putting them in body_utf8_preview makes nlohmann::dump throw and kills netd.
+// Bytes always travel in body_b64.
+std::string Utf8Preview(const std::string& body) {
+  const size_t n = body.size() > 512 ? 512 : body.size();
+  for (size_t i = 0; i < n; ++i) {
+    if (static_cast<unsigned char>(body[i]) >= 0x80) return {};
+  }
+  return body.substr(0, n);
+}
+
+struct Socket {
+  int fd = -1;
+  ~Socket() {
+    if (fd >= 0) ::close(fd);
+  }
+  Socket() = default;
+  Socket(const Socket&) = delete;
+  Socket& operator=(const Socket&) = delete;
+};
+
+// Peer identity for hub TLS. Pin (signed enroll) wins over the trust file.
+struct HubTlsTrust {
+  bool use_pin = false;
+  std::string pin_hex;
+  std::vector<uint8_t> der;
+};
+
+struct HubTlsSession {
+  SSL_CTX* ctx = nullptr;
+  SSL* ssl = nullptr;
+  ~HubTlsSession() {
+    if (ssl) SSL_free(ssl);
+    if (ctx) SSL_CTX_free(ctx);
+  }
+  HubTlsSession() = default;
+  HubTlsSession(const HubTlsSession&) = delete;
+  HubTlsSession& operator=(const HubTlsSession&) = delete;
+};
+
+std::vector<uint8_t> X509Der(X509* cert) {
+  const int len = i2d_X509(cert, nullptr);
+  if (len <= 0) throw std::runtime_error("DENIED: hub tls verify failed");
+  std::vector<uint8_t> der(static_cast<size_t>(len));
+  unsigned char* p = der.data();
+  if (i2d_X509(cert, &p) != len) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  return der;
+}
+
+bool CertMatches(X509* cert, const HubTlsTrust& trust) {
+  const auto der = X509Der(cert);
+  if (trust.use_pin) {
+    const auto hex = plna::crypto::Sha256Hex(der);
+    return plna::crypto::SecureEqual(hex, trust.pin_hex);
+  }
+  if (der.size() != trust.der.size()) return false;
+  const std::string_view got(reinterpret_cast<const char*>(der.data()),
+                             der.size());
+  const std::string_view expect(
+      reinterpret_cast<const char*>(trust.der.data()), trust.der.size());
+  return plna::crypto::SecureEqual(got, expect);
+}
+
+int HubTlsTrustIdx() {
+  static const int idx =
+      SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+  return idx;
+}
+
+int HubTlsVerify(int, X509_STORE_CTX* store) {
+  if (!store || X509_STORE_CTX_get_error_depth(store) != 0) return 0;
+  X509* cert = X509_STORE_CTX_get_current_cert(store);
+  if (!cert) return 0;
+  auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(
+      store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+  if (!ssl) return 0;
+  auto* trust =
+      static_cast<HubTlsTrust*>(SSL_get_ex_data(ssl, HubTlsTrustIdx()));
+  if (!trust) return 0;
+  try {
+    return CertMatches(cert, *trust) ? 1 : 0;
+  } catch (...) {
+    return 0;
+  }
+}
+
+// PEM leaf at {sysroot}/data/system/hub.tls.crt. No symlink follow.
+std::vector<uint8_t> LoadHubTrustDer(const fs::path& path) {
+  std::error_code ec;
+  const auto lst = fs::symlink_status(path, ec);
+  if (ec || lst.type() != fs::file_type::regular) {
+    throw std::runtime_error("DENIED: hub tls trust missing");
+  }
+  const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) throw std::runtime_error("DENIED: hub tls trust missing");
+  struct stat st {};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
+      st.st_size > 65536) {
+    ::close(fd);
+    throw std::runtime_error("DENIED: hub tls trust missing");
+  }
+  std::vector<char> buf(static_cast<size_t>(st.st_size));
+  size_t off = 0;
+  while (off < buf.size()) {
+    const ssize_t n = ::read(fd, buf.data() + off, buf.size() - off);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      ::close(fd);
+      throw std::runtime_error("DENIED: hub tls trust missing");
+    }
+    if (n == 0) break;
+    off += static_cast<size_t>(n);
+  }
+  ::close(fd);
+  buf.resize(off);
+  BIO* bio = BIO_new_mem_buf(buf.data(), static_cast<int>(buf.size()));
+  if (!bio) throw std::runtime_error("DENIED: hub tls trust missing");
+  X509* x = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+  BIO_free(bio);
+  if (!x) throw std::runtime_error("DENIED: hub tls trust missing");
+  struct FreeX {
+    void operator()(X509* p) const { X509_free(p); }
+  };
+  std::unique_ptr<X509, FreeX> hold(x);
+  return X509Der(hold.get());
+}
+
+HubTlsTrust LoadHubTlsTrust(const HubEndpoint& ep, const fs::path& root) {
+  HubTlsTrust trust;
+  if (!ep.tls_pin_sha256.empty()) {
+    trust.use_pin = true;
+    trust.pin_hex = ep.tls_pin_sha256;
+    return trust;
+  }
+  // No pin: exact peer cert must match the file. No anonymous TLS.
+  trust.der = LoadHubTrustDer(root / "data" / "system" / "hub.tls.crt");
+  if (trust.der.empty()) {
+    throw std::runtime_error("DENIED: hub tls trust missing");
+  }
+  return trust;
+}
+
+void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
+                     HubTlsSession* session) {
+  if (HubTlsTrustIdx() < 0) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  session->ctx = SSL_CTX_new(TLS_client_method());
+  if (!session->ctx) throw std::runtime_error("DENIED: hub tls verify failed");
+  SSL_CTX_set_min_proto_version(session->ctx, TLS1_2_VERSION);
+  SSL_CTX_set_options(session->ctx,
+                      SSL_OP_NO_COMPRESSION | SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 |
+                          SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 |
+                          SSL_OP_IGNORE_UNEXPECTED_EOF);
+  SSL_CTX_set_verify(session->ctx, SSL_VERIFY_PEER, HubTlsVerify);
+  session->ssl = SSL_new(session->ctx);
+  if (!session->ssl) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (SSL_set_fd(session->ssl, fd) != 1) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  if (SSL_set_ex_data(session->ssl, HubTlsTrustIdx(), trust) != 1) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  if (!ep.connect_is_ipv4 && !ep.host_header.empty()) {
+    SSL_set_tlsext_host_name(session->ssl, ep.host_header.c_str());
+  }
+  if (SSL_connect(session->ssl) != 1) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  X509* peer = SSL_get1_peer_certificate(session->ssl);
+  if (!peer) throw std::runtime_error("DENIED: hub tls verify failed");
+  bool ok = false;
+  try {
+    ok = CertMatches(peer, *trust);
+  } catch (...) {
+    X509_free(peer);
+    throw;
+  }
+  X509_free(peer);
+  if (!ok) throw std::runtime_error("DENIED: hub tls verify failed");
+}
+
+bool IoWrite(SSL* ssl, int fd, const char* data, size_t n) {
+  size_t off = 0;
+  while (off < n) {
+    if (ssl) {
+      const int chunk = static_cast<int>(std::min<size_t>(n - off, 1 << 20));
+      const int w = SSL_write(ssl, data + off, chunk);
+      if (w <= 0) return false;
+      off += static_cast<size_t>(w);
+    } else {
+      const ssize_t w = ::send(fd, data + off, n - off, MSG_NOSIGNAL);
+      if (w < 0) {
+        if (errno == EINTR) continue;
+        return false;
+      }
+      if (w == 0) return false;
+      off += static_cast<size_t>(w);
+    }
+  }
+  return true;
+}
+
+ssize_t IoRead(SSL* ssl, int fd, char* buf, size_t cap) {
+  if (ssl) {
+    const int chunk = static_cast<int>(std::min<size_t>(cap, 1 << 20));
+    return SSL_read(ssl, buf, chunk);
+  }
+  for (;;) {
+    const ssize_t n = ::recv(fd, buf, cap, 0);
+    if (n < 0 && errno == EINTR) continue;
+    return n;
+  }
+}
+
+// Does not close fd. Caller owns the socket (and optional SSL session).
+nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
+                            const std::string& path, size_t max_bytes) {
+  std::ostringstream req;
+  req << "GET " << (path.empty() ? "/" : path) << " HTTP/1.1\r\n"
+      << "Host: " << host_header << "\r\n"
+      << "User-Agent: plna-netd/0.17\r\n"
+      << "Connection: close\r\n\r\n";
+  const auto req_s = req.str();
+  if (!IoWrite(ssl, fd, req_s.data(), req_s.size())) {
+    throw std::runtime_error("send failed");
+  }
+  std::string raw;
+  char buf[4096];
+  while (raw.size() < max_bytes + 8192) {
+    const ssize_t n = IoRead(ssl, fd, buf, sizeof(buf));
+    if (n <= 0) break;
+    raw.append(buf, static_cast<size_t>(n));
+    if (raw.size() > max_bytes + 65536) break;
+  }
+  const auto hdr_end = raw.find("\r\n\r\n");
+  std::string headers =
+      hdr_end == std::string::npos ? raw : raw.substr(0, hdr_end);
+  std::string body =
+      hdr_end == std::string::npos ? std::string() : raw.substr(hdr_end + 4);
+  if (body.size() > max_bytes) body.resize(max_bytes);
+  int status = 0;
+  {
+    std::istringstream hs(headers);
+    std::string http;
+    hs >> http >> status;
+  }
+  const auto* b = reinterpret_cast<const uint8_t*>(body.data());
+  return nlohmann::json{
+      {"host", host_header},
+      {"path", path},
+      {"status", status},
+      {"bytes", body.size()},
+      {"truncated", body.size() >= max_bytes},
+      {"body_utf8_preview", Utf8Preview(body)},
+      {"body_b64",
+       plna::crypto::Base64Encode(std::span<const uint8_t>(b, body.size()))},
+      {"via", "http_get_hub"},
+  };
+}
+
+void SetSocketTimeouts(int fd) {
+  timeval tv{};
+  tv.tv_sec = 2;
+  tv.tv_usec = 0;
+  ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+  ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+}
+
+bool ConnectWithTimeout(int fd, const sockaddr* addr, socklen_t len,
+                        int timeout_ms) {
+  const int flags = ::fcntl(fd, F_GETFL, 0);
+  if (flags < 0) return false;
+  if (::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+  const int rc = ::connect(fd, addr, len);
+  if (rc == 0) {
+    ::fcntl(fd, F_SETFL, flags);
+    return true;
+  }
+  if (errno != EINPROGRESS) {
+    ::fcntl(fd, F_SETFL, flags);
+    return false;
+  }
+  pollfd pfd{};
+  pfd.fd = fd;
+  pfd.events = POLLOUT;
+  const int pr = ::poll(&pfd, 1, timeout_ms);
+  if (pr <= 0) {
+    ::fcntl(fd, F_SETFL, flags);
+    return false;
+  }
+  int soerr = 0;
+  socklen_t sl = sizeof(soerr);
+  if (::getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &sl) != 0 || soerr != 0) {
+    ::fcntl(fd, F_SETFL, flags);
+    return false;
+  }
+  ::fcntl(fd, F_SETFL, flags);
+  return true;
+}
+
+// Hub-only GET: RFC1918 allowed solely for enrolled endpoint.
+// TLS after connect when use_tls (default). Pin or hub.tls.crt required;
+// checked before connect so a missing anchor does not open a socket.
+nlohmann::json HttpGetHub(const HubEndpoint& ep, const std::string& path,
+                          size_t max_bytes, bool use_tls, const fs::path& root) {
+  if (!PathSafe(path)) {
+    throw std::runtime_error("path blocked by netd policy");
+  }
+  std::optional<HubTlsTrust> trust;
+  if (use_tls) {
+    trust = LoadHubTlsTrust(ep, root);
+  }
+  constexpr int kConnectTimeoutMs = 1500;
+  Socket sock;
+  if (ep.connect_is_ipv4) {
+    sock.fd = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (sock.fd < 0) throw std::runtime_error("socket failed");
+    SetSocketTimeouts(sock.fd);
+    sockaddr_in sa{};
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(static_cast<uint16_t>(ep.port));
+    sa.sin_addr = ep.connect_ipv4;
+    if (!ConnectWithTimeout(sock.fd, reinterpret_cast<sockaddr*>(&sa),
+                            sizeof(sa), kConnectTimeoutMs)) {
+      throw std::runtime_error("connect failed");
+    }
+  } else {
+    addrinfo hints{};
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_STREAM;
+    addrinfo* res = nullptr;
+    const std::string port_s = std::to_string(ep.port);
+    if (::getaddrinfo(ep.connect_host.c_str(), port_s.c_str(), &hints, &res) !=
+        0) {
+      throw std::runtime_error("DNS failed");
+    }
+    for (auto* p = res; p; p = p->ai_next) {
+      if (p->ai_family != AF_INET) continue;
+      auto* in = reinterpret_cast<sockaddr_in*>(p->ai_addr);
+      if (HubIpv4NeverAllowed(in->sin_addr.s_addr)) continue;
+      const int fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+      if (fd < 0) continue;
+      SetSocketTimeouts(fd);
+      if (ConnectWithTimeout(fd, p->ai_addr, p->ai_addrlen, kConnectTimeoutMs)) {
+        sock.fd = fd;
+        break;
+      }
+      ::close(fd);
+    }
+    ::freeaddrinfo(res);
+    if (sock.fd < 0) {
+      throw std::runtime_error("host resolves only to blocked addresses");
+    }
+  }
+  if (use_tls) {
+    HubTlsSession tls;
+    HandshakeHubTls(sock.fd, ep, &*trust, &tls);
+    return HttpExchange(sock.fd, tls.ssl, ep.host_header, path, max_bytes);
+  }
+  return HttpExchange(sock.fd, nullptr, ep.host_header, path, max_bytes);
 }
 
 nlohmann::json ResolveHost(const std::string& host) {
@@ -293,8 +792,10 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"wifi_active_ssid", g_wifi.active_ssid},
           {"ifaces", ifaces},
           {"methods",
-           {"status", "resolve", "http_get", "wifi_status", "ifaces",
-            "wifi_list_trusted", "wifi_connect_trusted", "wifi_failover"}},
+           {"status", "resolve", "http_get", "http_get_hub", "wifi_status",
+            "ifaces", "wifi_list_trusted", "wifi_connect_trusted",
+            "wifi_failover"}},
+          {"hub_fetch", "enroll-bound only (ADR-013)"},
       };
     } else if (req.method == "ifaces") {
       resp.ok = true;
@@ -309,6 +810,27 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       const int port = req.body.value("port", 80);
       const size_t max_bytes = req.body.value("max_bytes", 65536);
       resp.body = HttpGet(host, path, port, max_bytes);
+      resp.ok = true;
+    } else if (req.method == "http_get_hub") {
+      const auto ep = LoadEnrolledHubEndpoint(root);
+      if (req.body.contains("host")) {
+        const auto h = req.body.at("host").get<std::string>();
+        if (h != ep.host_header && h != ep.connect_host) {
+          throw std::runtime_error("DENIED: hub destination mismatch");
+        }
+      }
+      if (req.body.contains("port")) {
+        const int p = req.body.at("port").get<int>();
+        if (p != ep.port) {
+          throw std::runtime_error("DENIED: hub destination mismatch");
+        }
+      }
+      const std::string path = req.body.value("path", "/");
+      size_t max_bytes = req.body.value("max_bytes", 65536);
+      constexpr size_t kMax = 4u * 1024u * 1024u;
+      if (max_bytes > kMax) max_bytes = kMax;
+      const bool use_tls = WantHubTls(req.body, ep);
+      resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
       resp.ok = true;
     } else if (req.method == "wifi_status") {
       std::lock_guard lock(g_wifi.mu);

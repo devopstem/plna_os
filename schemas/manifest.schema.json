@@ -41,6 +41,11 @@
       },
       "uniqueItems": true
     },
+    "abi": {
+      "type": "string",
+      "description": "CPU ABI this .plna artifact targets (ADR-013). Omit or any = portable/no native arch gate.",
+      "enum": ["x86_64", "aarch64", "any"]
+    },
     "domains": {
       "type": "array",
       "items": { "type": "string" },

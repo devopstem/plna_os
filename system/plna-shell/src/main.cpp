@@ -1,10 +1,13 @@
 #include <cairo/cairo.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <cstdlib>
 #include <iostream>
 #include <string>
 #include <vector>
 
+#include "oobe.hpp"
 #include "tty_hud.hpp"
 #include "wayland_shell.hpp"
 
@@ -45,6 +48,15 @@ int main(int argc, char** argv) {
   std::string mode = "auto";
   std::string dump_png;
   bool nested = true;
+  bool force_oobe = false;
+  bool oobe_apply = false;
+  std::string enroll_profile;
+  std::string hub_pub;
+  std::string hub_store;
+  std::string enroll_bin = "plna-enroll";
+  std::string packaged_bin;
+  std::string securityd_bin = "securityd";
+  std::string owner_pin;
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
@@ -54,6 +66,15 @@ int main(int argc, char** argv) {
     else if (a == "--tty") mode = "tty";
     else if (a == "--no-nested") nested = false;
     else if (a == "--kiosk") opt.kiosk = true;
+    else if (a == "--oobe") force_oobe = true;
+    else if (a == "--oobe-apply") oobe_apply = true;
+    else if (a == "--enroll-profile" && i + 1 < argc) enroll_profile = argv[++i];
+    else if (a == "--hub-pub" && i + 1 < argc) hub_pub = argv[++i];
+    else if (a == "--hub-store" && i + 1 < argc) hub_store = argv[++i];
+    else if (a == "--enroll-bin" && i + 1 < argc) enroll_bin = argv[++i];
+    else if (a == "--packaged" && i + 1 < argc) packaged_bin = argv[++i];
+    else if (a == "--securityd-bin" && i + 1 < argc) securityd_bin = argv[++i];
+    else if (a == "--owner-pin" && i + 1 < argc) owner_pin = argv[++i];
     else if (a == "--socket" && i + 1 < argc) opt.nested_socket = argv[++i];
     else if (a == "--launch" && i + 1 < argc) opt.launch.push_back(argv[++i]);
     else if (a == "--dump-png" && i + 1 < argc) dump_png = argv[++i];
@@ -61,16 +82,89 @@ int main(int argc, char** argv) {
       std::cerr
           << "plna-shell — PLNA system UI + nested compositor\n"
           << "  plna-shell --wayland --root <sysroot> [--kiosk] [--launch <app>]...\n"
-          << "  plna-shell --tty --root <sysroot>\n"
-          << "  plna-shell --dump-png <file.png>\n";
+          << "  plna-shell --tty --root <sysroot> [--oobe] [--hub-pub <pub>]\n"
+          << "  plna-shell --oobe-apply --root <sysroot> --enroll-profile <json> "
+             "--hub-pub <pub> [--hub-store <dir>]\n"
+          << "  plna-shell --dump-png <file.png>\n"
+          << "Blank device (no enroll.json) → OOBE: lang → wifi stub → enroll.\n";
       return 0;
     }
   }
   opt.nested = nested;
+  opt.hub_pub = hub_pub;
+  opt.hub_store = hub_store;
+  opt.enroll_bin = enroll_bin;
+  opt.packaged_bin = packaged_bin;
+  opt.securityd_bin = securityd_bin;
+
+  if (const char* e = std::getenv("PLNA_ENROLL_BIN")) {
+    enroll_bin = e;
+    opt.enroll_bin = e;
+  }
+  if (const char* e = std::getenv("PLNA_PACKAGED_BIN")) {
+    packaged_bin = e;
+    opt.packaged_bin = e;
+  }
+  if (const char* e = std::getenv("PLNA_SECURITYD_BIN")) {
+    securityd_bin = e;
+    opt.securityd_bin = e;
+  }
 
   try {
     if (!dump_png.empty()) return DumpPng(dump_png);
-    if (mode == "tty") return plna::shell::RunTtyHud(opt.root, opt.theme);
+
+    if (oobe_apply) {
+      if (enroll_profile.empty() || hub_pub.empty() || owner_pin.empty()) {
+        std::cerr << "DENIED: --oobe-apply needs --enroll-profile, --hub-pub, "
+                     "--owner-pin\n";
+        return 2;
+      }
+      std::string err;
+      if (!plna::shell::WriteLocale(opt.root, "en", &err)) {
+        std::cerr << err << "\n";
+        return 1;
+      }
+      if (!plna::shell::ConnectWifiViaNetd(opt.root, "PLNA-Store", &err)) {
+        std::cerr << err << "\n";
+        return 1;
+      }
+      if (!plna::shell::ApplyEnrollFromFile(opt.root, enroll_bin, enroll_profile,
+                                           hub_pub, hub_store, packaged_bin,
+                                           &err)) {
+        std::cerr << err << "\n";
+        return 1;
+      }
+      {
+        std::vector<std::string> cmd = {securityd_bin, "set-owner-pin", "--root",
+                                        opt.root, "--pin", owner_pin};
+        // Reuse shell fork via applying again is heavy — call securityd like oobe.
+        const pid_t pid = ::fork();
+        if (pid == 0) {
+          std::vector<char*> av;
+          for (auto& s : cmd) av.push_back(s.data());
+          av.push_back(nullptr);
+          ::execv(av[0], av.data());
+          _exit(127);
+        }
+        int st = 0;
+        ::waitpid(pid, &st, 0);
+        if (!WIFEXITED(st) || WEXITSTATUS(st) != 0) {
+          std::cerr << "DENIED: set-owner-pin failed\n";
+          return 1;
+        }
+      }
+      std::cout << "oobe-apply ok\n";
+      return 0;
+    }
+
+    const bool blank = force_oobe || plna::shell::NeedsOobe(opt.root);
+    if (mode == "tty" || (!(mode == "wayland" || std::getenv("WAYLAND_DISPLAY")))) {
+      if (blank) {
+        return plna::shell::RunOobeTty(opt.root, enroll_bin, hub_pub, hub_store,
+                                      packaged_bin, securityd_bin);
+      }
+      return plna::shell::RunTtyHud(opt.root, opt.theme);
+    }
     if (mode == "wayland" || std::getenv("WAYLAND_DISPLAY")) {
       return plna::shell::RunWaylandShell(opt);
     }

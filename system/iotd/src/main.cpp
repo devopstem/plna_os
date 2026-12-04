@@ -224,22 +224,28 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       return resp;
     }
 
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
     plna::catalog::EnrollBind bind;
-    auto bl = plna::catalog::LoadEnrollBind(root, &bind);
+    auto bl = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
     if (!bl.ok) {
       resp.ok = false;
       resp.error = bl.error;
       return resp;
     }
-    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                         std::chrono::system_clock::now().time_since_epoch())
-                         .count();
     std::string scope;
     auto sc = plna::catalog::EnforceEnrollScope(
         bind, req.body.value("scope", ""), now, &scope);
     if (!sc.ok) {
       resp.ok = false;
       resp.error = sc.error;
+      return resp;
+    }
+    auto cap = plna::catalog::EnforceEnrollIotCap(bind, scope);
+    if (!cap.ok) {
+      resp.ok = false;
+      resp.error = cap.error;
       return resp;
     }
 

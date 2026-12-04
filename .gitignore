@@ -4,6 +4,8 @@
 /sysroot/
 /dist/
 /keys/
+/Testing/
+rust/target/
 
 # Staged package payloads (binaries copied by stage_content.sh)
 apps/*/content/app/bin/

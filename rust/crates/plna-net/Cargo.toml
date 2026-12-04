@@ -1,0 +1,22 @@
+[package]
+name = "plna-net"
+description = "Mediated store transport (ADR-013). No raw sockets; feature-gated."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+default = ["terminal_hub_only"]
+# Terminal builds: hub LAN only (via netd http_get_hub / allowlist). No internet client.
+terminal_hub_only = []
+# Hub builds: may sync public catalog via mediated netd http_get.
+hub_internet = []
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }

@@ -2,6 +2,7 @@
   "mode": "kiosk",
   "launcher_package": "com.plna.retail.planogram",
   "allow_install": false,
-  "allow_settings": "admin_pin",
+  "allow_settings": false,
+  "settings_gate": "owner_pin",
   "disable_status_bar_exits": true
 }

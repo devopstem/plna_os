@@ -153,4 +153,22 @@ bool ApplyLandlock(const std::vector<PathRule>& rules, std::string& error) {
   return true;
 }
 
+bool ApplyStoreStagingLandlock(const std::string& staging_dir,
+                               const std::string& publisher_trust_dir,
+                               bool require_landlock, std::string& error) {
+  if (staging_dir.empty() || publisher_trust_dir.empty()) {
+    error = "DENIED: staging/publisher paths required";
+    return false;
+  }
+  if (!LandlockSupported()) {
+    error = "landlock not supported by kernel";
+    return !require_landlock;
+  }
+  std::vector<PathRule> rules = {
+      {staging_dir, "ro"},
+      {publisher_trust_dir, "ro"},
+  };
+  return ApplyLandlock(rules, error);
+}
+
 }

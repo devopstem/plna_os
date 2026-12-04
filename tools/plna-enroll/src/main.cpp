@@ -10,6 +10,7 @@
 
 #include "plna/catalog/enroll.hpp"
 #include "plna/catalog/enroll_apps.hpp"
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
 
 namespace fs = std::filesystem;
@@ -18,14 +19,17 @@ namespace {
 
 void Usage() {
   std::cerr
-      << "plna-enroll — hub enroll mint / verify / apply (ADR-011/012)\n"
+      << "plna-enroll — hub enroll mint / verify / apply / qr (ADR-011/012)\n"
       << "  plna-enroll mint   --role <id> --site <id> --scope <id> "
          "[--name <label>] --exp <unix> --priv <seed32.raw> -o <out.json>\n"
+         "                     [--hub-id <id>] [--hub-ipv4 <a.b.c.d>] "
+         "[--hub-host <name>] [--hub-port <n>]\n"
       << "  plna-enroll verify --profile <file.json> --pub <pubkey32.raw> "
          "[--now <unix>]\n"
       << "  plna-enroll apply  --root <sysroot> --profile <file.json> "
          "--pub <pubkey32.raw> [--hub-store <dir>] [--packaged <bin>] "
          "[--now <unix>]\n"
+      << "  plna-enroll qr     --profile <file.json> [-o <payload.txt>]\n"
       << "Fail closed: unsigned, expired, unknown role, non-hub URL, bad sig,\n"
       << "  sha256 mismatch, publisher key missing, packaged verify/install.\n";
 }
@@ -55,6 +59,28 @@ int RunPackagedInstall(const fs::path& packaged_bin, const fs::path& pkg_dir,
   return WEXITSTATUS(st);
 }
 
+int RunPackagedRemove(const fs::path& packaged_bin, const std::string& package,
+                      const fs::path& root) {
+  const pid_t pid = ::fork();
+  if (pid < 0) return 127;
+  if (pid == 0) {
+    std::string bin = packaged_bin.string();
+    std::string pkg = package;
+    std::string rt = root.string();
+    char* argv[] = {bin.data(),
+                    const_cast<char*>("remove"),
+                    pkg.data(),
+                    const_cast<char*>("--root"),
+                    rt.data(),
+                    nullptr};
+    ::execv(argv[0], argv);
+    _exit(127);
+  }
+  int st = 0;
+  if (::waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return 127;
+  return WEXITSTATUS(st);
+}
+
 std::int64_t NowUnix() {
   return std::chrono::duration_cast<std::chrono::seconds>(
              std::chrono::system_clock::now().time_since_epoch())
@@ -63,6 +89,9 @@ std::int64_t NowUnix() {
 
 int CmdMint(const std::vector<std::string>& args) {
   std::string role, site, scope, name, priv_path, out_path;
+  std::string hub_id, hub_ipv4, hub_host;
+  int hub_port = 0;
+  bool hub_port_set = false;
   std::int64_t exp = 0;
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& a = args[i];
@@ -72,13 +101,28 @@ int CmdMint(const std::vector<std::string>& args) {
     else if (a == "--name" && i + 1 < args.size()) name = args[++i];
     else if (a == "--exp" && i + 1 < args.size()) exp = std::stoll(args[++i]);
     else if (a == "--priv" && i + 1 < args.size()) priv_path = args[++i];
-    else if ((a == "-o" || a == "--out") && i + 1 < args.size())
+    else if (a == "--hub-id" && i + 1 < args.size()) hub_id = args[++i];
+    else if (a == "--hub-ipv4" && i + 1 < args.size()) hub_ipv4 = args[++i];
+    else if (a == "--hub-host" && i + 1 < args.size()) hub_host = args[++i];
+    else if (a == "--hub-port" && i + 1 < args.size()) {
+      hub_port = std::stoi(args[++i]);
+      hub_port_set = true;
+    } else if ((a == "-o" || a == "--out") && i + 1 < args.size())
       out_path = args[++i];
   }
   if (role.empty() || site.empty() || scope.empty() || priv_path.empty() ||
       out_path.empty() || exp < 1) {
     Usage();
     return 2;
+  }
+  const bool any_hub = !hub_id.empty() || !hub_ipv4.empty() || !hub_host.empty() ||
+                       hub_port_set;
+  if (any_hub &&
+      (hub_id.empty() || (hub_ipv4.empty() && hub_host.empty()) ||
+       !hub_port_set || hub_port < 1 || hub_port > 65535)) {
+    std::cerr << "DENIED: hub requires --hub-id, --hub-port, and --hub-ipv4 "
+                 "and/or --hub-host\n";
+    return 1;
   }
   if (!plna::catalog::DeviceRoleKnown(role)) {
     std::cerr << "DENIED: unknown device_role\n";
@@ -90,6 +134,12 @@ int CmdMint(const std::vector<std::string>& args) {
     return 1;
   }
   auto draft = plna::catalog::MakeEnrollDraft(role, site, scope, name, exp);
+  if (any_hub) {
+    nlohmann::json hub{{"id", hub_id}, {"port", hub_port}};
+    if (!hub_ipv4.empty()) hub["ipv4"] = hub_ipv4;
+    if (!hub_host.empty()) hub["host"] = hub_host;
+    draft["hub"] = std::move(hub);
+  }
   if (!plna::catalog::SignEnrollProfile(draft, seed)) {
     std::cerr << "DENIED: sign failed\n";
     return 1;
@@ -229,16 +279,19 @@ int CmdApply(const std::vector<std::string>& args) {
       const int rc =
           RunPackagedInstall(packaged_bin, a.pkg_dir, a.publisher_pub, sys);
       if (rc != 0) {
+        for (const auto& id : installed) {
+          (void)RunPackagedRemove(packaged_bin, id, sys);
+        }
         fs::create_directories(sys / "data" / "system");
         std::ofstream br(sys / "data" / "system" / "enroll.apply_broken");
-        br << "failed_on=" << a.id << "\ninstalled=";
+        br << "failed_on=" << a.id << "\nrolled_back=";
         for (size_t i = 0; i < installed.size(); ++i) {
           if (i) br << ",";
           br << installed[i];
         }
         br << "\n";
         std::cerr << "DENIED: packaged install failed for " << a.id
-                  << " (rc=" << rc << ") — see enroll.apply_broken\n";
+                  << " (rc=" << rc << ") — rolled back prior apps\n";
         return 1;
       }
       installed.push_back(a.id);
@@ -248,6 +301,9 @@ int CmdApply(const std::vector<std::string>& args) {
         fs::create_directories(cfg_dir);
         std::ofstream o(cfg_dir / "config.json");
         if (!o) {
+          for (const auto& id : installed) {
+            (void)RunPackagedRemove(packaged_bin, id, sys);
+          }
           std::cerr << "DENIED: cannot write app config for " << a.id << "\n";
           return 1;
         }
@@ -266,20 +322,21 @@ int CmdApply(const std::vector<std::string>& args) {
   }
   fs::remove(cell / "enroll.apply_broken", ec);
 
-  nlohmann::json persisted{
-      {"device_role", profile["device_role"]},
-      {"site_id", profile["site_id"]},
-      {"scope", profile["scope"]},
-      {"room_name", profile.value("room_name", "")},
-      {"caps", profile.value("caps", nlohmann::json::array())},
-      {"apps", apps},
-      {"app_config", profile.value("app_config", nlohmann::json::object())},
-      {"exp", profile["exp"]},
-      {"sig", profile.value("sig", "")},
-      {"enrolled_at", now},
-  };
+  // Keep signed fields intact; enrolled_at is local-only (stripped on re-verify).
+  nlohmann::json persisted = profile;
+  persisted["enrolled_at"] = now;
   const auto enroll_path = cell / "enroll.json";
   const auto role_path = cell / "device_role";
+  const auto hub_pub_dst = cell / "enroll.hub.pub";
+  {
+    std::ifstream pin(pub_path, std::ios::binary);
+    std::ofstream pout(hub_pub_dst, std::ios::binary | std::ios::trunc);
+    if (!pin || !pout) {
+      std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
+      return 1;
+    }
+    pout << pin.rdbuf();
+  }
   {
     std::ofstream o(enroll_path);
     if (!o) {
@@ -301,6 +358,61 @@ int CmdApply(const std::vector<std::string>& args) {
   return 0;
 }
 
+int CmdQr(const std::vector<std::string>& args) {
+  std::string profile_path, out_path;
+  for (size_t i = 0; i < args.size(); ++i) {
+    const auto& a = args[i];
+    if (a == "--profile" && i + 1 < args.size()) profile_path = args[++i];
+    else if ((a == "-o" || a == "--out") && i + 1 < args.size())
+      out_path = args[++i];
+  }
+  if (profile_path.empty()) {
+    Usage();
+    return 2;
+  }
+  std::ifstream in(profile_path);
+  if (!in) {
+    std::cerr << "DENIED: cannot read profile\n";
+    return 1;
+  }
+  nlohmann::json profile;
+  try {
+    profile = nlohmann::json::parse(in);
+  } catch (const std::exception& ex) {
+    std::cerr << "DENIED: bad JSON: " << ex.what() << "\n";
+    return 1;
+  }
+  auto check = plna::catalog::ValidateEnrollProfile(profile);
+  if (!check.ok) {
+    std::cerr << "DENIED: " << check.error << "\n";
+    return 1;
+  }
+  if (profile.value("sig", "") == "UNSIGNED" ||
+      profile.value("sig", "").empty()) {
+    std::cerr << "DENIED: unsigned profile cannot be QR-packed\n";
+    return 1;
+  }
+  const std::string payload = plna::catalog::EnrollQrPayload(profile);
+  if (payload.size() > 2500) {
+    std::cerr << "DENIED: QR payload too large (" << payload.size()
+              << " bytes); split apps or use hub fetch\n";
+    return 1;
+  }
+  if (out_path.empty()) {
+    std::cout << payload << "\n";
+  } else {
+    std::ofstream o(out_path);
+    if (!o) {
+      std::cerr << "DENIED: cannot write payload\n";
+      return 1;
+    }
+    o << payload << "\n";
+    std::cout << "qr payload bytes=" << payload.size() << " -> " << out_path
+              << "\n";
+  }
+  return 0;
+}
+
 }
 
 int main(int argc, char** argv) {
@@ -315,6 +427,7 @@ int main(int argc, char** argv) {
     if (cmd == "mint") return CmdMint(args);
     if (cmd == "verify") return CmdVerify(args);
     if (cmd == "apply") return CmdApply(args);
+    if (cmd == "qr") return CmdQr(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

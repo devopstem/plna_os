@@ -8,6 +8,7 @@
 #include <sys/wait.h>
 
 #include "plna/catalog/enroll.hpp"
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
 
 namespace fs = std::filesystem;
@@ -59,6 +60,7 @@ int main() {
     std::ostringstream cmd;
     cmd << bin.string() << " mint --role club.room --site neon --scope vip-12 "
         << "--name VIP12 --exp " << exp << " --priv " << priv.string()
+        << " --hub-id neon-hub --hub-ipv4 192.168.1.10 --hub-port 8743 "
         << " -o " << profile.string();
     Require(Run(cmd.str()) == 0, "mint");
   }
@@ -77,11 +79,48 @@ int main() {
     Require(Run(cmd.str()) == 0, "apply");
   }
   Require(fs::exists(sys / "data" / "system" / "enroll.json"), "enroll.json");
+  Require(fs::exists(sys / "data" / "system" / "enroll.hub.pub"),
+          "enroll.hub.pub");
+  Require(fs::file_size(sys / "data" / "system" / "enroll.hub.pub") == 32,
+          "hub.pub size");
   {
     std::ifstream in(sys / "data" / "system" / "device_role");
     std::string role;
     std::getline(in, role);
     Require(role == "club.room", "device_role");
+  }
+  {
+    std::ifstream in(sys / "data" / "system" / "enroll.json");
+    auto j = nlohmann::json::parse(in);
+    Require(j.contains("caps") && j["caps"].is_array() && !j["caps"].empty(),
+            "default iot.room cap");
+    Require(j["caps"][0] == "iot.room.vip-12", "cap value");
+    Require(j.contains("enrolled_at"), "enrolled_at local");
+    Require(j.contains("hub") && j["hub"].is_object(), "hub object");
+    Require(j["hub"].value("ipv4", "") == "192.168.1.10", "hub ipv4");
+    Require(j["hub"].value("port", 0) == 8743, "hub port");
+  }
+  {
+    plna::catalog::EnrollBind bind;
+    Require(plna::catalog::VerifyPersistedEnroll(sys, Now(), &bind).ok,
+            "re-verify after apply");
+    Require(bind.scope == "vip-12", "re-verify scope");
+  }
+  const auto qr_out = tmp / "enroll.qr.txt";
+  {
+    std::ostringstream cmd;
+    cmd << bin.string() << " qr --profile " << profile.string() << " -o "
+        << qr_out.string();
+    Require(Run(cmd.str()) == 0, "qr");
+  }
+  Require(fs::file_size(qr_out) > 0, "qr wrote payload");
+  {
+    std::ifstream in(qr_out);
+    std::string line;
+    std::getline(in, line);
+    Require(!line.empty() && line.find("  ") == std::string::npos, "qr compact");
+    auto j = nlohmann::json::parse(line);
+    Require(j.contains("sig") && j["sig"] != "UNSIGNED", "qr signed");
   }
 
   {

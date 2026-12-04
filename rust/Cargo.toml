@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/plna-crypto",
+    "crates/plna-pkg",
+    "crates/plna-net",
+    "crates/plna-store-core",
+    "crates/plna-store-ui",
+    "crates/plna-stored",
+]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-only"
+authors = ["devopstem"]
+version = "0.18.0"
+
+[workspace.dependencies]
+# Exact pins — no *, no latest (ADR-013 supply-chain). Lockfile is authoritative.
+ed25519-dalek = "=2.1.1"
+sha2 = "=0.10.8"
+hmac = "=0.12.1"
+serde = { version = "=1.0.215", features = ["derive"] }
+serde_json = "=1.0.133"
+thiserror = "=2.0.3"
+hex = "=0.4.3"
+# Hub LAN TLS (ADR-013). Exact pins — ring, not the aws-lc default.
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pemfile = "=2.2.0"
+# `pem` feature pulls pem→serde_derive 1.0.220 and breaks the serde pin.
+# DER is wrapped in PEM locally.
+rcgen = { version = "=0.14.10", default-features = false, features = ["ring"] }

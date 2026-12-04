@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://plna.os/schemas/recovery.schema.json",
+  "title": "PLNA Owner Recovery Claim",
+  "description": "One-time recovery secret distinct from enroll QR (ADR-011). PIN reset only.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["plna_recovery_format", "kind", "site_id", "exp", "secret", "sig"],
+  "properties": {
+    "plna_recovery_format": { "const": 1 },
+    "kind": { "const": "owner_pin_reset" },
+    "site_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "exp": { "type": "integer", "minimum": 1 },
+    "secret": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 128,
+      "description": "High-entropy recovery secret; never the owner PIN"
+    },
+    "sig": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Hub Ed25519 over canonical payload (excludes sig)"
+    }
+  }
+}

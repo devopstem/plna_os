@@ -23,6 +23,7 @@ void Usage() {
       << "Usage:\n"
       << "  packaged verify <dir> --pubkey <publisher.pub>\n"
       << "  packaged install <dir> --pubkey <publisher.pub> --root <sysroot>\n"
+      << "  packaged remove <package> --root <sysroot>\n"
       << "  packaged list --root <sysroot>\n"
       << "  packaged inspect <pkg> --root <sysroot>\n";
 }
@@ -133,6 +134,16 @@ int CmdInstall(const std::vector<std::string>& args) {
     return 1;
   }
 
+  // ADR-013: pinned abi must match this device. Deny before any disk write.
+  const auto host_abi = plna::manifest::HostAbi();
+  if (!plna::manifest::AbiAllowsInstall(m.abi, host_abi)) {
+    std::cerr << "DENIED: ABI mismatch"
+              << " package=" << (m.abi ? *m.abi : std::string{"unset"})
+              << " host=" << (host_abi ? *host_abi : std::string{"unknown"})
+              << "\n";
+    return 1;
+  }
+
   const auto images = root / "data" / "app-images";
   const auto apps_data = root / "data" / "apps" / m.package;
   const auto apps_mount = root / "apps" / m.package;
@@ -213,6 +224,27 @@ int CmdInspect(const std::vector<std::string>& args) {
   return std::system(cmd.c_str()) == 0 ? 0 : 1;
 }
 
+int CmdRemove(const std::vector<std::string>& args) {
+  fs::path root = "sysroot";
+  std::string package;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    else if (package.empty()) package = args[i];
+  }
+  if (package.empty() || package.find('/') != std::string::npos ||
+      package.find("..") != std::string::npos) {
+    Usage();
+    return 2;
+  }
+  std::error_code ec;
+  fs::remove(root / "data" / "app-images" / (package + ".sqfs"), ec);
+  fs::remove(root / "data" / "system" / "packages" / (package + ".json"), ec);
+  fs::remove_all(root / "apps" / package, ec);
+  fs::remove_all(root / "data" / "apps" / package, ec);
+  std::cout << "removed " << package << "\n";
+  return 0;
+}
+
 int CmdList(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
@@ -249,6 +281,7 @@ int main(int argc, char** argv) {
   try {
     if (cmd == "verify") return CmdVerify(args);
     if (cmd == "install") return CmdInstall(args);
+    if (cmd == "remove") return CmdRemove(args);
     if (cmd == "list") return CmdList(args);
     if (cmd == "inspect") return CmdInspect(args);
     Usage();

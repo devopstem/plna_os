@@ -1,0 +1,13 @@
+[package]
+name = "plna-store-ui"
+description = "OS-agnostic PLNA Store UI intents (no network). ADR-013."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+plna-store-core = { path = "../plna-store-core" }
+plna-pkg = { path = "../plna-pkg" }
+serde = { workspace = true }
+serde_json = { workspace = true }

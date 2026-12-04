@@ -255,7 +255,7 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 | Piece | Today (repo) | This ADR |
 |-------|----------------|----------|
 | Brokers, `.plna`, kiosk shell, permissions | Scaffold / partial | Remains foundation |
-| Hub dashboard + QR enroll + blank-until-role | Product intent | **Normative** — implement against this contract |
+| Hub dashboard + QR enroll + blank-until-role | Store [ADR-013](ADR-013-plna-store.md); OOBE lang→wifi→enroll→**owner PIN**; `store_terminal.json`; kiosk auto-launch; `securityd` PIN/recovery | **Normative** — implement against this contract |
 | SCO / room / merch role packs | Examples evolving | Roles named here are the target catalog |
 
 Implementation may land incrementally; **behavior that contradicts blank-until-enroll or hub-only app distribution is a product bug**, not an optional mode on device images.

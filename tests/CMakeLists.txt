@@ -85,3 +85,35 @@ set_tests_properties(test_enroll_apps PROPERTIES
   ENVIRONMENT "PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>;PLNA_MKPLNA_BIN=$<TARGET_FILE:mkplna>;PLNA_PACKAGED_BIN=$<TARGET_FILE:packaged>"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)
+
+add_executable(test_netd_hub test_netd_hub.cpp)
+target_link_libraries(test_netd_hub PRIVATE plna_catalog plna_crypto plna_ipc)
+add_dependencies(test_netd_hub netd)
+add_test(NAME test_netd_hub COMMAND test_netd_hub)
+set_tests_properties(test_netd_hub PROPERTIES
+  ENVIRONMENT "PLNA_NETD_BIN=$<TARGET_FILE:netd>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
+
+add_executable(test_oobe test_oobe.cpp)
+target_link_libraries(test_oobe PRIVATE plna_catalog plna_crypto)
+add_dependencies(test_oobe plna-shell plna-enroll)
+add_test(NAME test_oobe COMMAND test_oobe)
+set_tests_properties(test_oobe PROPERTIES
+  ENVIRONMENT "PLNA_SHELL_BIN=$<TARGET_FILE:plna-shell>;PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>;PLNA_SECURITYD_BIN=$<TARGET_FILE:securityd>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
+add_dependencies(test_oobe securityd)
+
+add_executable(test_owner_pin test_owner_pin.cpp)
+target_link_libraries(test_owner_pin PRIVATE plna_harden)
+add_test(NAME test_owner_pin COMMAND test_owner_pin)
+
+add_executable(test_camerad_qr test_camerad_qr.cpp)
+target_link_libraries(test_camerad_qr PRIVATE plna_ipc plna_crypto)
+add_dependencies(test_camerad_qr camerad)
+add_test(NAME test_camerad_qr COMMAND test_camerad_qr)
+set_tests_properties(test_camerad_qr PROPERTIES
+  ENVIRONMENT "PLNA_CAMERAD_BIN=$<TARGET_FILE:camerad>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)

@@ -1,0 +1,18 @@
+[package]
+name = "plna-store-core"
+description = "PLNA Store orchestration: verify, fetch, install (ADR-013)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+plna-crypto = { path = "../plna-crypto" }
+plna-pkg = { path = "../plna-pkg" }
+plna-net = { path = "../plna-net", default-features = false, features = ["terminal_hub_only"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+ed25519-dalek = { workspace = true, features = ["std"] }

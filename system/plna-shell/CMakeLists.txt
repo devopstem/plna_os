@@ -29,6 +29,8 @@ add_executable(plna-shell
   src/tty_hud.cpp
   src/wayland_shell.cpp
   src/comp_server.cpp
+  src/oobe.cpp
+  src/oobe_wl.cpp
   ${PLNA_WL_GEN}/xdg-shell-protocol.c
 )
 
@@ -43,6 +45,9 @@ target_include_directories(plna-shell PRIVATE
 target_link_directories(plna-shell PRIVATE ${PLNA_HOST_SDK}/lib)
 target_link_libraries(plna-shell PRIVATE
   plna_json
+  plna_catalog
+  plna_harden
+  plna_ipc
   wayland-client
   wayland-server
   cairo

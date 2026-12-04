@@ -2,7 +2,7 @@
 
 #include <fstream>
 
-#include <nlohmann/json.hpp>
+#include "plna/crypto/ed25519.hpp"
 
 namespace plna::catalog {
 namespace fs = std::filesystem;
@@ -40,6 +40,13 @@ EnrollValidation LoadEnrollBind(const fs::path& sysroot, EnrollBind* out) {
     out->scope = j["scope"].get<std::string>();
     out->device_role = j.value("device_role", "");
     out->exp = j["exp"].get<std::int64_t>();
+    out->sig = j.value("sig", "");
+    out->raw = j;
+    if (j.contains("caps") && j["caps"].is_array()) {
+      for (const auto& c : j["caps"]) {
+        if (c.is_string()) out->caps.push_back(c.get<std::string>());
+      }
+    }
   } catch (const std::exception& ex) {
     v.error = std::string("enroll.json: ") + ex.what();
     return v;
@@ -74,6 +81,64 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
   *effective_scope = bind.scope;
   v.ok = true;
   return v;
+}
+
+EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
+                                    std::string_view scope) {
+  EnrollValidation v;
+  if (!bind.present || bind.caps.empty()) {
+    v.ok = true;
+    return v;
+  }
+  const std::string need_room = "iot.room." + std::string(scope);
+  const std::string need_iot = "iot." + std::string(scope);
+  for (const auto& c : bind.caps) {
+    if (c == need_room || c == need_iot) {
+      v.ok = true;
+      return v;
+    }
+  }
+  v.error = "DENIED: missing iot cap for scope";
+  return v;
+}
+
+EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
+                                       std::int64_t now_unix,
+                                       EnrollBind* out) {
+  EnrollValidation v = LoadEnrollBind(sysroot, out);
+  if (!v.ok) return v;
+  if (!out->present) {
+    v.ok = true;
+    return v;
+  }
+  const auto pub_path = sysroot / "data" / "system" / "enroll.hub.pub";
+  std::error_code ec;
+  if (!fs::is_regular_file(pub_path, ec)) {
+    v.ok = false;
+    v.error = "enroll.hub.pub missing (cannot re-verify)";
+    return v;
+  }
+  std::vector<uint8_t> pub;
+  if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), pub) ||
+      pub.size() != 32) {
+    v.ok = false;
+    v.error = "enroll.hub.pub invalid";
+    return v;
+  }
+  if (out->sig.empty() || out->sig == "UNSIGNED") {
+    v.ok = false;
+    v.error = "enroll signature missing for re-verify";
+    return v;
+  }
+  // Local-only metadata must not enter the signed canonical payload.
+  nlohmann::json profile = out->raw;
+  profile.erase("enrolled_at");
+  return VerifyEnrollSigned(profile, pub, now_unix);
+}
+
+std::string EnrollQrPayload(const nlohmann::json& signed_profile) {
+  return signed_profile.dump(-1, ' ', false,
+                             nlohmann::json::error_handler_t::strict);
 }
 
 }  // namespace plna::catalog

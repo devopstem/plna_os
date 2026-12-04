@@ -36,6 +36,8 @@ struct Manifest {
   std::optional<std::string> entry_native;
   std::string content_hash;  // sha512:<hex>
   std::string publisher;
+  // Optional CPU ABI: x86_64 | aarch64 | any. Unset means no arch gate.
+  std::optional<std::string> abi;
   std::vector<std::string> permissions;
   std::vector<FilesystemRule> filesystem_rules;
   std::string seccomp_profile = "PLNA_STRICT";
@@ -56,5 +58,14 @@ struct ValidationError {
 };
 
 std::vector<ValidationError> Validate(const Manifest& m);
+
+// Running device ABI (x86_64 or aarch64). nullopt if uname fails or the
+// machine is neither (fail closed when a package pins an ABI).
+std::optional<std::string> HostAbi();
+
+// True when install may proceed. Omitted abi or "any" allows.
+// A pinned abi must equal host_abi. Unknown abi or unknown host denies.
+bool AbiAllowsInstall(const std::optional<std::string>& package_abi,
+                      const std::optional<std::string>& host_abi);
 
 }

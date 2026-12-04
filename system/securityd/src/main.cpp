@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "plna/harden/owner_pin.hpp"
 #include "plna/harden/policy.hpp"
 #include "plna/harden/ro_attest.hpp"
 #include "plna/harden/selfcheck.hpp"
@@ -33,8 +34,102 @@ void Usage() {
             << "            (permissions from installed manifest.json)\n"
             << "  securityd mint-seal --package <id> --perm <p> ... "
                "--out <path> [--oem-allow]\n"
-            << "  securityd check --token <tok> --secret <s> --perm <p>\n"
-            << "  securityd check-seal --file <path> --secret <s> --perm <p>\n";
+              << "  securityd check --token <tok> --secret <s> --perm <p>\n"
+              << "  securityd check-seal --file <path> --secret <s> --perm <p>\n"
+              << "  securityd set-owner-pin --root <sysroot> --pin <pin>\n"
+              << "  securityd check-owner-pin --root <sysroot> --pin <pin>\n"
+              << "  securityd set-recovery --root <sysroot> --secret <s>\n"
+              << "  securityd recover-owner --root <sysroot> --secret <s> "
+                 "--new-pin <pin>\n";
+}
+
+int CmdSetOwnerPin(const std::vector<std::string>& args) {
+  std::string root = "sysroot";
+  std::string pin;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    else if (args[i] == "--pin" && i + 1 < args.size()) pin = args[++i];
+  }
+  if (pin.empty()) {
+    Usage();
+    return 2;
+  }
+  const auto r = plna::harden::SetOwnerPin(root, pin);
+  if (!r.ok) {
+    std::cerr << r.error << "\n";
+    return 1;
+  }
+  std::cout << "owner pin set\n";
+  return 0;
+}
+
+int CmdCheckOwnerPin(const std::vector<std::string>& args) {
+  std::string root = "sysroot";
+  std::string pin;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    else if (args[i] == "--pin" && i + 1 < args.size()) pin = args[++i];
+  }
+  if (pin.empty()) {
+    Usage();
+    return 2;
+  }
+  const auto r = plna::harden::CheckOwnerPin(root, pin);
+  if (!r.ok) {
+    std::cerr << r.error << "\n";
+    return 1;
+  }
+  std::cout << "ALLOW owner pin\n";
+  return 0;
+}
+
+int CmdSetRecovery(const std::vector<std::string>& args) {
+  std::string root = "sysroot";
+  std::string secret;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
+  }
+  if (secret.empty()) {
+    Usage();
+    return 2;
+  }
+  const auto r = plna::harden::SetRecoverySecret(root, secret);
+  if (!r.ok) {
+    std::cerr << r.error << "\n";
+    return 1;
+  }
+  std::cout << "recovery secret set (store offline — not enroll QR)\n";
+  return 0;
+}
+
+int CmdRecoverOwner(const std::vector<std::string>& args) {
+  std::string root = "sysroot";
+  std::string secret;
+  std::string new_pin;
+  for (size_t i = 0; i < args.size(); ++i) {
+    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
+    else if (args[i] == "--new-pin" && i + 1 < args.size()) new_pin = args[++i];
+  }
+  if (secret.empty() || new_pin.empty()) {
+    Usage();
+    return 2;
+  }
+  const auto chk = plna::harden::CheckRecoverySecret(root, secret);
+  if (!chk.ok) {
+    std::cerr << chk.error << "\n";
+    return 1;
+  }
+  (void)plna::harden::ConsumeRecoveryAndClearPin(root);
+  const auto set = plna::harden::SetOwnerPin(root, new_pin);
+  if (!set.ok) {
+    std::cerr << set.error << "\n";
+    return 1;
+  }
+  // Recovery is one-shot: re-set required via set-recovery after claim.
+  std::cout << "owner pin reset via recovery (re-issue recovery secret)\n";
+  return 0;
 }
 
 int CmdTpmStatus(const std::vector<std::string>& args) {
@@ -334,6 +429,10 @@ int main(int argc, char** argv) {
     if (cmd == "mint-seal") return CmdMintSeal(args);
     if (cmd == "check") return CmdCheck(args);
     if (cmd == "check-seal") return CmdCheckSeal(args);
+    if (cmd == "set-owner-pin") return CmdSetOwnerPin(args);
+    if (cmd == "check-owner-pin") return CmdCheckOwnerPin(args);
+    if (cmd == "set-recovery") return CmdSetRecovery(args);
+    if (cmd == "recover-owner") return CmdRecoverOwner(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

@@ -20,6 +20,12 @@ struct ShellOptions {
   std::string nested_socket = "plna-0";
   std::vector<std::string> launch;  // apps to start on nested display
   bool kiosk = false;               // force kiosk even without policy file
+  // Wayland OOBE (blank device)
+  std::string hub_pub;
+  std::string enroll_bin = "plna-enroll";
+  std::string hub_store;
+  std::string packaged_bin;
+  std::string securityd_bin = "securityd";
 };
 
 // Opens host Wayland window with glass/neon HUD (+ nested compositor).

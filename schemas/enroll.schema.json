@@ -97,9 +97,36 @@
     "hub": {
       "type": "object",
       "additionalProperties": false,
+      "description": "Enrolled site hub identity + LAN endpoint for Terminal store fetch (ADR-013)",
       "properties": {
-        "id": { "type": "string" },
-        "ipc_audience": { "type": "string" }
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ipc_audience": { "type": "string" },
+        "host": {
+          "type": "string",
+          "description": "DNS or mDNS hostname of site hub (hint; still pinned by id/challenge)",
+          "minLength": 1,
+          "maxLength": 253
+        },
+        "ipv4": {
+          "type": "string",
+          "description": "Authoritative IPv4 for Terminal→Hub allowlist",
+          "pattern": "^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$"
+        },
+        "port": {
+          "type": "integer",
+          "description": "Hub store LAN port (plna-stored)",
+          "minimum": 1,
+          "maximum": 65535
+        },
+        "tls": {
+          "type": "boolean",
+          "description": "Signed opt-out only when false. Absent or true: Terminal fetch uses TLS."
+        },
+        "tls_pin_sha256": {
+          "type": "string",
+          "description": "Optional SHA-256 hex of the hub TLS certificate DER. Pins the peer. When absent, netd requires data/system/hub.tls.crt (copied at enroll apply).",
+          "pattern": "^[a-fA-F0-9]{64}$"
+        }
       }
     },
     "exp": {
@@ -115,6 +142,11 @@
       "type": "string",
       "description": "Detached or embedded signature over canonical payload (hub/site key)",
       "minLength": 1
+    },
+    "enrolled_at": {
+      "type": "integer",
+      "description": "Local apply timestamp (unix). Not signed; stripped before Ed25519 re-verify.",
+      "minimum": 1
     }
   }
 }

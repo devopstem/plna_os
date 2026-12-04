@@ -1,0 +1,13 @@
+[package]
+name = "plna-crypto"
+description = "Ed25519 + SHA-512 helpers for PLNA Store (ADR-013)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+ed25519-dalek = { workspace = true, features = ["std"] }
+sha2 = { workspace = true }
+hex = { workspace = true }
+thiserror = { workspace = true }
