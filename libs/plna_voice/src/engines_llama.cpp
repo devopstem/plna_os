@@ -137,10 +137,15 @@ EngineResult CompleteIntentLlm(const std::string& model_path,
 
   auto sparams = llama_sampler_chain_default_params();
   llama_sampler* smpl = llama_sampler_chain_init(sparams);
-  if (llama_sampler* gram =
-          llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root")) {
-    llama_sampler_chain_add(smpl, gram);
+  llama_sampler* gram =
+      llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root");
+  if (!gram) {
+    llama_sampler_free(smpl);
+    llama_batch_ext_free(batch);
+    out.error = "grammar init failed (fail closed)";
+    return out;
   }
+  llama_sampler_chain_add(smpl, gram);
   llama_sampler_chain_add(smpl, llama_sampler_init_greedy());
 
   std::string piece;

@@ -78,7 +78,7 @@ bool VerifyPackageDir(const fs::path& dir, const fs::path& pubkey_path,
 
   const auto actual = plna::crypto::Sha512HexFile(content_path.string());
   const auto expected = plna::manifest::ContentHashHex(m);
-  if (actual != expected) {
+  if (!plna::crypto::SecureEqual(actual, expected)) {
     std::cerr << "error: content hash mismatch\n"
               << "  expected: " << expected << "\n"
               << "  actual:   " << actual << "\n";

@@ -39,7 +39,7 @@ int main() {
               : fs::path("tools/plna-enroll/plna-enroll");
   if (!fs::exists(bin)) {
     std::cerr << "SKIP: plna-enroll not found at " << bin << "\n";
-    return 0;
+    return 77;
   }
 
   const fs::path tmp =

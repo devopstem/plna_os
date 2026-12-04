@@ -3,6 +3,7 @@ add_library(plna_catalog
   src/intents.cpp
   src/enroll.cpp
   src/enroll_apps.cpp
+  src/enroll_bind.cpp
 )
 target_include_directories(plna_catalog
   PUBLIC

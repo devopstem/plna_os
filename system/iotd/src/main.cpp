@@ -1,5 +1,6 @@
 #include <sys/socket.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "plna/catalog/commands.hpp"
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
@@ -67,9 +69,9 @@ nlohmann::json ListCatalogMethods() {
 
 plna::ipc::Response ApplyCommand(const std::string& command,
                                  const nlohmann::json& body,
-                                 const std::string& package) {
+                                 const std::string& package,
+                                 const std::string& scope) {
   plna::ipc::Response resp;
-  const std::string scope = body.value("scope", "default");
   const std::string device_id = body.value("device_id", "");
 
   std::lock_guard lock(g_iot.mu);
@@ -82,10 +84,16 @@ plna::ipc::Response ApplyCommand(const std::string& command,
       if (kind != "relay" && it->second.kind != kind) return nullptr;
       return &it->second;
     }
+    Device* hit = nullptr;
+    int n = 0;
     for (auto& [_, d] : g_iot.devices) {
-      if (d.kind == kind && d.scope == scope) return &d;
+      if (d.kind == kind && d.scope == scope) {
+        hit = &d;
+        ++n;
+      }
     }
-    return nullptr;
+    if (n != 1) return nullptr;
+    return hit;
   };
 
   if (command == "plna.cmd.iot.light.set") {
@@ -184,7 +192,8 @@ plna::ipc::Response ApplyCommand(const std::string& command,
   return resp;
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
+                           const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -215,6 +224,25 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       return resp;
     }
 
+    plna::catalog::EnrollBind bind;
+    auto bl = plna::catalog::LoadEnrollBind(root, &bind);
+    if (!bl.ok) {
+      resp.ok = false;
+      resp.error = bl.error;
+      return resp;
+    }
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    std::string scope;
+    auto sc = plna::catalog::EnforceEnrollScope(
+        bind, req.body.value("scope", ""), now, &scope);
+    if (!sc.ok) {
+      resp.ok = false;
+      resp.error = sc.error;
+      return resp;
+    }
+
     const std::string body_cmd =
         req.body.value("command", req.body.value("cmd", ""));
     const auto resolved =
@@ -224,7 +252,9 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       resp.error = "DENIED: unknown or non-catalog iot command";
       return resp;
     }
-    auto applied = ApplyCommand(*resolved, req.body, req.package);
+    nlohmann::json body = req.body;
+    body["scope"] = scope;
+    auto applied = ApplyCommand(*resolved, body, req.package, scope);
     applied.id = req.id;
     return applied;
   } catch (const std::exception& ex) {
@@ -240,6 +270,13 @@ int CmdServe(const std::vector<std::string>& args) {
     if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
   }
   SeedDevices();
+  {
+    plna::catalog::EnrollBind bind;
+    if (plna::catalog::LoadEnrollBind(root, &bind).ok && bind.present) {
+      std::lock_guard lock(g_iot.mu);
+      for (auto& [_, d] : g_iot.devices) d.scope = bind.scope;
+    }
+  }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "iotd.sock").string();
   const int lfd = plna::ipc::ListenUnix(sock);
@@ -273,7 +310,7 @@ int CmdServe(const std::vector<std::string>& args) {
         resp.id = req.id;
         resp.error = "DENIED: backend gateway (call via ipcd)";
       } else {
-        resp = Handle(req);
+        resp = Handle(req, root);
       }
     } catch (const std::exception& ex) {
       resp.ok = false;

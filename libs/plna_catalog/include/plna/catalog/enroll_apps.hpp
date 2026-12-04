@@ -39,6 +39,7 @@ EnrollValidation ResolveEnrollApp(const nlohmann::json& app,
 // Manifest package/version must match enroll id/version.
 EnrollValidation MatchManifestIdentity(const std::filesystem::path& pkg_dir,
                                        std::string_view expect_id,
-                                       std::string_view expect_version);
+                                       std::string_view expect_version,
+                                       std::string_view expect_publisher);
 
 }

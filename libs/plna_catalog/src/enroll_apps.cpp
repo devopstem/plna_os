@@ -29,11 +29,32 @@ EnrollValidation ResolveHubPackageUrl(std::string_view url,
   }
   const fs::path dir = hub_store / name;
   std::error_code ec;
-  if (!fs::is_directory(dir, ec)) {
+  if (fs::is_symlink(dir, ec) || ec) {
+    v.error = "hub package must not be a symlink";
+    return v;
+  }
+  if (!fs::is_directory(dir, ec) || ec) {
     v.error = "hub package missing: " + dir.string();
     return v;
   }
-  *out_dir = dir;
+  const auto base = fs::weakly_canonical(hub_store, ec);
+  if (ec) {
+    v.error = "hub_store canonical failed";
+    return v;
+  }
+  const auto full = fs::weakly_canonical(dir, ec);
+  if (ec) {
+    v.error = "package path canonical failed";
+    return v;
+  }
+  const auto b = base.string();
+  const auto f = full.string();
+  if (!(f == b || (f.size() > b.size() && f[b.size()] == '/' &&
+                   f.compare(0, b.size(), b) == 0))) {
+    v.error = "hub package escapes hub_store";
+    return v;
+  }
+  *out_dir = full;
   v.ok = true;
   return v;
 }
@@ -64,7 +85,8 @@ EnrollValidation VerifyPackageContentSha256(const fs::path& pkg_dir,
 
 EnrollValidation MatchManifestIdentity(const fs::path& pkg_dir,
                                        std::string_view expect_id,
-                                       std::string_view expect_version) {
+                                       std::string_view expect_version,
+                                       std::string_view expect_publisher) {
   EnrollValidation v;
   const auto man = pkg_dir / "manifest.json";
   std::ifstream in(man);
@@ -87,6 +109,10 @@ EnrollValidation MatchManifestIdentity(const fs::path& pkg_dir,
     }
     if (m.version != expect_version) {
       v.error = "manifest version mismatch";
+      return v;
+    }
+    if (m.publisher != expect_publisher) {
+      v.error = "manifest publisher mismatch";
       return v;
     }
   } catch (const std::exception& ex) {
@@ -117,7 +143,7 @@ EnrollValidation ResolveEnrollApp(const nlohmann::json& app,
   if (!v.ok) return v;
   v = VerifyPackageContentSha256(r.pkg_dir, r.expect_sha256);
   if (!v.ok) return v;
-  v = MatchManifestIdentity(r.pkg_dir, r.id, r.version);
+  v = MatchManifestIdentity(r.pkg_dir, r.id, r.version, r.publisher);
   if (!v.ok) return v;
 
   if (r.publisher.find("..") != std::string::npos ||

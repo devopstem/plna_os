@@ -224,14 +224,24 @@ int CmdApply(const std::vector<std::string>& args) {
       }
       plan.push_back(std::move(resolved));
     }
+    std::vector<std::string> installed;
     for (const auto& a : plan) {
       const int rc =
           RunPackagedInstall(packaged_bin, a.pkg_dir, a.publisher_pub, sys);
       if (rc != 0) {
+        fs::create_directories(sys / "data" / "system");
+        std::ofstream br(sys / "data" / "system" / "enroll.apply_broken");
+        br << "failed_on=" << a.id << "\ninstalled=";
+        for (size_t i = 0; i < installed.size(); ++i) {
+          if (i) br << ",";
+          br << installed[i];
+        }
+        br << "\n";
         std::cerr << "DENIED: packaged install failed for " << a.id
-                  << " (rc=" << rc << ")\n";
+                  << " (rc=" << rc << ") — see enroll.apply_broken\n";
         return 1;
       }
+      installed.push_back(a.id);
       const auto cfg = profile.value("app_config", nlohmann::json::object());
       if (cfg.contains(a.id)) {
         const fs::path cfg_dir = sys / "data" / "apps" / a.id;
@@ -254,6 +264,7 @@ int CmdApply(const std::vector<std::string>& args) {
     std::cerr << "DENIED: cannot create data/system\n";
     return 1;
   }
+  fs::remove(cell / "enroll.apply_broken", ec);
 
   nlohmann::json persisted{
       {"device_role", profile["device_role"]},
@@ -264,6 +275,7 @@ int CmdApply(const std::vector<std::string>& args) {
       {"apps", apps},
       {"app_config", profile.value("app_config", nlohmann::json::object())},
       {"exp", profile["exp"]},
+      {"sig", profile.value("sig", "")},
       {"enrolled_at", now},
   };
   const auto enroll_path = cell / "enroll.json";

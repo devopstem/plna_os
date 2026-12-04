@@ -40,7 +40,7 @@ int main() {
   if (!enroll_bin || !mkplna_bin || !packaged_bin || !fs::exists(enroll_bin) ||
       !fs::exists(mkplna_bin) || !fs::exists(packaged_bin)) {
     std::cerr << "SKIP: enroll/mkplna/packaged bins not set\n";
-    return 0;
+    return 77;
   }
 
   const fs::path tmp = fs::temp_directory_path() / "plna-enroll-apps-test";

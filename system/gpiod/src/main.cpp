@@ -43,20 +43,24 @@ GpioState g_gpio;
 void SeedPins(const fs::path& root) {
   const auto cfg = root / "data" / "system" / "gpio_pins.json";
   if (fs::exists(cfg)) {
-    std::ifstream in(cfg);
-    auto j = nlohmann::json::parse(in);
-    for (const auto& p : j.value("pins", nlohmann::json::array())) {
-      Pin pin;
-      pin.number = p.at("number").get<int>();
-      pin.name = p.value("name", "gpio" + std::to_string(pin.number));
-      pin.role = p.value("role", "relay");
-      pin.allow_write = p.value("allow_write", false);
-      pin.value = p.value("value", false);
-      g_gpio.pins[pin.number] = pin;
+    try {
+      std::ifstream in(cfg);
+      auto j = nlohmann::json::parse(in);
+      for (const auto& p : j.value("pins", nlohmann::json::array())) {
+        Pin pin;
+        pin.number = p.at("number").get<int>();
+        pin.name = p.value("name", "gpio" + std::to_string(pin.number));
+        pin.role = p.value("role", "relay");
+        pin.allow_write = p.value("allow_write", false);
+        pin.value = p.value("value", false);
+        g_gpio.pins[pin.number] = pin;
+      }
+      if (!g_gpio.pins.empty()) return;
+    } catch (const std::exception& ex) {
+      std::cerr << "gpiod: DENIED gpio_pins.json invalid: " << ex.what()
+                << " — using defaults\n";
     }
-    return;
   }
-  // Default Game Club map (stub)
   g_gpio.pins = {
       {17, Pin{17, "club-lights", "relay", false, true}},
       {27, Pin{27, "club-door", "relay", false, true}},

@@ -3,6 +3,7 @@
 #include <string>
 
 #include "plna/catalog/enroll.hpp"
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/catalog/intents.hpp"
 #include "plna/crypto/ed25519.hpp"
 
@@ -44,6 +45,19 @@ int main() {
   assert(!plna::catalog::IntentAllowed("plna.intent.shell.root"));
   auto cmd = plna::catalog::IntentToCommand("plna.intent.club.light.set");
   assert(cmd && *cmd == "plna.cmd.iot.light.set");
+
+  {
+    plna::catalog::EnrollBind bind;
+    bind.present = true;
+    bind.scope = "vip-12";
+    bind.exp = 2'000'000'000;
+    std::string eff;
+    assert(plna::catalog::EnforceEnrollScope(bind, "", 1'900'000'000, &eff).ok);
+    assert(eff == "vip-12");
+    assert(!plna::catalog::EnforceEnrollScope(bind, "other", 1'900'000'000, &eff)
+                .ok);
+    assert(!plna::catalog::EnforceEnrollScope(bind, "", 2'000'000'001, &eff).ok);
+  }
 
   auto kp = plna::crypto::GenerateEd25519KeyPair();
   assert(kp.public_key.size() == 32 && kp.private_key.size() == 32);

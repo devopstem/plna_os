@@ -74,7 +74,8 @@ add_dependencies(test_enroll_cli plna-enroll)
 add_test(NAME test_enroll_cli COMMAND test_enroll_cli)
 set_tests_properties(test_enroll_cli PROPERTIES
   ENVIRONMENT "PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>"
-  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
 
 add_executable(test_enroll_apps test_enroll_apps.cpp)
 target_link_libraries(test_enroll_apps PRIVATE plna_catalog plna_crypto)
@@ -82,4 +83,5 @@ add_dependencies(test_enroll_apps plna-enroll mkplna packaged)
 add_test(NAME test_enroll_apps COMMAND test_enroll_apps)
 set_tests_properties(test_enroll_apps PROPERTIES
   ENVIRONMENT "PLNA_ENROLL_BIN=$<TARGET_FILE:plna-enroll>;PLNA_MKPLNA_BIN=$<TARGET_FILE:mkplna>;PLNA_PACKAGED_BIN=$<TARGET_FILE:packaged>"
-  WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
