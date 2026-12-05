@@ -135,7 +135,7 @@ jobs:
         run: bash scripts/ci_filter_compile_commands.sh
 
       - name: SonarQube Cloud scan (fail on Quality Gate / AI Code Assurance)
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v8
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
