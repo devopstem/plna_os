@@ -17,9 +17,10 @@ Agent / AI-assisted changes must pass the same (or stricter) gate as human commi
 2. Confirm / create organization key **`devopstem`** and project key **`devopstem_plna_os`** (must match `sonar-project.properties`).
 3. Create a token: *My Account → Security → Generate Tokens*.
 4. In GitHub repo **Settings → Secrets and variables → Actions**:
-   - Secret: `SONAR_TOKEN` = that token
-   - Variable: `ENABLE_SONARCLOUD` = `true`
-5. Re-run the **CI** workflow. The `SonarCloud quality gate` job must go green.
+   - Secret: `SONAR_TOKEN` = that token (name must be exact)
+5. In SonarCloud project **Administration → Analysis Method**: turn **Automatic Analysis OFF**
+   (CI scan owns C/C++ via `compile_commands`; Autoscan leaves `version=not provided`).
+6. Re-run the **CI** workflow. The `SonarCloud quality gate` job must run (not skipped) and go green.
 
 ## AI Code Assurance (required for this repo)
 

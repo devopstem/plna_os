@@ -496,14 +496,25 @@ void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
   if (SSL_set_ex_data(session->ssl, HubTlsTrustIdx(), trust) != 1) {
     throw std::runtime_error("DENIED: hub tls verify failed");
   }
-  if (!ep.host_header.empty()) {
-    if (!ep.connect_is_ipv4) {
-      SSL_set_tlsext_host_name(session->ssl, ep.host_header.c_str());
-    }
-    // Enable OpenSSL hostname/IP verification (pin/exact-cert still enforced).
-    if (SSL_set1_host(session->ssl, ep.host_header.c_str()) != 1) {
+  // Fail closed: hostname/IP verification is mandatory (Sonar cpp:S5527).
+  if (ep.host_header.empty()) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  if (!ep.connect_is_ipv4) {
+    SSL_set_tlsext_host_name(session->ssl, ep.host_header.c_str());
+  }
+  if (SSL_set1_host(session->ssl, ep.host_header.c_str()) != 1) {
+    throw std::runtime_error("DENIED: hub tls verify failed");
+  }
+  if (X509_VERIFY_PARAM* vpm = SSL_get0_param(session->ssl)) {
+    // Prefer hostname; fall back to IP literal (hub pin / connect-by-IP).
+    // namelen 0 → OpenSSL uses strlen(name).
+    if (X509_VERIFY_PARAM_set1_host(vpm, ep.host_header.c_str(), 0) != 1 &&
+        X509_VERIFY_PARAM_set1_ip_asc(vpm, ep.host_header.c_str()) != 1) {
       throw std::runtime_error("DENIED: hub tls verify failed");
     }
+  } else {
+    throw std::runtime_error("DENIED: hub tls verify failed");
   }
   if (SSL_connect(session->ssl) != 1) {
     throw std::runtime_error("DENIED: hub tls verify failed");

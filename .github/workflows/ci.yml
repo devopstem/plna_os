@@ -94,8 +94,8 @@ jobs:
     needs: [build-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    # Opt-in: set repo Actions variable ENABLE_SONARCLOUD=true and secret SONAR_TOKEN.
-    if: ${{ vars.ENABLE_SONARCLOUD == 'true' }}
+    # Always run. Requires repo secret SONAR_TOKEN (SonarCloud → My Account → Security).
+    # Automatic Analysis must stay OFF or it fights this job (version=not provided).
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -145,5 +145,7 @@ jobs:
           args: >
             --define sonar.projectVersion=0.19.0
             --define sonar.cfamily.compile-commands=build/compile_commands.sonar.json
+            --define sonar.cpd.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/generated/**,**/tests/**,apps/club_room/**
+            --define sonar.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/json.hpp,**/build/**,**/sysroot/**,**/keys/**,**/generated/**
             --define sonar.qualitygate.wait=true
             --define sonar.qualitygate.timeout=600
