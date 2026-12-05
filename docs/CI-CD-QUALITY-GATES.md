@@ -49,7 +49,9 @@ Prefer **Sonar way for agentic AI** as the org/project gate. If you customize, k
 | Duplicated Lines (%) | greater than | **3%** |
 | Blocker / Critical Issues | greater than | 0 |
 
-Until coverage reports are uploaded from CI, do **not** enable the coverage condition (missing data is treated as 0% and would false-fail). Track wiring `llvm-cov`/`gcov` as a follow-up; document the 80% target now.
+Until coverage reports are uploaded from CI, do **not** enable the coverage condition (missing data is treated as 0% and would false-fail). Default **Sonar way** includes “Coverage on New Code ≥ 80%” — either switch the project to **PLNA Hard Gate AI** / agentic AI gate **without** coverage, or keep `sonar.coverage.exclusions=**/*` until `llvm-cov`/`gcov` is wired. Track real coverage as a follow-up; document the 80% target now.
+
+**New Code tip:** CI sets `sonar.projectVersion` (bump when you want the `previous_version` leak period to reset). After the first successful CI analysis at `0.19.0`, bumping to `0.19.1` makes the next gate evaluate only the delta — not the whole tree since project import.
 
 **On Overall Code (keep debt from rotting):**
 
