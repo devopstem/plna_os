@@ -1,0 +1,17 @@
+---
+description: When Temur greets with Привет — new day pre-work gate (auto)
+alwaysApply: true
+---
+
+# «Привет» = new day / new task
+
+If the user's first message (or a clear day-start message) begins with **Привет** / **привет**:
+
+1. Treat it as a **new workday**: do not wait for them to ask for a pre-check.
+2. **Before** implementing the new feature, run a **strict** pre-work gate:
+   - Security / leaks / fail-open / Zero Trust bans (use Security Review + Bugbot and/or parallel explore; no hallucinations — cite evidence).
+   - Quick sanity: demo flags (`PLNA_DEMO`, `PLNA_ALLOW_*`, `--seed-hub-home`) not default-on; no secrets in tree; Hub claim / owner PIN paths fail closed.
+3. Reply with a short **verdict** (Critical/High blockers vs OK to proceed), then ask or take the day's task.
+4. Do **not** make them re-explain this ritual every session.
+
+Security by **devopstem**. Prefer fail closed over fail open.

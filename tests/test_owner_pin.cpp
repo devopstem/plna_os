@@ -25,6 +25,7 @@ int main() {
   auto rec = plna::harden::SetRecoverySecret(
       root.string(), "recovery-secret-16chars-min");
   assert(rec.ok);
+  assert(plna::harden::RecoverySecretConfigured(root.string()));
   assert(plna::harden::CheckRecoverySecret(root.string(),
                                            "recovery-secret-16chars-min")
              .ok);
@@ -47,6 +48,18 @@ int main() {
   assert(!plna::harden::CheckRecoverySecret(root.string(),
                                             "recovery-secret-16chars-min")
               .ok);
+  assert(!plna::harden::RecoverySecretConfigured(root.string()));
+
+  // Mint: independent random, not derived from PIN.
+  std::string minted;
+  assert(plna::harden::MintRecoverySecret(root.string(), &minted).ok);
+  assert(minted.size() >= 16);
+  assert(plna::harden::RecoverySecretConfigured(root.string()));
+  assert(plna::harden::CheckRecoverySecret(root.string(), minted).ok);
+  assert(plna::harden::RecoverOwnerPin(root.string(), minted, "NeonClub1!")
+             .ok);
+  assert(plna::harden::CheckOwnerPin(root.string(), "NeonClub1!").ok);
+  assert(!plna::harden::RecoverySecretConfigured(root.string()));
 
   fs::remove_all(root);
   std::cout << "test_owner_pin OK\n";

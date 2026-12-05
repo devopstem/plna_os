@@ -7,6 +7,8 @@ SYSROOT="${ROOT}/sysroot"
 KEYS="${ROOT}/keys/dev"
 PKG="${ROOT}/build/packages/hello.plna"
 PIDS=()
+# Scaffold demo: allow default IPC secret (production must set PLNA_IPC_SECRET).
+export PLNA_DEMO="${PLNA_DEMO:-1}"
 
 cleanup() {
   for pid in "${PIDS[@]:-}"; do

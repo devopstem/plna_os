@@ -163,8 +163,14 @@ int CmdServe(const std::vector<std::string>& args) {
     else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
   }
   if (secret == "plna-dev-secret") {
-    std::cerr << "ipcd: WARNING using default plna-dev-secret "
-                 "(set PLNA_IPC_SECRET for non-dev)\n";
+    // Fail closed for production images: known scaffold secret is demo-only.
+    const char* demo = std::getenv("PLNA_DEMO");
+    if (!demo || demo[0] != '1' || demo[1] != '\0') {
+      std::cerr << "ipcd: DENIED default plna-dev-secret "
+                   "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
+      return 2;
+    }
+    std::cerr << "ipcd: WARNING using default plna-dev-secret (PLNA_DEMO=1)\n";
   }
 
   fs::create_directories(root / "run" / "plna-app-ipc");

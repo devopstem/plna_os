@@ -186,6 +186,60 @@ PinResult CheckRecoverySecret(std::string_view root, std::string_view secret) {
                       "recovery_pin.json", "recovery_pin.salt", secret);
 }
 
+bool RecoverySecretConfigured(std::string_view root) {
+  const fs::path cell = fs::path(std::string(root)) / "data" / "system";
+  return fs::is_regular_file(cell / "recovery_pin.json") &&
+         fs::is_regular_file(cell / "recovery_pin.salt");
+}
+
+namespace {
+
+std::string Base32Encode(std::string_view raw) {
+  static constexpr char kAlpha[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+  std::string out;
+  out.reserve((raw.size() * 8 + 4) / 5);
+  unsigned buffer = 0;
+  int bits = 0;
+  for (unsigned char c : raw) {
+    buffer = (buffer << 8) | c;
+    bits += 8;
+    while (bits >= 5) {
+      out.push_back(kAlpha[(buffer >> (bits - 5)) & 31]);
+      bits -= 5;
+    }
+  }
+  if (bits > 0) {
+    out.push_back(kAlpha[(buffer << (5 - bits)) & 31]);
+  }
+  return out;
+}
+
+}  // namespace
+
+PinResult MintRecoverySecret(std::string_view root, std::string* plaintext_out) {
+  PinResult r;
+  if (!plaintext_out) {
+    r.error = "DENIED: plaintext_out required";
+    return r;
+  }
+  // 20 bytes urandom → 32 base32 chars (independent of owner PIN).
+  const auto raw = RandomSalt32();
+  if (raw.size() != 32) {
+    r.error = "DENIED: urandom failed";
+    return r;
+  }
+  const std::string secret = Base32Encode(std::string_view(raw.data(), 20));
+  if (secret.size() < 16) {
+    r.error = "DENIED: recovery mint encode";
+    return r;
+  }
+  auto set = SetRecoverySecret(root, secret);
+  if (!set.ok) return set;
+  *plaintext_out = secret;
+  r.ok = true;
+  return r;
+}
+
 PinResult ClearRecoverySecret(std::string_view root) {
   PinResult r;
   const fs::path cell = fs::path(std::string(root)) / "data" / "system";

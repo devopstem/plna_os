@@ -134,7 +134,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y) {
     for (int row = 0; row < 4; ++row) {
       for (int col = 0; col < 3; ++col) {
         const double bx = 72 + col * 70;
-        const double by = 230 + row * 50;
+        const double by = 280 + row * 50;  // match painted pad (below password field)
         if (x < bx || x > bx + 60 || y < by || y > by + 40) continue;
         const int idx = row * 3 + col;
         if (idx < 9) {

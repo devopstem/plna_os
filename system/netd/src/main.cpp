@@ -894,6 +894,25 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       // Mediated scan (nmcli). Apps cannot dial netd.sock (Landlock app-ipc only),
       // but any package with NETWORK may reach this via ipcd — intentional for now;
       // tighten to shell-only perm if SSID privacy becomes a product requirement.
+      // nmcli -t escapes ':' as '\:' — split with unescape, do not use raw find(':').
+      auto split_nmcli = [](const std::string& row) {
+        std::vector<std::string> parts;
+        std::string cur;
+        for (size_t i = 0; i < row.size(); ++i) {
+          if (row[i] == '\\' && i + 1 < row.size()) {
+            cur.push_back(row[++i]);
+            continue;
+          }
+          if (row[i] == ':') {
+            parts.push_back(cur);
+            cur.clear();
+            continue;
+          }
+          cur.push_back(row[i]);
+        }
+        parts.push_back(cur);
+        return parts;
+      };
       nlohmann::json networks = nlohmann::json::array();
       FILE* pipe = ::popen(
           "nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
@@ -906,10 +925,9 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
             row.pop_back();
           }
           if (row.empty()) continue;
-          const auto c1 = row.find(':');
-          if (c1 == std::string::npos) continue;
-          const auto c2 = row.find(':', c1 + 1);
-          std::string ssid = row.substr(0, c1);
+          const auto parts = split_nmcli(row);
+          if (parts.empty()) continue;
+          std::string ssid = parts[0];
           if (ssid.empty() || ssid == "--") continue;
           bool bad = false;
           for (unsigned char ch : ssid) {
@@ -921,13 +939,19 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           if (bad || ssid.size() > 32) continue;
           int signal = 0;
           std::string security;
-          if (c2 != std::string::npos) {
+          if (parts.size() >= 2) {
             try {
-              signal = std::stoi(row.substr(c1 + 1, c2 - c1 - 1));
+              signal = std::stoi(parts[1]);
             } catch (...) {
               signal = 0;
             }
-            security = row.substr(c2 + 1);
+          }
+          if (parts.size() >= 3) {
+            security = parts[2];
+            for (size_t i = 3; i < parts.size(); ++i) {
+              security.push_back(':');
+              security += parts[i];
+            }
           }
           networks.push_back({{"ssid", ssid},
                               {"signal", signal},

@@ -102,6 +102,32 @@ EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
   return v;
 }
 
+EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind,
+                                         std::string_view scope) {
+  // Stricter than IoT: session control always needs an explicit cap when
+  // enrolled. Callers that allow unenrolled lab use must gate that themselves
+  // (e.g. datad + PLNA_DEMO=1) — this helper never fail-opens.
+  EnrollValidation v;
+  if (!bind.present) {
+    v.error = "DENIED: enroll required for session";
+    return v;
+  }
+  if (bind.caps.empty()) {
+    v.error = "DENIED: missing session cap for scope";
+    return v;
+  }
+  const std::string need_room = "session.room." + std::string(scope);
+  const std::string need_session = "session." + std::string(scope);
+  for (const auto& c : bind.caps) {
+    if (c == need_room || c == need_session) {
+      v.ok = true;
+      return v;
+    }
+  }
+  v.error = "DENIED: missing session cap for scope";
+  return v;
+}
+
 EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
                                        std::int64_t now_unix,
                                        EnrollBind* out) {

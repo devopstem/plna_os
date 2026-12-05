@@ -23,6 +23,11 @@ bool OwnerPinConfigured(std::string_view root);
 // One-time recovery verifier (separate from enroll). data/system/recovery_pin.json
 PinResult SetRecoverySecret(std::string_view root, std::string_view secret);
 PinResult CheckRecoverySecret(std::string_view root, std::string_view secret);
+bool RecoverySecretConfigured(std::string_view root);
+
+// Mint independent random recovery (NOT derived from owner PIN). Persists HMAC,
+// returns plaintext once via *plaintext_out for QR/print. Caller must scrub.
+PinResult MintRecoverySecret(std::string_view root, std::string* plaintext_out);
 
 // Wipe recovery verifier only (does not touch owner PIN).
 PinResult ClearRecoverySecret(std::string_view root);

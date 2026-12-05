@@ -40,6 +40,28 @@ bool ValidLang(const std::string& lang) {
   return lang == "en" || lang == "ru";
 }
 
+void ScrubKeyBytes(std::vector<uint8_t>* v) {
+  if (!v || v->empty()) return;
+  explicit_bzero(v->data(), v->size());
+  v->clear();
+}
+
+// Undo mid-flight Hub claim so NeedsOobe stays true and UI can retry.
+void RollbackHubClaimCell(const std::string& root) {
+  const fs::path cell = fs::path(root) / "data" / "system";
+  const fs::path keys = fs::path(root) / "data" / "hub" / "keys";
+  std::error_code ec;
+  for (const char* name :
+       {"enroll.json", "enroll.hub.pub", "device_role", "kiosk.json",
+        "store_terminal.json", "hub.tls.crt", "hub.site.token",
+        "hub_identity.json", "owner_pin.json", "owner_pin.salt",
+        "recovery_pin.json", "recovery_pin.salt"}) {
+    fs::remove(cell / name, ec);
+  }
+  fs::remove(keys / "site-hub.seed", ec);
+  fs::remove(keys / "site-hub.pub", ec);
+}
+
 bool WriteRaw0600(const fs::path& path, const std::vector<uint8_t>& data,
                   std::string* error) {
   std::error_code ec;
@@ -92,7 +114,7 @@ std::string ReadBoardProfile(const std::string& root) {
   return {};
 }
 
-}
+}  // namespace
 
 bool IsHubPcBoard(const std::string& root) {
   const auto profile = ReadBoardProfile(root);
@@ -138,7 +160,9 @@ bool ValidHubPassword(std::string_view pw, std::string* error) {
 }
 
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
-                      std::string* error) {
+                      std::string* error,
+                      std::string* recovery_plaintext_out) {
+  if (recovery_plaintext_out) recovery_plaintext_out->clear();
   if (!IsHubPcBoard(root)) {
     if (error) *error = "DENIED: hub claim only on PC site.hub board";
     return false;
@@ -159,34 +183,54 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   if (!WriteLocale(root, in.lang, error)) return false;
 
   if (!in.wifi_ssid.empty()) {
-    // Hub OOBE: remember preferred SSID (association may be pending).
     if (!PersistPreferredWifi(root, in.wifi_ssid, error)) return false;
   }
 
   if (!ValidHubPassword(in.owner_pin, error)) return false;
+
+  bool progressed = false;
+  auto fail = [&](const std::string& msg) -> bool {
+    if (error) *error = msg;
+    if (progressed) RollbackHubClaimCell(root);
+    return false;
+  };
+
   auto pin = plna::harden::SetOwnerPin(root, in.owner_pin);
   if (!pin.ok) {
     if (error) *error = pin.error;
     return false;
+  }
+  progressed = true;
+
+  std::string recovery_plain;
+  auto rec = plna::harden::MintRecoverySecret(root, &recovery_plain);
+  if (!rec.ok) {
+    return fail(rec.error.empty() ? "DENIED: recovery mint" : rec.error);
   }
 
   plna::crypto::Ed25519KeyPair kp;
   try {
     kp = plna::crypto::GenerateEd25519KeyPair();
   } catch (...) {
-    if (error) *error = "DENIED: Ed25519 keygen failed";
-    return false;
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    return fail("DENIED: Ed25519 keygen failed");
   }
   if (kp.private_key.size() != 32 || kp.public_key.size() != 32) {
-    if (error) *error = "DENIED: Ed25519 key size";
-    return false;
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    return fail("DENIED: Ed25519 key size");
   }
 
   const fs::path key_dir = fs::path(root) / "data" / "hub" / "keys";
   const fs::path priv = key_dir / "site-hub.seed";
   const fs::path pub = key_dir / "site-hub.pub";
-  if (!WriteRaw0600(priv, kp.private_key, error)) return false;
-  // Pub may be world-readable for mint tooling on the hub itself.
+  if (!WriteRaw0600(priv, kp.private_key, error)) {
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    RollbackHubClaimCell(root);
+    return false;
+  }
   {
     std::error_code ec;
     fs::remove(pub, ec);
@@ -194,14 +238,16 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
         ::open(pub.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
                0644);
     if (fd < 0) {
-      if (error) *error = "DENIED: cannot write hub pub";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: cannot write hub pub");
     }
     const ssize_t n = ::write(fd, kp.public_key.data(), kp.public_key.size());
     ::close(fd);
     if (n != 32) {
-      if (error) *error = "DENIED: short hub pub write";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: short hub pub write");
     }
   }
 
@@ -212,13 +258,15 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   draft["hub_claim"] = true;
   draft["source"] = "hub_oobe";
   if (!plna::catalog::SignEnrollProfile(draft, kp.private_key)) {
-    if (error) *error = "DENIED: cannot sign hub enroll";
-    return false;
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    return fail("DENIED: cannot sign hub enroll");
   }
   const auto v = plna::catalog::VerifyEnrollSigned(draft, kp.public_key, now);
   if (!v.ok) {
-    if (error) *error = std::string("DENIED: ") + v.error;
-    return false;
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    return fail(std::string("DENIED: ") + v.error);
   }
 
   const fs::path cell = fs::path(root) / "data" / "system";
@@ -227,8 +275,9 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   {
     std::ofstream o(cell / "enroll.hub.pub", std::ios::binary | std::ios::trunc);
     if (!o) {
-      if (error) *error = "DENIED: enroll.hub.pub";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: enroll.hub.pub");
     }
     o.write(reinterpret_cast<const char*>(kp.public_key.data()), 32);
   }
@@ -237,16 +286,18 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
     persisted["enrolled_at"] = now;
     std::ofstream o(cell / "enroll.json");
     if (!o) {
-      if (error) *error = "DENIED: enroll.json";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: enroll.json");
     }
     o << persisted.dump(2) << "\n";
   }
   {
     std::ofstream o(cell / "device_role");
     if (!o) {
-      if (error) *error = "DENIED: device_role";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: device_role");
     }
     o << "site.hub\n";
   }
@@ -257,27 +308,37 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
             {"priv", "data/hub/keys/site-hub.seed"}};
     std::ofstream o(cell / "hub_identity.json");
     if (!o) {
-      if (error) *error = "DENIED: hub_identity.json";
-      return false;
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: hub_identity.json");
     }
     o << id.dump(2) << "\n";
   }
-  if (!WriteKioskAfterEnroll(root, "site.hub", error)) return false;
+  if (!WriteKioskAfterEnroll(root, "site.hub", error)) {
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    RollbackHubClaimCell(root);
+    return false;
+  }
 
   plna::catalog::EnrollBind bind;
   const auto check = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
   if (!check.ok || !bind.present || bind.device_role != "site.hub") {
-    if (error) *error = "DENIED: hub claim verify failed";
-    return false;
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    return fail("DENIED: hub claim verify failed");
   }
-  // Scrub key material from process memory after persist.
-  if (!kp.private_key.empty()) {
-    explicit_bzero(kp.private_key.data(), kp.private_key.size());
-  }
-  if (!kp.public_key.empty()) {
-    explicit_bzero(kp.public_key.data(), kp.public_key.size());
+  ScrubKeyBytes(&kp.private_key);
+  ScrubKeyBytes(&kp.public_key);
+  if (recovery_plaintext_out) {
+    *recovery_plaintext_out = std::move(recovery_plain);
+  } else {
+    if (!recovery_plain.empty()) {
+      explicit_bzero(recovery_plain.data(), recovery_plain.size());
+      recovery_plain.clear();
+    }
   }
   return true;
 }
 
-}
+}  // namespace plna::shell

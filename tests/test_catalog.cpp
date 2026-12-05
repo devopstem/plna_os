@@ -32,6 +32,18 @@ int main() {
   auto gpio = plna::catalog::ResolveCommandId("gpiod", "set_pin", "");
   assert(gpio && *gpio == "plna.cmd.gpio.write");
 
+  auto sess = plna::catalog::ResolveCommandId("datad", "session.pc.start", "");
+  assert(sess && *sess == "plna.cmd.session.pc.start");
+  auto sess_get =
+      plna::catalog::ResolveCommandId("datad", "session.pc.get", "");
+  assert(sess_get && *sess_get == "plna.cmd.session.pc.get");
+  auto sess_stop =
+      plna::catalog::ResolveCommandId("datad", "session.pc.stop", "");
+  assert(sess_stop && *sess_stop == "plna.cmd.session.pc.stop");
+  auto sess_cross = plna::catalog::ResolveCommandId(
+      "datad", "invoke", "plna.cmd.iot.light.set");
+  assert(!sess_cross);
+
   assert(plna::catalog::BuiltinCommands().size() >= 8);
   std::cout << "test_catalog ok commands="
             << plna::catalog::BuiltinCommands().size() << "\n";

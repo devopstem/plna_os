@@ -15,9 +15,9 @@ constexpr CommandInfo kCommands[] = {
     {"plna.cmd.iot.relay.set", "iotd", "plna.permission.IOT_CONTROL"},
     {"plna.cmd.iot.scene.apply", "iotd", "plna.permission.IOT_CONTROL"},
     {"plna.cmd.gpio.write", "gpiod", "plna.permission.GPIO_CONTROL"},
-    {"plna.cmd.session.pc.get", "datad", "plna.permission.DATA_READ"},
-    {"plna.cmd.session.pc.start", "datad", "plna.permission.DATA_WRITE"},
-    {"plna.cmd.session.pc.stop", "datad", "plna.permission.DATA_WRITE"},
+    {"plna.cmd.session.pc.get", "datad", "plna.permission.SESSION_READ"},
+    {"plna.cmd.session.pc.start", "datad", "plna.permission.SESSION_WRITE"},
+    {"plna.cmd.session.pc.stop", "datad", "plna.permission.SESSION_WRITE"},
     {"plna.cmd.media.scan.barcode", "camerad", "plna.permission.CAMERA_SCAN"},
     {"plna.cmd.media.capture.still", "camerad", "plna.permission.CAMERA"},
     {"plna.cmd.peripheral.scale.read", "usbd", "plna.permission.USB_PERIPHERAL"},
@@ -43,9 +43,15 @@ const std::unordered_map<std::string, std::string>& ShortToFull(std::string_view
       {"gpio.write", "plna.cmd.gpio.write"},
       {"set_pin", "plna.cmd.gpio.write"},
   };
+  static const std::unordered_map<std::string, std::string> kDatad = {
+      {"session.pc.get", "plna.cmd.session.pc.get"},
+      {"session.pc.start", "plna.cmd.session.pc.start"},
+      {"session.pc.stop", "plna.cmd.session.pc.stop"},
+  };
   static const std::unordered_map<std::string, std::string> kEmpty;
   if (broker == "iotd") return kIotd;
   if (broker == "gpiod") return kGpiod;
+  if (broker == "datad") return kDatad;
   return kEmpty;
 }
 
