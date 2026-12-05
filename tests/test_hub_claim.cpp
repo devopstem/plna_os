@@ -7,6 +7,7 @@
 #include "hub_claim.hpp"
 #include "oobe.hpp"
 #include "plna/harden/owner_pin.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -18,9 +19,8 @@ static void Require(bool ok, const char* msg) {
 }
 
 int main() {
-  const fs::path root =
-      fs::temp_directory_path() / ("plna-hub-claim-" + std::to_string(::getpid()));
-  fs::remove_all(root);
+  plna::test::PrivateTmpDir tmpdir("plna-hub-claim");
+  const fs::path root = tmpdir.path;
   fs::create_directories(root / "plna");
   fs::create_directories(root / "data" / "system");
 
@@ -121,8 +121,6 @@ int main() {
             err.c_str());
     Require(plna::shell::ClearPreferredWifi(root.string(), &err), err.c_str());
   }
-
-  fs::remove_all(root);
   std::cout << "test_hub_claim OK\n";
   return 0;
 }

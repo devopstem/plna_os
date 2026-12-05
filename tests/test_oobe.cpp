@@ -9,6 +9,7 @@
 
 #include "plna/catalog/enroll.hpp"
 #include "plna/crypto/ed25519.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -45,8 +46,8 @@ int main() {
     return 77;
   }
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-oobe-test";
-  fs::remove_all(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-oobe");
+  const fs::path tmp = tmpdir.path;
   const fs::path root = tmp / "sys";
   fs::create_directories(root);
 
@@ -141,7 +142,6 @@ int main() {
   Require(!fs::exists(root2 / "data" / "system" / "enroll.json"),
           "no enroll on deny");
 
-  fs::remove_all(tmp);
   std::cout << "test_oobe OK\n";
   return 0;
 }

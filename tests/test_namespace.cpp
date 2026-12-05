@@ -14,8 +14,11 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iostream>
 #include <string>
+
+#include "test_tmpdir.hpp"
 
 namespace {
 
@@ -182,8 +185,8 @@ int main() {
     return 1;
   }
 
-  const std::string sock =
-      "/tmp/plna-ns-" + std::to_string(::getpid()) + ".sock";
+  plna::test::PrivateTmpDir nsdir("plna-ns");
+  const std::string sock = (nsdir.path / "ns.sock").string();
   const int lfd = ListenUnix(sock);
   if (lfd < 0) {
     std::perror("listen unix");

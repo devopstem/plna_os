@@ -236,7 +236,7 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
     fs::remove(pub, ec);
     const int fd =
         ::open(pub.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-               0644);
+               0600);
     if (fd < 0) {
       ScrubKeyBytes(&kp.private_key);
       ScrubKeyBytes(&kp.public_key);

@@ -1,3 +1,6 @@
+# Private mkdtemp helper (tests/test_tmpdir.hpp)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR})
+
 add_executable(test_crypto test_crypto.cpp)
 target_link_libraries(test_crypto PRIVATE plna_crypto)
 add_test(NAME test_crypto COMMAND test_crypto)

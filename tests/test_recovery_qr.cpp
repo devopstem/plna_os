@@ -7,6 +7,7 @@
 #include "hub_claim.hpp"
 #include "recovery_qr.hpp"
 #include "plna/harden/owner_pin.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -22,9 +23,8 @@ int main() {
   assert(dark > 20);
 
   // Claim → mint → QR encodes that secret → RecoverOwnerPin consumes it.
-  const fs::path root =
-      fs::temp_directory_path() / ("plna-rec-qr-" + std::to_string(::getpid()));
-  fs::remove_all(root);
+  plna::test::PrivateTmpDir tmpdir("plna-rec-qr");
+  const fs::path root = tmpdir.path;
   fs::create_directories(root / "plna");
   fs::create_directories(root / "data" / "system");
   {
@@ -45,8 +45,6 @@ int main() {
              .ok);
   assert(plna::harden::CheckOwnerPin(root.string(), "Secure8!").ok);
   assert(!plna::harden::RecoverySecretConfigured(root.string()));
-
-  fs::remove_all(root);
   std::cout << "test_recovery_qr OK\n";
   return 0;
 }

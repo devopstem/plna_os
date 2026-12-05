@@ -841,7 +841,7 @@ void Paint(State& st) {
         } else {
           cairo_set_source_rgb(cr, 1.0, 0.45, 0.4);
           cairo_set_font_size(cr, 14);
-          const char* fail = ru ? "QR encode failed" : "QR encode failed";
+          const char* fail = "QR encode failed";
           cairo_text_extents_t fe{};
           cairo_text_extents(cr, fail, &fe);
           cairo_move_to(cr, L.cx - fe.width / 2.0 - fe.x_bearing, 280);

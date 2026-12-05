@@ -496,8 +496,14 @@ void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
   if (SSL_set_ex_data(session->ssl, HubTlsTrustIdx(), trust) != 1) {
     throw std::runtime_error("DENIED: hub tls verify failed");
   }
-  if (!ep.connect_is_ipv4 && !ep.host_header.empty()) {
-    SSL_set_tlsext_host_name(session->ssl, ep.host_header.c_str());
+  if (!ep.host_header.empty()) {
+    if (!ep.connect_is_ipv4) {
+      SSL_set_tlsext_host_name(session->ssl, ep.host_header.c_str());
+    }
+    // Enable OpenSSL hostname/IP verification (pin/exact-cert still enforced).
+    if (SSL_set1_host(session->ssl, ep.host_header.c_str()) != 1) {
+      throw std::runtime_error("DENIED: hub tls verify failed");
+    }
   }
   if (SSL_connect(session->ssl) != 1) {
     throw std::runtime_error("DENIED: hub tls verify failed");

@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "setup.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -16,9 +17,8 @@ static void Require(bool ok, const char* msg) {
 }
 
 int main() {
-  const fs::path root =
-      fs::temp_directory_path() / ("plna-setup-" + std::to_string(::getpid()));
-  fs::remove_all(root);
+  plna::test::PrivateTmpDir tmpdir("plna-setup");
+  const fs::path root = tmpdir.path;
   fs::create_directories(root / "plna" / "themes");
   fs::create_directories(root / "data" / "system");
   {
@@ -49,8 +49,6 @@ int main() {
   p.theme = "graphite";
   p.brightness = 5;
   Require(!plna::shell::SaveUiPrefs(root.string(), p, &err), "dim deny");
-
-  fs::remove_all(root);
   std::cout << "test_setup_prefs OK\n";
   return 0;
 }

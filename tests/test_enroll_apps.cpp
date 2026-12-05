@@ -11,6 +11,7 @@
 #include "plna/catalog/enroll_apps.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -43,8 +44,8 @@ int main() {
     return 77;
   }
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-enroll-apps-test";
-  fs::remove_all(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-enroll-apps");
+  const fs::path tmp = tmpdir.path;
   fs::create_directories(tmp / "content" / "app");
   {
     std::ofstream(tmp / "content" / "app" / "hello.txt") << "hi\n";
@@ -159,7 +160,6 @@ int main() {
     Require(Run(cmd.str()) != 0, "bad sha256 must deny");
   }
 
-  fs::remove_all(tmp);
   std::cout << "test_enroll_apps OK\n";
   return 0;
 }

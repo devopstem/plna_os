@@ -8,6 +8,7 @@
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/catalog/intents.hpp"
 #include "plna/crypto/ed25519.hpp"
+#include "test_tmpdir.hpp"
 
 int main() {
   assert(plna::catalog::DeviceRoleKnown("club.room"));
@@ -99,8 +100,8 @@ int main() {
 
   {
     namespace fs = std::filesystem;
-    const fs::path tmp = fs::temp_directory_path() / "plna-enroll-reverify";
-    fs::remove_all(tmp);
+    plna::test::PrivateTmpDir tmpdir("plna-enroll-reverify");
+    const fs::path tmp = tmpdir.path;
     const fs::path cell = tmp / "data" / "system";
     fs::create_directories(cell);
     nlohmann::json persisted = draft;
@@ -119,7 +120,6 @@ int main() {
     assert(bind.present && bind.scope == "vip-12");
     fs::remove(cell / "enroll.hub.pub");
     assert(!plna::catalog::VerifyPersistedEnroll(tmp, 1'900'000'000, &bind).ok);
-    fs::remove_all(tmp);
   }
 
   draft["scope"] = "tampered";

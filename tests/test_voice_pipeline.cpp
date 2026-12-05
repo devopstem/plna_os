@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "plna/voice/offline_pipeline.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -28,13 +29,15 @@ int main() {
   assert(j.contains("command"));
   assert(j["command"] == "plna.cmd.iot.hvac.set");
 
-  const auto missing = plna::voice::ResolveModelPaths("/tmp/plna-voice-missing");
+  const fs::path missing_root =
+      fs::current_path() / "plna-voice-missing-no-such";
+  const auto missing =
+      plna::voice::ResolveModelPaths(missing_root.string());
   const auto p0 = plna::voice::ProbeModels(missing);
   assert(!p0.asr && !p0.llm && !p0.tts);
 
-  const fs::path tmp =
-      fs::temp_directory_path() / "plna-voice-probe-test";
-  fs::remove_all(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-voice-probe");
+  const fs::path tmp = tmpdir.path;
   fs::create_directories(tmp / "plna" / "voice" / "asr");
   fs::create_directories(tmp / "plna" / "voice" / "llm");
   fs::create_directories(tmp / "plna" / "voice" / "tts" / "voices");
@@ -49,7 +52,6 @@ int main() {
   const auto p1 = plna::voice::ProbeModels(paths);
   assert(p1.asr && p1.llm && p1.tts);
   assert(!paths.tts_json.empty());
-  fs::remove_all(tmp);
 
   std::cout << "test_voice_pipeline OK\n";
   return 0;
