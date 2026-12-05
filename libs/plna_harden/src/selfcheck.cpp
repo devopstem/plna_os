@@ -35,7 +35,9 @@ CheckItem Item(std::string id, bool ok, std::string detail) {
 
 bool FileNonEmpty(const fs::path& p) {
   std::error_code ec;
-  return fs::is_regular_file(p, ec) && !ec && fs::file_size(p, ec) > 0 && !ec;
+  if (!fs::is_regular_file(p, ec) || ec) return false;
+  const auto sz = fs::file_size(p, ec);
+  return !ec && sz > 0;
 }
 
 std::string TrimCopy(std::string s) {
@@ -150,7 +152,9 @@ bool PublisherKeyPresent(const fs::path& pubs) {
   for (const auto& e :
        fs::directory_iterator(pubs, fs::directory_options::skip_permission_denied)) {
     if (e.path().extension() != ".pub") continue;
-    if (e.is_regular_file(ec) && !ec && e.file_size(ec) > 0 && !ec) return true;
+    if (!e.is_regular_file(ec) || ec) continue;
+    const auto sz = e.file_size(ec);
+    if (!ec && sz > 0) return true;
   }
   return false;
 }

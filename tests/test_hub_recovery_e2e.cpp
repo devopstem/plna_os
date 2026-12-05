@@ -9,13 +9,13 @@
 #include "hub_claim.hpp"
 #include "recovery_qr.hpp"
 #include "plna/harden/owner_pin.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
 int main() {
-  const fs::path root =
-      fs::temp_directory_path() / ("plna-hub-rec-e2e-" + std::to_string(::getpid()));
-  fs::remove_all(root);
+  plna::test::PrivateTmpDir tmpdir("plna-hub-rec-e2e");
+  const fs::path root = tmpdir.path;
   fs::create_directories(root / "plna");
   fs::create_directories(root / "data" / "system");
   {
@@ -62,8 +62,6 @@ int main() {
   // Second use of same code must fail closed.
   assert(!plna::harden::RecoverOwnerPin(root.string(), normalized, "Other9!")
               .ok);
-
-  fs::remove_all(root);
   std::cout << "test_hub_recovery_e2e OK\n";
   return 0;
 }

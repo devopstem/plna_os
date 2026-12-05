@@ -16,6 +16,7 @@
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -63,8 +64,8 @@ int main() {
               .has_value(),
           "capability map http_get_hub");
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-netd-hub-test";
-  fs::remove_all(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-netd-hub");
+  const fs::path tmp = tmpdir.path;
   const fs::path root = tmp / "sys";
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "data" / "system");
@@ -192,7 +193,6 @@ int main() {
   ::kill(pid, SIGKILL);
   int st = 0;
   ::waitpid(pid, &st, 0);
-  fs::remove_all(tmp);
   std::cout << "test_netd_hub OK\n";
   return 0;
 }

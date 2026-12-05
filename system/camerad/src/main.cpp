@@ -63,8 +63,11 @@ bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
   }
   std::error_code ec;
   const fs::path canon_root = fs::weakly_canonical(root, ec);
-  if (ec || canon_root.empty() || !canon_root.is_absolute() ||
-      !fs::is_directory(canon_root, ec) || ec) {
+  if (ec || canon_root.empty() || !canon_root.is_absolute()) {
+    error = "DENIED: sysroot";
+    return false;
+  }
+  if (!fs::is_directory(canon_root, ec) || ec) {
     error = "DENIED: sysroot";
     return false;
   }

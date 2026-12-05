@@ -7,6 +7,7 @@
 #include "plna/catalog/commands.hpp"
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/capability.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -64,10 +65,8 @@ int main() {
          plna::datad::kSessionTtlMaxSec);
   assert(plna::datad::ClampSessionTtl(120) == 120);
 
-  const fs::path tmp =
-      fs::temp_directory_path() / "plna-test-session-pc";
-  fs::remove_all(tmp);
-  fs::create_directories(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-test-session-pc");
+  const fs::path tmp = tmpdir.path;
 
   plna::datad::SessionStore store(tmp);
   const std::int64_t t0 = 1'700'000'000;
@@ -149,8 +148,6 @@ int main() {
     assert(again.body["active"] == true);
     assert(again.body["scope"] == "vip-99");
   }
-
-  fs::remove_all(tmp);
   std::cout << "test_session_pc ok\n";
   return 0;
 }

@@ -13,6 +13,7 @@
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -54,7 +55,9 @@ static int Run(const std::vector<std::string>& argv) {
 
 static bool FileNonEmpty(const fs::path& p) {
   std::error_code ec;
-  return fs::is_regular_file(p, ec) && !ec && fs::file_size(p, ec) > 32 && !ec;
+  if (!fs::is_regular_file(p, ec) || ec) return false;
+  const auto sz = fs::file_size(p, ec);
+  return !ec && sz > 32;
 }
 
 // python3 qrcode, else ImageMagick convert + qrencode. 77 if neither works.
@@ -133,8 +136,8 @@ int main() {
       plna::ipc::RequiredPermission("plna.service.camerad/v1", "capture_still");
   Require(still && *still == "plna.permission.CAMERA", "capture_still stays CAMERA");
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-camerad-qr-test";
-  fs::remove_all(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-camerad-qr");
+  const fs::path tmp = tmpdir.path;
   const fs::path root = tmp / "sys";
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "data" / "system" / "qr");
@@ -143,8 +146,7 @@ int main() {
   const fs::path qr = root / "data" / "system" / "oobe_qr.png";
   const int gen = GenerateQr(qr);
   if (gen == 77) {
-    fs::remove_all(tmp);
-    return 77;
+      return 77;
   }
   Require(gen == 0, "generate qr");
 
@@ -231,8 +233,7 @@ int main() {
   if (!decoded.ok && Err(decoded).find("zbar unavailable") != std::string::npos) {
     std::cerr << "SKIP: zbar unavailable at compile time\n";
     CleanupChild();
-    fs::remove_all(tmp);
-    return 77;
+      return 77;
   }
   Require(decoded.ok, "b64 decode: " + Err(decoded));
   Require(HasText(decoded.body, "plna-test-qr"), "b64 text");
@@ -275,7 +276,6 @@ int main() {
   }
 
   CleanupChild();
-  fs::remove_all(tmp);
   std::cout << "test_camerad_qr OK\n";
   return 0;
 }

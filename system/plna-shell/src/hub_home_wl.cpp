@@ -1,6 +1,7 @@
 #include "hub_home_wl.hpp"
 
 #include "hub_oobe_wl.hpp"
+#include "scancode_text.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -30,45 +31,7 @@ bool Hit(double x, double y, double bx, double by, double w, double h) {
 
 bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift,
                    size_t max_len) {
-  if (!field || field->size() >= max_len) return false;
-  char ch = 0;
-  if (linux_code >= 2 && linux_code <= 10) {
-    const char* dig = shift ? "!@#$%^&*(" : "123456789";
-    ch = dig[linux_code - 2];
-  } else if (linux_code == 11) {
-    ch = shift ? ')' : '0';
-  } else if (linux_code >= 16 && linux_code <= 25) {
-    const char* row = "qwertyuiop";
-    ch = row[linux_code - 16];
-    if (shift) ch = static_cast<char>(ch - 'a' + 'A');
-  } else if (linux_code >= 30 && linux_code <= 38) {
-    const char* row = "asdfghjkl";
-    ch = row[linux_code - 30];
-    if (shift) ch = static_cast<char>(ch - 'a' + 'A');
-  } else if (linux_code >= 44 && linux_code <= 50) {
-    const char* row = "zxcvbnm";
-    ch = row[linux_code - 44];
-    if (shift) ch = static_cast<char>(ch - 'a' + 'A');
-  } else if (linux_code == 12) {
-    ch = shift ? '_' : '-';
-  } else if (linux_code == 13) {
-    ch = shift ? '+' : '=';
-  } else if (linux_code == 39) {
-    ch = shift ? ':' : ';';
-  } else if (linux_code == 40) {
-    ch = shift ? '"' : '\'';
-  } else if (linux_code == 51) {
-    ch = shift ? '<' : ',';
-  } else if (linux_code == 52) {
-    ch = shift ? '>' : '.';
-  } else if (linux_code == 53) {
-    ch = shift ? '?' : '/';
-  } else if (linux_code == 57) {
-    ch = ' ';
-  }
-  if (!ch) return false;
-  *field += ch;
-  return true;
+  return AppendUsQwerty(field, linux_code, shift, max_len);
 }
 
 std::string* ActiveRecoveryField(HubHomeUi* ui) {
@@ -269,8 +232,6 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
   const bool ru = ui->lang == "ru";
 
   if (ui->locked || ui->panel == HubHomePanel::Lock) {
-    const double field_w = 320;
-    const double field_x = L.cx - field_w / 2.0;
     if (Hit(x, y, L.cx - 80, L.lock_btn_y, 160, 44)) {
       if (ui->recovery_mode) return AdvanceRecovery(ui, root);
       return TryUnlock(ui, root);
@@ -286,10 +247,7 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
       ui->lock_error.clear();
       return true;
     }
-    if (Hit(x, y, field_x, L.lock_field_y, field_w, 44)) {
-      return true;
-    }
-    return true;  // swallow clicks while locked
+    return true;  // swallow clicks while locked (incl. PIN field focus)
   }
 
   if (ui->panel != HubHomePanel::None) {

@@ -9,6 +9,7 @@
 
 #include "plna/sandbox/mount.hpp"
 #include "plna/sandbox/namespace.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -48,7 +49,8 @@ int Child() {
     return 2;
   }
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-mount-policy-test";
+  plna::test::PrivateTmpDir tmpdir("plna-mount-policy");
+  const fs::path tmp = tmpdir.path;
   const fs::path root = tmp / "root";
   const fs::path pkg = root / "apps" / "demo";
   const fs::path data = root / "data" / "apps" / "demo";
@@ -80,7 +82,7 @@ int Child() {
     std::ifstream in("/proc/self/mountinfo");
     std::string line;
     while (std::getline(in, line)) {
-      if (line.find("plna-mount-policy-test") != std::string::npos) {
+      if (line.find("plna-mount-policy") != std::string::npos) {
         std::cerr << "  " << line << "\n";
       }
     }
@@ -99,10 +101,8 @@ int main() {
     return 1;
   }
   if (pid == 0) {
-    const int rc = Child();
-    std::error_code ec;
-    fs::remove_all(fs::temp_directory_path() / "plna-mount-policy-test", ec);
-    _exit(rc);
+    // Child() RAII cleans its private tmp before return; then _exit.
+    _exit(Child());
   }
   int st = 0;
   if (::waitpid(pid, &st, 0) < 0) {

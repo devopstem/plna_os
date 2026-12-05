@@ -10,6 +10,7 @@
 #include "plna/catalog/enroll.hpp"
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -43,10 +44,8 @@ int main() {
     return 77;
   }
 
-  const fs::path tmp =
-      fs::temp_directory_path() / "plna-enroll-cli-test";
-  fs::remove_all(tmp);
-  fs::create_directories(tmp);
+  plna::test::PrivateTmpDir tmpdir("plna-enroll-cli");
+  const fs::path tmp = tmpdir.path;
 
   auto kp = plna::crypto::GenerateEd25519KeyPair();
   const auto priv = tmp / "hub.priv";
@@ -136,8 +135,6 @@ int main() {
         << " --pub " << pub.string() << " >/dev/null 2>&1";
     Require(Run(cmd.str()) != 0, "tamper must deny");
   }
-
-  fs::remove_all(tmp);
   std::cout << "test_enroll_cli OK\n";
   return 0;
 }

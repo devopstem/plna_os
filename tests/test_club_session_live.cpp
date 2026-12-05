@@ -5,6 +5,7 @@
 
 #include "session_store.hpp"
 #include "plna/ipc/capability.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
@@ -23,9 +24,8 @@ int main() {
   assert(need_exec && *need_exec == "plna.permission.DATA_WRITE");
   assert(*need_start != *need_exec);
 
-  const fs::path tmp = fs::temp_directory_path() / "plna-club-session-live";
-  fs::remove_all(tmp);
-  plna::datad::SessionStore store(tmp);
+  plna::test::PrivateTmpDir tmp("plna-club-session-live");
+  plna::datad::SessionStore store(tmp.path);
   const std::int64_t t0 = 1'700'000'000;
   auto st = store.Start("vip-12", "pc-1", 120, t0);
   assert(st.ok && st.body.value("active", false));
@@ -33,8 +33,6 @@ int main() {
   assert(gt.ok && gt.body.value("active", false));
   auto sp = store.Stop("vip-12", "pc-1", t0 + 2);
   assert(sp.ok && !sp.body.value("active", true));
-  fs::remove_all(tmp);
-
   std::cout << "test_club_session_live OK\n";
   return 0;
 }
