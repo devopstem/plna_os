@@ -44,6 +44,9 @@ std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root);
 bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
                           std::string* error);
 
+// Clear preferred/active SSID (Offline mode after a prior tap).
+bool ClearPreferredWifi(const std::string& root, std::string* error);
+
 // Record stub connect into wifi_profiles.json (netd-compatible shape).
 bool StubConnectWifi(const std::string& root, const std::string& ssid,
                      std::string* error);

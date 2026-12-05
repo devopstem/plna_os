@@ -39,6 +39,11 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
 EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
                                     std::string_view scope);
 
+// Fail closed: enroll must be present and caps must include
+// session.room.<scope> or session.<scope>. Empty caps / !present → DENIED.
+EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind,
+                                         std::string_view scope);
+
 // Re-verify Ed25519 using data/system/enroll.hub.pub + persisted sig.
 // Missing hub pub while enrolled with sig → DENIED.
 EnrollValidation VerifyPersistedEnroll(const std::filesystem::path& sysroot,

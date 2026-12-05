@@ -92,9 +92,10 @@ int main() {
   {
     std::ifstream in(sys / "data" / "system" / "enroll.json");
     auto j = nlohmann::json::parse(in);
-    Require(j.contains("caps") && j["caps"].is_array() && !j["caps"].empty(),
-            "default iot.room cap");
-    Require(j["caps"][0] == "iot.room.vip-12", "cap value");
+    Require(j.contains("caps") && j["caps"].is_array() && j["caps"].size() >= 2,
+            "default iot+session caps");
+    Require(j["caps"][0] == "iot.room.vip-12", "iot cap");
+    Require(j["caps"][1] == "session.room.vip-12", "session cap");
     Require(j.contains("enrolled_at"), "enrolled_at local");
     Require(j.contains("hub") && j["hub"].is_object(), "hub object");
     Require(j["hub"].value("ipv4", "") == "192.168.1.10", "hub ipv4");

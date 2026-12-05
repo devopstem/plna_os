@@ -1,5 +1,6 @@
 #include <sys/socket.h>
 
+#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -8,6 +9,9 @@
 #include <vector>
 
 #include "db_store.hpp"
+#include "session_store.hpp"
+#include "plna/catalog/commands.hpp"
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/protocol.hpp"
@@ -25,20 +29,130 @@ void Usage() {
             << "  datad serve --root <sysroot>\n";
 }
 
+std::int64_t NowUnix() {
+  return std::chrono::duration_cast<std::chrono::seconds>(
+             std::chrono::system_clock::now().time_since_epoch())
+      .count();
+}
+
+bool IsSessionMethod(std::string_view method) {
+  return method == "session.pc.get" || method == "session.pc.start" ||
+         method == "session.pc.stop" || method.rfind("plna.cmd.session.pc.", 0) == 0;
+}
+
+plna::ipc::Response HandleSession(plna::datad::SessionStore& sessions,
+                                  const plna::ipc::BackendRequest& req,
+                                  const fs::path& root) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+
+  const auto now = NowUnix();
+  plna::catalog::EnrollBind bind;
+  auto bl = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
+  if (!bl.ok) {
+    resp.ok = false;
+    resp.error = bl.error;
+    return resp;
+  }
+
+  // Fail closed without enroll (unlike generic SQL). PLNA_DEMO=1 lab only.
+  if (!bind.present) {
+    const char* demo = std::getenv("PLNA_DEMO");
+    if (!(demo && demo[0] == '1' && demo[1] == '\0')) {
+      resp.ok = false;
+      resp.error = "DENIED: enroll missing";
+      return resp;
+    }
+  }
+
+  std::string scope;
+  auto sc = plna::catalog::EnforceEnrollScope(
+      bind, req.body.value("scope", ""), now, &scope);
+  if (!sc.ok) {
+    resp.ok = false;
+    resp.error = sc.error;
+    return resp;
+  }
+
+  // Demo unenrolled path skips cap; enrolled always needs session.* cap.
+  if (bind.present) {
+    auto cap = plna::catalog::EnforceEnrollSessionCap(bind, scope);
+    if (!cap.ok) {
+      resp.ok = false;
+      resp.error = cap.error;
+      return resp;
+    }
+  }
+
+  // Resolve from method only — never let body command escalate DATA_READ→WRITE.
+  const std::string body_cmd =
+      req.body.value("command", req.body.value("cmd", ""));
+  const auto resolved =
+      plna::catalog::ResolveCommandId("datad", req.method, /*body_command=*/"");
+  if (!resolved) {
+    resp.ok = false;
+    resp.error = "DENIED: unknown or non-catalog session command";
+    return resp;
+  }
+  if (!body_cmd.empty() && body_cmd != *resolved) {
+    resp.ok = false;
+    resp.error = "DENIED: body command must match method";
+    return resp;
+  }
+
+  const std::string seat_id = req.body.value("seat_id", "");
+  std::int64_t ttl_sec = plna::datad::kSessionTtlDefaultSec;
+  if (req.body.contains("ttl_sec") && req.body["ttl_sec"].is_number_integer()) {
+    ttl_sec = req.body["ttl_sec"].get<std::int64_t>();
+  }
+
+  plna::datad::SessionResult sr;
+  if (*resolved == "plna.cmd.session.pc.get") {
+    sr = sessions.Get(scope, seat_id, now);
+  } else if (*resolved == "plna.cmd.session.pc.start") {
+    sr = sessions.Start(scope, seat_id, ttl_sec, now);
+  } else if (*resolved == "plna.cmd.session.pc.stop") {
+    sr = sessions.Stop(scope, seat_id, now);
+  } else {
+    resp.ok = false;
+    resp.error = "DENIED: unhandled session command";
+    return resp;
+  }
+
+  if (!sr.ok) {
+    resp.ok = false;
+    resp.error = sr.error;
+    return resp;
+  }
+  resp.ok = true;
+  resp.body = std::move(sr.body);
+  resp.body["command"] = *resolved;
+  return resp;
+}
+
 plna::ipc::Response Handle(plna::datad::DbStore& store,
-                           const plna::ipc::BackendRequest& req) {
+                           plna::datad::SessionStore& sessions,
+                           const plna::ipc::BackendRequest& req,
+                           const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
+    if (IsSessionMethod(req.method)) {
+      return HandleSession(sessions, req, root);
+    }
+
     const auto params = req.body.value("params", nlohmann::json::object());
     if (req.method == "ensure_schema") {
-      resp.body = store.EnsureSchema(req.package, req.body.at("sql").get<std::string>());
+      resp.body =
+          store.EnsureSchema(req.package, req.body.at("sql").get<std::string>());
       resp.ok = true;
     } else if (req.method == "exec") {
-      resp.body = store.Exec(req.package, req.body.at("sql").get<std::string>(), params);
+      resp.body = store.Exec(req.package, req.body.at("sql").get<std::string>(),
+                             params);
       resp.ok = true;
     } else if (req.method == "query") {
-      resp.body = store.Query(req.package, req.body.at("sql").get<std::string>(), params);
+      resp.body = store.Query(req.package, req.body.at("sql").get<std::string>(),
+                              params);
       resp.ok = true;
     } else {
       resp.ok = false;
@@ -62,6 +176,7 @@ int CmdServe(const std::vector<std::string>& args) {
   fs::create_directories(root / "run" / "plna-ipc");
 
   plna::datad::DbStore store(db_root);
+  plna::datad::SessionStore sessions(root / "data" / "system" / "sessions");
   const auto sock = (root / "run" / "plna-ipc" / "datad.sock").string();
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -73,6 +188,8 @@ int CmdServe(const std::vector<std::string>& args) {
   std::signal(SIGTERM, OnSignal);
   std::cout << "datad: listening on " << sock << std::endl;
   std::cout << "datad: db root " << db_root << std::endl;
+  std::cout << "datad: sessions "
+            << (root / "data" / "system" / "sessions") << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
@@ -90,12 +207,12 @@ int CmdServe(const std::vector<std::string>& args) {
       auto req = plna::ipc::ParseBackendRequest(raw);
       const std::string secret = plna::ipc::DefaultIpcSecret();
       if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
-                                              req.gateway, secret)) {
+                                          req.gateway, secret)) {
         resp.ok = false;
         resp.id = req.id;
         resp.error = "DENIED: backend gateway (call via ipcd)";
       } else {
-        resp = Handle(store, req);
+        resp = Handle(store, sessions, req, root);
       }
     } catch (const std::exception& ex) {
       resp.ok = false;
@@ -110,7 +227,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {

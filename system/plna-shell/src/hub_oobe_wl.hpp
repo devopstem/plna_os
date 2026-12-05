@@ -16,6 +16,7 @@ enum class HubOobeStep {
   Profile,
   Password,
   Keys,
+  Recovery,  // one-time recovery code / QR after claim
   Login,
   Splash,
   Done,
@@ -45,12 +46,22 @@ struct HubOobeUi {
   bool login_error = false;
   double login_shake = 0;
   std::string field_error;  // shown under password / login field
+  std::string recovery_secret;  // plaintext once; scrub after Continue
+  int f2_streak = 0;            // F2×5 on Login → recovery entry
+  bool recovery_entry = false;  // Login: enter recovery code path
+  std::string recovery_input;
+  std::string recovery_new_pin;
+  std::string recovery_new_confirm;
+  int recovery_phase = 0;  // 0=code 1=new pin 2=confirm
   std::string status = "Select language";
   bool open = false;
   bool done = false;
   bool go_dashboard = false;
   std::chrono::steady_clock::time_point splash_until{};
 };
+
+// Group base32 for display: XXXX-XXXX-...
+std::string FormatRecoveryDisplay(std::string_view secret);
 
 struct HubOobeLayout {
   double cx = 480;

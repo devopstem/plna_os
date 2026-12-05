@@ -66,10 +66,24 @@ int main() {
     assert(!plna::catalog::EnforceEnrollIotCap(bind, "other").ok);
     bind.caps = {"net.wifi"};
     assert(!plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);
+
+    bind.caps.clear();
+    assert(!plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);  // empty
+    bind.caps = {"session.room.vip-12"};
+    assert(plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);
+    assert(!plna::catalog::EnforceEnrollSessionCap(bind, "other").ok);
+    bind.caps = {"session.vip-12"};
+    assert(plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);
+    bind.caps = {"iot.room.vip-12"};
+    assert(!plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);
+    bind.present = false;
+    bind.caps = {"session.room.vip-12"};
+    assert(!plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);
   }
 
-  assert(draft["caps"].is_array() && !draft["caps"].empty());
+  assert(draft["caps"].is_array() && draft["caps"].size() >= 2);
   assert(draft["caps"][0] == "iot.room.vip-12");
+  assert(draft["caps"][1] == "session.room.vip-12");
 
   auto kp = plna::crypto::GenerateEd25519KeyPair();
   assert(kp.public_key.size() == 32 && kp.private_key.size() == 32);

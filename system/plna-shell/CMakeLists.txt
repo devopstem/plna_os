@@ -36,6 +36,7 @@ add_executable(plna-shell
   src/hub_home_wl.cpp
   src/setup.cpp
   src/setup_wl.cpp
+  src/recovery_qr.cpp
   ${PLNA_WL_GEN}/xdg-shell-protocol.c
 )
 
@@ -54,6 +55,7 @@ target_link_libraries(plna-shell PRIVATE
   plna_crypto
   plna_harden
   plna_ipc
+  plna_qrcodegen
   wayland-client
   wayland-server
   cairo

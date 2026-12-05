@@ -1,6 +1,7 @@
 #include "hub_oobe_wl.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <string_view>
 #include <vector>
@@ -52,8 +53,13 @@ void SyncStatus(HubOobeUi* ui) {
     case HubOobeStep::Keys:
       ui->status = ru ? "Создание ключей…" : "Creating keys…";
       break;
+    case HubOobeStep::Recovery:
+      ui->status = ru ? "Сохраните код восстановления" : "Save recovery code";
+      break;
     case HubOobeStep::Login:
-      ui->status = ru ? "Вход" : "Sign in";
+      ui->status = ui->recovery_entry
+                       ? (ru ? "Восстановление" : "Recovery")
+                       : (ru ? "Вход" : "Sign in");
       break;
     case HubOobeStep::Splash:
       ui->status = ru ? "Добро пожаловать" : "Welcome";
@@ -68,7 +74,14 @@ std::string* ActiveField(HubOobeUi* ui) {
   if (ui->step == HubOobeStep::Password) {
     return ui->password_first ? &ui->password : &ui->password_confirm;
   }
-  if (ui->step == HubOobeStep::Login) return &ui->login_password;
+  if (ui->step == HubOobeStep::Login) {
+    if (ui->recovery_entry) {
+      if (ui->recovery_phase == 0) return &ui->recovery_input;
+      if (ui->recovery_phase == 1) return &ui->recovery_new_pin;
+      return &ui->recovery_new_confirm;
+    }
+    return &ui->login_password;
+  }
   return nullptr;
 }
 
@@ -144,9 +157,11 @@ bool FinishKeys(HubOobeUi* ui, const std::string& root) {
   in.owner_pin = ui->password;
   in.wifi_ssid = ui->wifi_ssid;
   std::string err;
-  if (!CompleteHubClaim(root, in, &err)) {
+  std::string recovery;
+  if (!CompleteHubClaim(root, in, &err, &recovery)) {
     Scrub(&ui->password);
     Scrub(&ui->password_confirm);
+    Scrub(&recovery);
     ui->field_error = err;
     ui->status = err;
     ui->step = HubOobeStep::Password;
@@ -158,7 +173,9 @@ bool FinishKeys(HubOobeUi* ui, const std::string& root) {
   Scrub(&ui->password_confirm);
   ui->login_password.clear();
   ui->field_error.clear();
-  ui->step = HubOobeStep::Login;
+  Scrub(&ui->recovery_secret);
+  ui->recovery_secret = std::move(recovery);
+  ui->step = HubOobeStep::Recovery;
   SyncStatus(ui);
   return true;
 }
@@ -170,7 +187,12 @@ bool LetterUpper(HubOobeUi* ui, bool shift_mod) {
 
 bool AppendKey(std::string* field, HubOobeUi* ui, uint32_t linux_code,
                bool shift) {
-  if (!field || field->size() >= kHubPasswordMax) return false;
+  size_t lim = kHubPasswordMax;
+  if (ui && ui->step == HubOobeStep::Login && ui->recovery_entry &&
+      ui->recovery_phase == 0) {
+    lim = 40;
+  }
+  if (!field || field->size() >= lim) return false;
   char ch = 0;
   const bool up = LetterUpper(ui, shift);
   if (linux_code >= 2 && linux_code <= 10) {
@@ -328,6 +350,16 @@ bool HitOsk(HubOobeUi* ui, const HubOobeLayout& L, double x, double y) {
 
 }
 
+std::string FormatRecoveryDisplay(std::string_view secret) {
+  std::string out;
+  out.reserve(secret.size() + secret.size() / 4 + 1);
+  for (size_t i = 0; i < secret.size(); ++i) {
+    if (i && (i % 4) == 0) out.push_back('-');
+    out.push_back(secret[i]);
+  }
+  return out;
+}
+
 HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
   HubOobeLayout L;
   if (width < 640) width = 960;
@@ -365,6 +397,14 @@ HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
     return L;
   }
 
+  if (step == HubOobeStep::Recovery) {
+    L.title_y = 160;
+    PlaceNav(&L, 420);
+    L.next_x = L.cx - L.next_w / 2.0;
+    L.back_x = L.next_x;  // unused — no back after claim
+    return L;
+  }
+
   double nav_y = 400;
   if (step == HubOobeStep::Network) {
     nav_y = L.scroll_y + L.scroll_h + 16;
@@ -391,6 +431,7 @@ int HubOobeStepIndex(HubOobeStep s) {
       return 2;
     case HubOobeStep::Password:
     case HubOobeStep::Keys:
+    case HubOobeStep::Recovery:
       return 3;
     case HubOobeStep::Login:
     case HubOobeStep::Splash:
@@ -414,8 +455,11 @@ const char* HubOobeTitle(const HubOobeUi& ui) {
                               : (ru ? "Подтвердите пароль" : "Confirm password");
     case HubOobeStep::Keys:
       return ru ? "Ключи безопасности" : "Security keys";
+    case HubOobeStep::Recovery:
+      return ru ? "Код восстановления" : "Recovery code";
     case HubOobeStep::Login:
-      return ru ? "Вход" : "Sign in";
+      return ui.recovery_entry ? (ru ? "Восстановление" : "Account recovery")
+                              : (ru ? "Вход" : "Sign in");
     case HubOobeStep::Splash:
       return ru ? "Добро пожаловать в PLNA OS" : "Welcome to PLNA OS";
     case HubOobeStep::Done:
@@ -447,7 +491,13 @@ void HubOobeUiInit(HubOobeUi* ui, const std::string& root) {
 bool HubOobeUiAppendChar(HubOobeUi* ui, char ch) {
   if (!ui || !ch) return false;
   std::string* field = ActiveField(ui);
-  if (!field || field->size() >= kHubPasswordMax) return false;
+  if (!field) return false;
+  const size_t lim =
+      (ui->step == HubOobeStep::Login && ui->recovery_entry &&
+       ui->recovery_phase == 0)
+          ? 40
+          : kHubPasswordMax;
+  if (field->size() >= lim) return false;
   *field += ch;
   if (ui->osk_shift && ch != ' ') ui->osk_shift = false;
   ui->field_error.clear();
@@ -523,6 +573,8 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
     if (Hit(x, y, L.offline_x, L.offline_y, L.offline_w, L.offline_h)) {
       ui->wifi_ssid.clear();
       ui->wifi_index = -1;
+      std::string err;
+      ClearPreferredWifi(root, &err);  // drop stale preferred after prior tap
       ui->step = HubOobeStep::Profile;
       SyncStatus(ui);
       return true;
@@ -624,7 +676,100 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
     return false;
   }
 
+  if (ui->step == HubOobeStep::Recovery) {
+    if (Hit(x, y, L.next_x, L.next_y, L.next_w, L.next_h)) {
+      Scrub(&ui->recovery_secret);
+      ui->step = HubOobeStep::Login;
+      SyncStatus(ui);
+      return true;
+    }
+    return false;
+  }
+
   if (ui->step == HubOobeStep::Login) {
+    if (ui->recovery_entry) {
+      if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
+        if (auto* f = ActiveField(ui)) Scrub(f);
+        ui->field_error.clear();
+        return true;
+      }
+      if (HitOsk(ui, L, x, y)) return true;
+      if (Hit(x, y, L.next_x, L.login_btn_y, L.next_w, L.next_h)) {
+        if (ui->recovery_phase == 0) {
+          if (ui->recovery_input.size() < 16) {
+            ui->field_error =
+                ru ? "Введите код восстановления" : "Enter recovery code";
+            ui->login_shake = 1.0;
+            return true;
+          }
+          ui->recovery_phase = 1;
+          ui->field_error.clear();
+          SyncStatus(ui);
+          return true;
+        }
+        if (ui->recovery_phase == 1) {
+          const std::string why =
+              PasswordRejectReason(ui->recovery_new_pin, ru);
+          if (!why.empty()) {
+            ui->field_error = why;
+            ui->login_shake = 1.0;
+            return true;
+          }
+          ui->recovery_phase = 2;
+          Scrub(&ui->recovery_new_confirm);
+          ui->field_error.clear();
+          return true;
+        }
+        if (ui->recovery_new_pin != ui->recovery_new_confirm) {
+          ui->field_error =
+              ru ? "Пароли не совпали" : "Passwords do not match";
+          ui->login_shake = 1.0;
+          Scrub(&ui->recovery_new_confirm);
+          ui->recovery_phase = 1;
+          return true;
+        }
+        // Strip dashes/spaces from typed recovery code.
+        std::string code;
+        code.reserve(ui->recovery_input.size());
+        for (char c : ui->recovery_input) {
+          if (c == '-' || c == ' ') continue;
+          code.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        }
+        auto r = plna::harden::RecoverOwnerPin(root, code, ui->recovery_new_pin);
+        Scrub(&code);
+        if (!r.ok) {
+          ui->field_error =
+              ru ? "Код не принят" : (r.error.empty() ? "Recovery failed" : r.error);
+          ui->login_shake = 1.0;
+          Scrub(&ui->recovery_input);
+          Scrub(&ui->recovery_new_pin);
+          Scrub(&ui->recovery_new_confirm);
+          ui->recovery_phase = 0;
+          return true;
+        }
+        Scrub(&ui->recovery_input);
+        Scrub(&ui->recovery_new_pin);
+        Scrub(&ui->recovery_new_confirm);
+        ui->recovery_entry = false;
+        ui->recovery_phase = 0;
+        ui->f2_streak = 0;
+        ui->field_error.clear();
+        ui->status = ru ? "Пароль сброшен — войдите" : "PIN reset — sign in";
+        return true;
+      }
+      if (Hit(x, y, L.back_x, L.back_y, L.back_w, L.back_h)) {
+        Scrub(&ui->recovery_input);
+        Scrub(&ui->recovery_new_pin);
+        Scrub(&ui->recovery_new_confirm);
+        ui->recovery_entry = false;
+        ui->recovery_phase = 0;
+        ui->f2_streak = 0;
+        ui->field_error.clear();
+        SyncStatus(ui);
+        return true;
+      }
+      return false;
+    }
     if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
       ui->show_login = !ui->show_login;
       return true;
@@ -670,7 +815,42 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
     ui->caps_lock = !ui->caps_lock;
     return true;
   }
+  // F2×5 on Login → recovery entry (obscurity is UX only; secret is the code).
+  if (linux_code == 60 && ui->step == HubOobeStep::Login &&
+      !ui->recovery_entry) {
+    ++ui->f2_streak;
+    if (ui->f2_streak >= 5) {
+      ui->f2_streak = 0;
+      if (!plna::harden::RecoverySecretConfigured(root)) {
+        ui->field_error =
+            ui->lang == "ru" ? "Recovery не настроен" : "Recovery not configured";
+        ui->login_shake = 1.0;
+        return true;
+      }
+      ui->recovery_entry = true;
+      ui->recovery_phase = 0;
+      Scrub(&ui->login_password);
+      Scrub(&ui->recovery_input);
+      Scrub(&ui->recovery_new_pin);
+      Scrub(&ui->recovery_new_confirm);
+      ui->field_error.clear();
+      SyncStatus(ui);
+    }
+    return true;
+  }
+  if (linux_code != 60) ui->f2_streak = 0;
+
   if (linux_code == 1) {  // Esc → Back
+    if (ui->step == HubOobeStep::Login && ui->recovery_entry) {
+      Scrub(&ui->recovery_input);
+      Scrub(&ui->recovery_new_pin);
+      Scrub(&ui->recovery_new_confirm);
+      ui->recovery_entry = false;
+      ui->recovery_phase = 0;
+      SyncStatus(ui);
+      return true;
+    }
+    if (ui->step == HubOobeStep::Recovery) return true;  // no back after claim
     return GoBack(ui, root);
   }
   if (linux_code == 28) {  // Enter
@@ -680,8 +860,8 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
       SyncStatus(ui);
       return true;
     }
-    if (ui->step == HubOobeStep::Password || ui->step == HubOobeStep::Login) {
-      // Use a wide synthetic width; click path rebuilds layout from width+step.
+    if (ui->step == HubOobeStep::Recovery || ui->step == HubOobeStep::Password ||
+        ui->step == HubOobeStep::Login) {
       const HubOobeLayout L = HubOobeMakeLayout(960, ui->step);
       return HubOobeUiClick(ui, root, L.next_x + 1, L.next_y + 1, 960);
     }
@@ -696,7 +876,9 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
       return true;
     }
     if (ui->step == HubOobeStep::Login) {
-      if (!ui->login_password.empty()) ui->login_password.pop_back();
+      if (auto* f = ActiveField(ui)) {
+        if (!f->empty()) f->pop_back();
+      }
       ui->login_error = false;
       ui->field_error.clear();
       return true;
@@ -708,7 +890,9 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
     if (AppendKey(f, ui, linux_code, shift)) return true;
   }
   if (ui->step == HubOobeStep::Login) {
-    if (AppendKey(&ui->login_password, ui, linux_code, shift)) return true;
+    if (auto* f = ActiveField(ui)) {
+      if (AppendKey(f, ui, linux_code, shift)) return true;
+    }
   }
   (void)root;
   return false;

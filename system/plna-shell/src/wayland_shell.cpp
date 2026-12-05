@@ -29,6 +29,7 @@
 #include "oobe.hpp"
 #include "oobe_wl.hpp"
 #include "hub_claim.hpp"
+#include "recovery_qr.hpp"
 #include "hub_oobe_wl.hpp"
 #include "hub_home_wl.hpp"
 #include "setup.hpp"
@@ -525,7 +526,9 @@ void DrawHubHome(cairo_t* cr, State& st) {
     cairo_set_font_size(cr, 20);
     const char* title = "";
     if (st.hub_home.locked || st.hub_home.panel == HubHomePanel::Lock) {
-      title = ru ? "Блокировка" : "Lock";
+      title = st.hub_home.recovery_mode
+                  ? (ru ? "Восстановление" : "Recovery")
+                  : (ru ? "Блокировка" : "Lock");
     } else if (st.hub_home.panel == HubHomePanel::Apps) {
       title = ru ? "Программы" : "Apps";
     } else if (st.hub_home.panel == HubHomePanel::Devices) {
@@ -545,11 +548,29 @@ void DrawHubHome(cairo_t* cr, State& st) {
           st.hub_home.shake > 0 ? 8.0 * std::sin(st.hub_home.shake * 18.0) : 0.0;
       const double field_w = 320;
       const double field_x = L.cx - field_w / 2.0 + shake;
-      std::string shown =
-          st.hub_home.show_lock
-              ? st.hub_home.lock_password
-              : std::string(st.hub_home.lock_password.size(), '*');
-      if (shown.empty()) shown = ru ? "пароль…" : "password…";
+      const std::string* raw = &st.hub_home.lock_password;
+      bool reveal = st.hub_home.show_lock;
+      const char* empty_ph = ru ? "пароль…" : "password…";
+      const char* go = ru ? "Разблок" : "Unlock";
+      if (st.hub_home.recovery_mode) {
+        reveal = true;
+        go = ru ? "Далее" : "Continue";
+        if (st.hub_home.recovery_phase == 0) {
+          raw = &st.hub_home.recovery_input;
+          empty_ph = ru ? "код…" : "recovery code…";
+        } else if (st.hub_home.recovery_phase == 1) {
+          raw = &st.hub_home.recovery_new_pin;
+          reveal = st.hub_home.show_lock;
+          empty_ph = ru ? "новый пароль…" : "new password…";
+        } else {
+          raw = &st.hub_home.recovery_new_confirm;
+          reveal = st.hub_home.show_lock;
+          empty_ph = ru ? "подтвердите…" : "confirm…";
+          go = ru ? "Сбросить" : "Reset";
+        }
+      }
+      std::string shown = reveal ? *raw : std::string(raw->size(), '*');
+      if (shown.empty()) shown = reveal ? empty_ph : "••••••••";
       RoundedRectPath(cr, field_x, L.lock_field_y, field_w, 44, 12);
       cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.8);
       cairo_fill_preserve(cr);
@@ -568,8 +589,11 @@ void DrawHubHome(cairo_t* cr, State& st) {
                       L.lock_field_y - 12);
         cairo_show_text(cr, st.hub_home.lock_error.c_str());
       }
-      DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true,
-                    ru ? "Разблок" : "Unlock");
+      DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true, go);
+      if (st.hub_home.recovery_mode) {
+        DrawGlassChip(cr, L.cx - 80, L.lock_btn_y + 52, 160, 36, ar, ag, ab,
+                      false, ru ? "Отмена" : "Cancel");
+      }
     } else if (st.hub_home.panel == HubHomePanel::Apps) {
       if (st.hub_home.apps.empty()) {
         const char* empty =
@@ -783,6 +807,57 @@ void Paint(State& st) {
       }
       DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
                     ru ? "Назад" : "Back");
+    } else if (st.hub_oobe.step == HubOobeStep::Recovery) {
+      cairo_set_source_rgb(cr, 0.75, 0.88, 0.8);
+      cairo_set_font_size(cr, 13);
+      const char* hint =
+          ru ? "Сканируйте QR или запишите код. Один раз. Не из пароля."
+             : "Scan QR or write the code. One-time. Not from password.";
+      cairo_text_extents_t he{};
+      cairo_text_extents(cr, hint, &he);
+      cairo_move_to(cr, L.cx - he.width / 2.0 - he.x_bearing, 188);
+      cairo_show_text(cr, hint);
+      {
+        const auto qr = EncodeRecoveryQr(st.hub_oobe.recovery_secret);
+        if (qr.size > 0) {
+          const double max_side = 200.0;
+          const double cell = max_side / static_cast<double>(qr.size);
+          const double grid = cell * static_cast<double>(qr.size);
+          const double gx = L.cx - grid / 2.0;
+          const double gy = 200;
+          // Quiet zone (white pad) for scanners.
+          cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+          cairo_rectangle(cr, gx - cell * 2, gy - cell * 2, grid + cell * 4,
+                          grid + cell * 4);
+          cairo_fill(cr);
+          cairo_set_source_rgb(cr, 0.02, 0.04, 0.05);
+          for (int y = 0; y < qr.size; ++y) {
+            for (int x = 0; x < qr.size; ++x) {
+              if (!qr.modules[static_cast<size_t>(y * qr.size + x)]) continue;
+              cairo_rectangle(cr, gx + x * cell, gy + y * cell, cell, cell);
+              cairo_fill(cr);
+            }
+          }
+        } else {
+          cairo_set_source_rgb(cr, 1.0, 0.45, 0.4);
+          cairo_set_font_size(cr, 14);
+          const char* fail = ru ? "QR encode failed" : "QR encode failed";
+          cairo_text_extents_t fe{};
+          cairo_text_extents(cr, fail, &fe);
+          cairo_move_to(cr, L.cx - fe.width / 2.0 - fe.x_bearing, 280);
+          cairo_show_text(cr, fail);
+        }
+      }
+      const std::string shown =
+          FormatRecoveryDisplay(st.hub_oobe.recovery_secret);
+      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+      cairo_set_font_size(cr, 16);
+      cairo_text_extents_t te{};
+      cairo_text_extents(cr, shown.c_str(), &te);
+      cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, 430);
+      cairo_show_text(cr, shown.c_str());
+      DrawGlassChip(cr, L.next_x, L.next_y, L.next_w, L.next_h, ar, ag, ab, true,
+                    ru ? "Сохранил" : "I saved it");
     } else if (st.hub_oobe.step == HubOobeStep::Password ||
                st.hub_oobe.step == HubOobeStep::Keys) {
       if (st.hub_oobe.step == HubOobeStep::Keys) {
@@ -880,13 +955,30 @@ void Paint(State& st) {
           st.hub_oobe.login_shake > 0
               ? 10.0 * std::sin(st.hub_oobe.login_shake * 18.0)
               : 0.0;
-      std::string shown =
-          st.hub_oobe.show_login
-              ? st.hub_oobe.login_password
-              : std::string(st.hub_oobe.login_password.size(), '*');
+      const std::string* raw = &st.hub_oobe.login_password;
+      bool reveal = st.hub_oobe.show_login;
+      const char* empty_ph = ru ? "пароль…" : "password…";
+      const char* go_label = ru ? "Войти" : "Sign in";
+      if (st.hub_oobe.recovery_entry) {
+        reveal = true;
+        go_label = ru ? "Далее" : "Continue";
+        if (st.hub_oobe.recovery_phase == 0) {
+          raw = &st.hub_oobe.recovery_input;
+          empty_ph = ru ? "код восстановления…" : "recovery code…";
+        } else if (st.hub_oobe.recovery_phase == 1) {
+          raw = &st.hub_oobe.recovery_new_pin;
+          reveal = st.hub_oobe.show_login;
+          empty_ph = ru ? "новый пароль…" : "new password…";
+        } else {
+          raw = &st.hub_oobe.recovery_new_confirm;
+          reveal = st.hub_oobe.show_login;
+          empty_ph = ru ? "подтвердите…" : "confirm…";
+          go_label = ru ? "Сбросить" : "Reset";
+        }
+      }
+      std::string shown = reveal ? *raw : std::string(raw->size(), '*');
       if (shown.empty()) {
-        shown = st.hub_oobe.show_login ? (ru ? "пароль…" : "password…")
-                                       : "••••••••";
+        shown = reveal ? empty_ph : "••••••••";
       }
       RoundedRectPath(cr, L.field_x + shake, L.login_y, L.field_w, L.field_h,
                       12.0);
@@ -922,10 +1014,17 @@ void Paint(State& st) {
         cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.toggle_y - 6);
         cairo_show_text(cr, st.hub_oobe.field_error.c_str());
       }
-      DrawGlassChip(cr, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h, ar, ag,
-                    ab, st.hub_oobe.show_login,
-                    st.hub_oobe.show_login ? (ru ? "Скрыть" : "Hide")
-                                           : (ru ? "Показать" : "Show"));
+      if (!st.hub_oobe.recovery_entry) {
+        DrawGlassChip(cr, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h, ar, ag,
+                      ab, st.hub_oobe.show_login,
+                      st.hub_oobe.show_login ? (ru ? "Скрыть" : "Hide")
+                                             : (ru ? "Показать" : "Show"));
+      } else if (st.hub_oobe.recovery_phase > 0) {
+        DrawGlassChip(cr, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h, ar, ag,
+                      ab, st.hub_oobe.show_login,
+                      st.hub_oobe.show_login ? (ru ? "Скрыть" : "Hide")
+                                             : (ru ? "Показать" : "Show"));
+      }
       DrawGlassChip(cr, L.clear_x, L.clear_y, L.clear_w, L.clear_h, ar, ag, ab,
                     false, ru ? "Стереть" : "Clear");
       for (const auto& k :
@@ -935,7 +1034,7 @@ void Paint(State& st) {
       DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
                     ru ? "Назад" : "Back");
       DrawGlassChip(cr, L.next_x, L.login_btn_y, L.next_w, L.next_h, ar, ag, ab,
-                    true, ru ? "Войти" : "Sign in");
+                    true, go_label);
     } else if (st.hub_oobe.step == HubOobeStep::Splash) {
       const double pulse = 0.35 + 0.2 * std::sin(st.pulse);
       cairo_set_source_rgba(cr, ar, ag, ab, pulse);
@@ -1071,12 +1170,29 @@ void Paint(State& st) {
     cairo_move_to(cr, 72, 188);
     cairo_show_text(cr, st.setup.status.c_str());
     if (st.setup.step == SetupStep::Pin) {
+      // Masked field — Hub passwords are typed via keyboard (pad still works).
+      {
+        std::string shown =
+            st.setup.pin.empty() ? "••••••••"
+                                 : std::string(st.setup.pin.size(), '*');
+        cairo_rectangle(cr, 72, 210, 280, 40);
+        cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.75);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+        cairo_set_font_size(cr, 16);
+        cairo_move_to(cr, 88, 236);
+        cairo_show_text(cr, shown.c_str());
+        cairo_set_font_size(cr, 12);
+        cairo_set_source_rgba(cr, 0.7, 0.8, 0.75, 0.95);
+        cairo_move_to(cr, 72, 268);
+        cairo_show_text(cr, "Keyboard (Shift) or pad → OK");
+      }
       const char* labels[12] = {"1", "2", "3", "4", "5", "6",
                                 "7", "8", "9", "CLR", "0", "OK"};
       for (int row = 0; row < 4; ++row) {
         for (int col = 0; col < 3; ++col) {
           const double bx = 72 + col * 70;
-          const double by = 230 + row * 50;
+          const double by = 280 + row * 50;
           cairo_rectangle(cr, bx, by, 60, 40);
           cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
           cairo_fill(cr);
@@ -1366,7 +1482,11 @@ void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*
   }
   if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
   // KEY_F2=60 — BIOS-like system setup (not during blank OOBE).
-  if (linux_code == 60 && !st->blank_device) {
+  // While Hub lock is up, F2 is reserved for recovery streak (F2×5), not Setup.
+  if (linux_code == 60 && !st->blank_device &&
+      !(st->hub_home.active &&
+        (st->hub_home.locked || st->hub_home.panel == HubHomePanel::Lock ||
+         st->hub_home.recovery_mode))) {
     if (st->setup.open) {
       SetupUiClose(&st->setup);
       st->prefs = LoadUiPrefs(st->root);

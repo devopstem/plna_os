@@ -68,6 +68,13 @@ add_executable(test_enroll test_enroll.cpp)
 target_link_libraries(test_enroll PRIVATE plna_catalog)
 add_test(NAME test_enroll COMMAND test_enroll)
 
+add_executable(test_session_pc test_session_pc.cpp
+  ${CMAKE_SOURCE_DIR}/system/datad/src/session_store.cpp)
+target_include_directories(test_session_pc PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/datad/src)
+target_link_libraries(test_session_pc PRIVATE plna_catalog plna_ipc)
+add_test(NAME test_session_pc COMMAND test_session_pc)
+
 add_executable(test_enroll_cli test_enroll_cli.cpp)
 target_link_libraries(test_enroll_cli PRIVATE plna_catalog plna_crypto)
 add_dependencies(test_enroll_cli plna-enroll)
@@ -126,6 +133,36 @@ target_include_directories(test_hub_claim PRIVATE
 target_link_libraries(test_hub_claim PRIVATE
   plna_json plna_catalog plna_crypto plna_harden plna_ipc)
 add_test(NAME test_hub_claim COMMAND test_hub_claim)
+
+add_executable(test_recovery_qr
+  test_recovery_qr.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/recovery_qr.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/oobe.cpp)
+target_include_directories(test_recovery_qr PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
+target_link_libraries(test_recovery_qr PRIVATE
+  plna_json plna_catalog plna_crypto plna_harden plna_ipc plna_qrcodegen)
+add_test(NAME test_recovery_qr COMMAND test_recovery_qr)
+
+add_executable(test_hub_recovery_e2e
+  test_hub_recovery_e2e.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/recovery_qr.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/oobe.cpp)
+target_include_directories(test_hub_recovery_e2e PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
+target_link_libraries(test_hub_recovery_e2e PRIVATE
+  plna_json plna_catalog plna_crypto plna_harden plna_ipc plna_qrcodegen)
+add_test(NAME test_hub_recovery_e2e COMMAND test_hub_recovery_e2e)
+
+add_executable(test_club_session_live
+  test_club_session_live.cpp
+  ${CMAKE_SOURCE_DIR}/system/datad/src/session_store.cpp)
+target_include_directories(test_club_session_live PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/datad/src)
+target_link_libraries(test_club_session_live PRIVATE plna_ipc plna_json)
+add_test(NAME test_club_session_live COMMAND test_club_session_live)
 
 add_executable(test_camerad_qr test_camerad_qr.cpp)
 target_link_libraries(test_camerad_qr PRIVATE plna_ipc plna_crypto)

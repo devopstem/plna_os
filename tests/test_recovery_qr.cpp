@@ -1,0 +1,52 @@
+#include <cassert>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <unistd.h>
+
+#include "hub_claim.hpp"
+#include "recovery_qr.hpp"
+#include "plna/harden/owner_pin.hpp"
+
+namespace fs = std::filesystem;
+
+int main() {
+  const auto payload = plna::shell::RecoveryQrPayload("ABCDEFGHIJKLMNOPQRSTUV");
+  assert(payload.rfind("PLNA-RECOVERY:1:", 0) == 0);
+
+  auto qr = plna::shell::EncodeRecoveryQr("ABCDEFGHIJKLMNOPQRSTUVWX234567");
+  assert(qr.size >= 21);
+  assert(static_cast<int>(qr.modules.size()) == qr.size * qr.size);
+  int dark = 0;
+  for (auto m : qr.modules) dark += m ? 1 : 0;
+  assert(dark > 20);
+
+  // Claim → mint → QR encodes that secret → RecoverOwnerPin consumes it.
+  const fs::path root =
+      fs::temp_directory_path() / ("plna-rec-qr-" + std::to_string(::getpid()));
+  fs::remove_all(root);
+  fs::create_directories(root / "plna");
+  fs::create_directories(root / "data" / "system");
+  {
+    std::ofstream o(root / "plna" / "board.json");
+    o << R"({"board":"generic-pc-hub","profile":"site.hub"})" << "\n";
+  }
+  plna::shell::HubClaimInput in;
+  in.lang = "en";
+  in.hub_name = "QR Club";
+  in.owner_pin = "Secure9!";
+  std::string err;
+  std::string recovery;
+  assert(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery));
+  assert(recovery.size() >= 16);
+  auto q2 = plna::shell::EncodeRecoveryQr(recovery);
+  assert(q2.size >= 21);
+  assert(plna::harden::RecoverOwnerPin(root.string(), recovery, "Secure8!")
+             .ok);
+  assert(plna::harden::CheckOwnerPin(root.string(), "Secure8!").ok);
+  assert(!plna::harden::RecoverySecretConfigured(root.string()));
+
+  fs::remove_all(root);
+  std::cout << "test_recovery_qr OK\n";
+  return 0;
+}

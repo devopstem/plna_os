@@ -10,7 +10,8 @@ struct KioskPolicy {
   std::string mode = "desktop";  // desktop | kiosk | soft
   std::string launcher_package;
   bool allow_install = true;
-  bool allow_settings = true;
+  // Fail closed when kiosk.json missing (Hub partial-claim / blank policy).
+  bool allow_settings = false;
   // "owner_pin" → exit/settings require PIN (fail closed: refuse without UI).
   std::string settings_gate;
 };

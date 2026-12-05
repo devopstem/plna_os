@@ -27,7 +27,9 @@ bool ValidHubPassword(std::string_view pw, std::string* error);
 
 // Persist locale, optional Wi-Fi, Owner PIN, Ed25519 under data/hub/keys/,
 // self-signed site.hub enroll + desktop kiosk.json. Fail closed.
+// If recovery_plaintext_out != nullptr, fills one-time recovery secret (scrub after show).
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
-                      std::string* error);
+                      std::string* error,
+                      std::string* recovery_plaintext_out = nullptr);
 
 }

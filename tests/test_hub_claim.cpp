@@ -57,7 +57,13 @@ int main() {
   in.owner_pin = "Secure9!";
   in.wifi_ssid.clear();
   std::string err;
-  Require(plna::shell::CompleteHubClaim(root.string(), in, &err), err.c_str());
+  std::string recovery;
+  Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
+          err.c_str());
+  Require(recovery.size() >= 16, "recovery plaintext");
+  Require(plna::harden::RecoverySecretConfigured(root.string()), "recovery hmac");
+  Require(plna::harden::CheckRecoverySecret(root.string(), recovery).ok,
+          "recovery matches mint");
   Require(!plna::shell::NeedsHubClaim(root.string()), "claim clears blank");
   Require(!plna::shell::NeedsOobe(root.string()), "NeedsOobe clear");
   Require(plna::harden::OwnerPinConfigured(root.string()), "owner pin");
@@ -85,6 +91,35 @@ int main() {
     again.owner_pin = "Secure99!";
     Require(!plna::shell::CompleteHubClaim(root.string(), again, &err),
             "claim denied without hub board");
+  }
+
+  // Mid-flight failure must rollback so NeedsOobe stays true.
+  {
+    fs::remove_all(root);
+    fs::create_directories(root / "plna");
+    fs::create_directories(root / "data" / "system");
+    {
+      std::ofstream o(root / "plna" / "board.json");
+      o << R"({"board":"generic-pc-hub","profile":"site.hub"})" << "\n";
+    }
+    // Block kiosk.json write → claim fails after enroll.json would have been written.
+    fs::create_directories(root / "data" / "system" / "kiosk.json");
+    plna::shell::HubClaimInput bad = in;
+    bad.owner_pin = "Secure9!";
+    Require(!plna::shell::CompleteHubClaim(root.string(), bad, &err),
+            "claim fails when kiosk blocked");
+    Require(plna::shell::NeedsHubClaim(root.string()),
+            "rollback keeps NeedsHubClaim");
+    Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
+            "enroll.json rolled back");
+    Require(!plna::harden::OwnerPinConfigured(root.string()),
+            "owner pin rolled back");
+  }
+
+  {
+    Require(plna::shell::PersistPreferredWifi(root.string(), "Cafe:Guest", &err),
+            err.c_str());
+    Require(plna::shell::ClearPreferredWifi(root.string(), &err), err.c_str());
   }
 
   fs::remove_all(root);

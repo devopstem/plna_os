@@ -232,8 +232,8 @@ int main(int argc, char** argv) {
     req.enable_pid_ns = pid_ns;
     req.enable_net_ns = net_ns;
 
-    const bool allow_override =
-        std::getenv("PLNA_ALLOW_SPAWN_OVERRIDE") != nullptr;
+    const char* ov = std::getenv("PLNA_ALLOW_SPAWN_OVERRIDE");
+    const bool allow_override = ov && ov[0] == '1' && ov[1] == '\0';
     if (IsOverrideCommand(cmd) && allow_override) {
       req.argv = cmd;
     } else if (IsOverrideCommand(cmd) && !allow_override) {

@@ -36,6 +36,13 @@ struct HubHomeUi {
   double shake = 0;
   std::string status;
   std::vector<std::string> apps;
+  // F2×5 on lock → recovery (ADR-011). Not derived from owner PIN.
+  int f2_streak = 0;
+  bool recovery_mode = false;
+  int recovery_phase = 0;  // 0=code 1=new 2=confirm
+  std::string recovery_input;
+  std::string recovery_new_pin;
+  std::string recovery_new_confirm;
 };
 
 struct HubHomeLayout {

@@ -83,7 +83,7 @@
     {
       "id": "plna.cmd.session.pc.get",
       "broker": "datad",
-      "permission": "plna.permission.DATA_READ",
+      "permission": "plna.permission.SESSION_READ",
       "summary": "Seat/PC session status in scope",
       "params": { "scope": "string", "seat_id": "string?" },
       "domains": ["game_club", "education"]
@@ -91,7 +91,7 @@
     {
       "id": "plna.cmd.session.pc.start",
       "broker": "datad",
-      "permission": "plna.permission.DATA_WRITE",
+      "permission": "plna.permission.SESSION_WRITE",
       "summary": "Start timed seat session",
       "params": { "scope": "string", "seat_id": "string", "ttl_sec": "integer?" },
       "domains": ["game_club", "education"]
@@ -99,7 +99,7 @@
     {
       "id": "plna.cmd.session.pc.stop",
       "broker": "datad",
-      "permission": "plna.permission.DATA_WRITE",
+      "permission": "plna.permission.SESSION_WRITE",
       "summary": "End seat session",
       "params": { "scope": "string", "seat_id": "string" },
       "domains": ["game_club", "education"]

@@ -67,6 +67,8 @@
           "plna.permission.NOTIFY",
           "plna.permission.DATA_READ",
           "plna.permission.DATA_WRITE",
+          "plna.permission.SESSION_READ",
+          "plna.permission.SESSION_WRITE",
           "plna.permission.NETWORK",
           "plna.permission.NETWORK_ADMIN",
           "plna.permission.BLUETOOTH_SCAN",

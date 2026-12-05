@@ -182,6 +182,34 @@ bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
   return true;
 }
 
+bool ClearPreferredWifi(const std::string& root, std::string* error) {
+  const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
+  json j = json::object();
+  if (fs::exists(p)) {
+    try {
+      std::ifstream in(p);
+      j = json::parse(in);
+    } catch (...) {
+      j = json::object();
+    }
+  }
+  if (!j.contains("trusted") || !j["trusted"].is_array()) {
+    j["trusted"] = json::array();
+  }
+  j["preferred_ssid"] = "";
+  j["active_ssid"] = "";
+  j["link"] = "offline";
+  std::error_code ec;
+  fs::create_directories(p.parent_path(), ec);
+  std::ofstream o(p);
+  if (!o) {
+    if (error) *error = "DENIED: cannot write wifi_profiles";
+    return false;
+  }
+  o << j.dump(2) << "\n";
+  return true;
+}
+
 bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
                         std::string* error) {
   // Mediated path: system shell → netd.sock wifi_connect_trusted (gateway hop).

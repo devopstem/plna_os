@@ -258,6 +258,8 @@
     "plna.permission.DATA_READ",
     "plna.permission.DATA_WRITE",
     "plna.permission.DATA_EXPORT",
+    "plna.permission.SESSION_READ",
+    "plna.permission.SESSION_WRITE",
     "plna.permission.NOTIFY",
     "plna.permission.SYSTEM_ALERT",
     "plna.permission.POWER_READ",

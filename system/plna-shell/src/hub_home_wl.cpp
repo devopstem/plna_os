@@ -3,6 +3,7 @@
 #include "hub_oobe_wl.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -27,9 +28,9 @@ bool Hit(double x, double y, double bx, double by, double w, double h) {
   return x >= bx && x <= bx + w && y >= by && y <= by + h;
 }
 
-bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift) {
-  if (!field || field->size() >= kHubPasswordMax) return false;
-  // Reuse same US-QWERTY scancode map as Hub OOBE (no xkbcommon in tree).
+bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift,
+                   size_t max_len) {
+  if (!field || field->size() >= max_len) return false;
   char ch = 0;
   if (linux_code >= 2 && linux_code <= 10) {
     const char* dig = shift ? "!@#$%^&*(" : "123456789";
@@ -70,7 +71,99 @@ bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift) {
   return true;
 }
 
+std::string* ActiveRecoveryField(HubHomeUi* ui) {
+  if (!ui || !ui->recovery_mode) return nullptr;
+  if (ui->recovery_phase == 0) return &ui->recovery_input;
+  if (ui->recovery_phase == 1) return &ui->recovery_new_pin;
+  return &ui->recovery_new_confirm;
 }
+
+std::string NormalizeRecoveryCode(std::string_view in) {
+  std::string code;
+  code.reserve(in.size());
+  for (unsigned char c : in) {
+    if (c == '-' || c == ' ') continue;
+    code.push_back(static_cast<char>(std::toupper(c)));
+  }
+  return code;
+}
+
+bool TryUnlock(HubHomeUi* ui, const std::string& root) {
+  const bool ru = ui->lang == "ru";
+  auto r = plna::harden::CheckOwnerPin(root, ui->lock_password);
+  if (!r.ok) {
+    ui->lock_error = ru ? "Неверный пароль" : "Wrong password";
+    ui->shake = 1.0;
+    Scrub(&ui->lock_password);
+    return true;
+  }
+  Scrub(&ui->lock_password);
+  ui->lock_error.clear();
+  ui->locked = false;
+  ui->panel = HubHomePanel::None;
+  ui->f2_streak = 0;
+  return true;
+}
+
+bool AdvanceRecovery(HubHomeUi* ui, const std::string& root) {
+  const bool ru = ui->lang == "ru";
+  if (ui->recovery_phase == 0) {
+    if (ui->recovery_input.size() < 16) {
+      ui->lock_error = ru ? "Введите код восстановления" : "Enter recovery code";
+      ui->shake = 1.0;
+      return true;
+    }
+    ui->recovery_phase = 1;
+    ui->lock_error.clear();
+    return true;
+  }
+  if (ui->recovery_phase == 1) {
+    std::string err;
+    if (!ValidHubPassword(ui->recovery_new_pin, &err)) {
+      ui->lock_error = ru ? "Слабый пароль" : err;
+      ui->shake = 1.0;
+      return true;
+    }
+    ui->recovery_phase = 2;
+    Scrub(&ui->recovery_new_confirm);
+    ui->lock_error.clear();
+    return true;
+  }
+  if (ui->recovery_new_pin != ui->recovery_new_confirm) {
+    ui->lock_error = ru ? "Пароли не совпали" : "Passwords do not match";
+    ui->shake = 1.0;
+    Scrub(&ui->recovery_new_confirm);
+    ui->recovery_phase = 1;
+    return true;
+  }
+  auto code = NormalizeRecoveryCode(ui->recovery_input);
+  auto r = plna::harden::RecoverOwnerPin(root, code, ui->recovery_new_pin);
+  Scrub(&code);
+  if (!r.ok) {
+    ui->lock_error =
+        ru ? "Код не принят" : (r.error.empty() ? "Recovery failed" : r.error);
+    ui->shake = 1.0;
+    Scrub(&ui->recovery_input);
+    Scrub(&ui->recovery_new_pin);
+    Scrub(&ui->recovery_new_confirm);
+    ui->recovery_phase = 0;
+    return true;
+  }
+  Scrub(&ui->recovery_input);
+  Scrub(&ui->recovery_new_pin);
+  Scrub(&ui->recovery_new_confirm);
+  Scrub(&ui->lock_password);
+  ui->recovery_mode = false;
+  ui->recovery_phase = 0;
+  ui->f2_streak = 0;
+  ui->lock_error.clear();
+  ui->locked = false;
+  ui->panel = HubHomePanel::None;
+  ui->status = ru ? "Пароль сброшен" : "Password reset";
+  return true;
+}
+
+}  // namespace
 
 double HubHomeDockX(const HubHomeLayout& L, int index) {
   return L.dock_x0 +
@@ -148,8 +241,7 @@ void HubHomeUiRefresh(HubHomeUi* ui, const std::string& root) {
       if (ui->apps.size() >= 12) break;
     }
   }
-  const bool ru = ui->lang == "ru";
-  ui->status = ru ? "Home" : "Home";
+  ui->status = "Home";
 }
 
 void HubHomeUiInit(HubHomeUi* ui, const std::string& root) {
@@ -177,31 +269,29 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
   const bool ru = ui->lang == "ru";
 
   if (ui->locked || ui->panel == HubHomePanel::Lock) {
-    // Unlock field area — Continue chip
     const double field_w = 320;
     const double field_x = L.cx - field_w / 2.0;
     if (Hit(x, y, L.cx - 80, L.lock_btn_y, 160, 44)) {
-      auto r = plna::harden::CheckOwnerPin(root, ui->lock_password);
-      if (!r.ok) {
-        ui->lock_error = ru ? "Неверный пароль" : "Wrong password";
-        ui->shake = 1.0;
-        Scrub(&ui->lock_password);
-        return true;
-      }
-      Scrub(&ui->lock_password);
+      if (ui->recovery_mode) return AdvanceRecovery(ui, root);
+      return TryUnlock(ui, root);
+    }
+    if (ui->recovery_mode &&
+        Hit(x, y, L.cx - 80, L.lock_btn_y + 52, 160, 36)) {
+      Scrub(&ui->recovery_input);
+      Scrub(&ui->recovery_new_pin);
+      Scrub(&ui->recovery_new_confirm);
+      ui->recovery_mode = false;
+      ui->recovery_phase = 0;
+      ui->f2_streak = 0;
       ui->lock_error.clear();
-      ui->locked = false;
-      ui->panel = HubHomePanel::None;
       return true;
     }
     if (Hit(x, y, field_x, L.lock_field_y, field_w, 44)) {
-      // focus only
       return true;
     }
     return true;  // swallow clicks while locked
   }
 
-  // Close panel on outside tap
   if (ui->panel != HubHomePanel::None) {
     if (!Hit(x, y, L.panel_x, L.panel_y, L.panel_w, L.panel_h) &&
         y < L.dock_y - 8) {
@@ -234,11 +324,14 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
         ui->panel = HubHomePanel::Lock;
         Scrub(&ui->lock_password);
         ui->lock_error.clear();
+        ui->recovery_mode = false;
+        ui->f2_streak = 0;
         return true;
       default:
         break;
     }
   }
+  (void)ru;
   return false;
 }
 
@@ -252,17 +345,68 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
     }
     return false;
   }
-  if (linux_code == 28) {  // Enter → try unlock
-    bool unused = false;
-    const HubHomeLayout L = HubHomeMakeLayout(960, 640);
-    return HubHomeUiClick(ui, root, L.cx, L.lock_btn_y + 1, 960, 640, &unused);
+
+  // F2×5 → recovery mode
+  if (linux_code == 60 && !ui->recovery_mode) {
+    ++ui->f2_streak;
+    if (ui->f2_streak >= 5) {
+      ui->f2_streak = 0;
+      if (!plna::harden::RecoverySecretConfigured(root)) {
+        ui->lock_error = ui->lang == "ru" ? "Recovery не настроен"
+                                          : "Recovery not configured";
+        ui->shake = 1.0;
+        return true;
+      }
+      ui->recovery_mode = true;
+      ui->recovery_phase = 0;
+      Scrub(&ui->lock_password);
+      Scrub(&ui->recovery_input);
+      Scrub(&ui->recovery_new_pin);
+      Scrub(&ui->recovery_new_confirm);
+      ui->lock_error.clear();
+    }
+    return true;
+  }
+  if (linux_code != 60) ui->f2_streak = 0;
+
+  if (linux_code == 1) {  // Esc
+    if (ui->recovery_mode) {
+      Scrub(&ui->recovery_input);
+      Scrub(&ui->recovery_new_pin);
+      Scrub(&ui->recovery_new_confirm);
+      ui->recovery_mode = false;
+      ui->recovery_phase = 0;
+      ui->lock_error.clear();
+      return true;
+    }
+    return false;
+  }
+
+  if (linux_code == 28) {  // Enter
+    if (ui->recovery_mode) return AdvanceRecovery(ui, root);
+    return TryUnlock(ui, root);
   }
   if (linux_code == 14 || linux_code == 111) {
-    if (!ui->lock_password.empty()) ui->lock_password.pop_back();
+    if (ui->recovery_mode) {
+      if (auto* f = ActiveRecoveryField(ui)) {
+        if (!f->empty()) f->pop_back();
+      }
+    } else if (!ui->lock_password.empty()) {
+      ui->lock_password.pop_back();
+    }
     ui->lock_error.clear();
     return true;
   }
-  if (AppendLockKey(&ui->lock_password, linux_code, shift)) {
+  if (ui->recovery_mode) {
+    auto* f = ActiveRecoveryField(ui);
+    const size_t lim = (ui->recovery_phase == 0) ? 40 : kHubPasswordMax;
+    if (f && AppendLockKey(f, linux_code, shift, lim)) {
+      ui->lock_error.clear();
+      return true;
+    }
+    return false;
+  }
+  if (AppendLockKey(&ui->lock_password, linux_code, shift, kHubPasswordMax)) {
     ui->lock_error.clear();
     return true;
   }
