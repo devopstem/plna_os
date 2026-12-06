@@ -97,7 +97,8 @@ ADR-011/012 enroll + command surface; hard-core boot gates; offline voice scaffo
 ## Build
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config libssl-dev squashfs-tools
+sudo apt install build-essential cmake ninja-build pkg-config libssl-dev \
+  squashfs-tools libwayland-bin libxkbcommon-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo
 ninja -C build
 ctest --test-dir build --output-on-failure

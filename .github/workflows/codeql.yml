@@ -35,7 +35,8 @@ jobs:
             zlib1g-dev libpng-dev libfontconfig1-dev libfreetype6-dev \
             libx11-dev libxext-dev libxrender-dev libxcb1-dev \
             libxcb-render0-dev libxcb-shm0-dev libpixman-1-dev \
-            libcairo2 libwayland-bin libwayland-client0 libwayland-server0 libxml2
+            libcairo2 libwayland-bin libwayland-client0 libwayland-server0 libxml2 \
+            libxkbcommon-dev
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v3
