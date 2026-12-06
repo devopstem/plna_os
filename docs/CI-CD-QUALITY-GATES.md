@@ -8,7 +8,7 @@ Agent / AI-assisted changes must pass the same (or stricter) gate as human commi
 | Workflow | What it enforces |
 |----------|------------------|
 | `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, `scripts/ci_static_gates.sh`, SonarCloud Quality Gate (`qualitygate.wait=true`) |
-| `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` **+** `security-extended` on every PR/push + weekly cron |
+| `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` **+** `security-extended` on every PR/push + weekly cron. Job success = analysis finished; **findings do not fail the workflow** — enforce via GitHub code-scanning / branch protection |
 | `.github/dependabot.yml` | Weekly GitHub Actions dependency bumps |
 
 ## One-time SonarCloud setup
@@ -51,7 +51,7 @@ Prefer **Sonar way for agentic AI** as the org/project gate. If you customize, k
 
 Until coverage reports are uploaded from CI, do **not** enable the coverage condition (missing data is treated as 0% and would false-fail). Default **Sonar way** includes “Coverage on New Code ≥ 80%” — either switch the project to **PLNA Hard Gate AI** / agentic AI gate **without** coverage, or keep `sonar.coverage.exclusions=**/*` until `llvm-cov`/`gcov` is wired. Track real coverage as a follow-up; document the 80% target now.
 
-**New Code tip:** CI sets `sonar.projectVersion` (bump when you want the `previous_version` leak period to reset). After the first successful CI analysis at `0.19.0`, bumping to `0.19.1` makes the next gate evaluate only the delta — not the whole tree since project import.
+**New Code tip:** CI sets `sonar.projectVersion` (currently **0.19.1**, aligned with `CMakeLists.txt` / `rust/Cargo.toml`). Bump when you want the `previous_version` leak period to reset so the gate evaluates only the delta.
 
 **On Overall Code (keep debt from rotting):**
 
@@ -93,8 +93,10 @@ On `main`:
 # CI uses system wayland-scanner (libwayland-bin). Vendored host-sdk scanner
 # needs libxml2.so.16 and may not run on Ubuntu 24.04 runners.
 sudo apt-get install -y libwayland-bin   # Debian/Ubuntu CI hosts
-cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+  -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
+# tests/ force -UNDEBUG so <cassert> suites still run under RelWithDebInfo.
 ctest --test-dir build --output-on-failure
 bash scripts/ci_static_gates.sh
 ```

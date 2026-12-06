@@ -65,6 +65,8 @@ jobs:
         run: cmake --build build --parallel "$(nproc)"
 
       - name: Unit / integration tests
+        # tests/CMakeLists.txt forces -UNDEBUG so RelWithDebInfo does not
+        # compile out <cassert> security suites (crypto/IPC/SQL/PIN/…).
         run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
 
       - name: Zero Trust static gates

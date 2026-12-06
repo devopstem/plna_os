@@ -11,7 +11,50 @@ int main() {
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.VOICE_RAW"));
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.KIOSK_EXIT"));
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.GPIO_CONTROL"));
+  assert(plna::harden::IsOemRestrictedPermission("plna.permission.STORE_WRITE"));
+  assert(!plna::harden::IsOemRestrictedPermission("plna.permission.STORE_READ"));
   assert(!plna::harden::IsOemRestrictedPermission("plna.permission.NOTIFY"));
+
+  // STORE_WRITE / SYSTEM_UPDATE stay OEM-restricted. Spawn may keep them
+  // only for com.plna.hub.dashboard.
+  assert(plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
+  assert(plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.SYSTEM_UPDATE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.STORE_READ"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.VOICE_RAW"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.GPIO_CONTROL"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.KIOSK_EXIT"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.club.room", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.club.room", "plna.permission.SYSTEM_UPDATE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.shell", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard ", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", ""));
+
+  // Same predicate MintFromManifest and --token use: drop OEM unless allowed.
+  auto spawn_keeps = [](const char* pkg, const char* perm) {
+    if (!plna::harden::IsOemRestrictedPermission(perm)) return true;
+    return plna::harden::OemPermAllowedForPackage(pkg, perm);
+  };
+  assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
+  assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.SYSTEM_UPDATE"));
+  assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_READ"));
+  assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.NOTIFY"));
+  assert(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.KIOSK_EXIT"));
+  assert(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.DATA_EXPORT"));
+  assert(!spawn_keeps("com.plna.club.room", "plna.permission.STORE_WRITE"));
+  assert(!spawn_keeps("com.plna.shell", "plna.permission.STORE_WRITE"));
 
   auto err = plna::harden::CheckMintPermissions(
       {"plna.permission.NOTIFY", "plna.permission.VOICE_RAW"}, false);

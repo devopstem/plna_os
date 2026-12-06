@@ -20,7 +20,8 @@ struct EnrollAppResolved {
   std::filesystem::path publisher_pub;
 };
 
-// plna://hub/pkgs/<name> → hub_store/<name> (package directory).
+// plna://hub/pkgs/<name> → hub_store/pkgs/<name> when that directory exists,
+// otherwise hub_store/<name> (legacy enroll layout).
 // https:// denied at resolve (stage into hub store offline).
 EnrollValidation ResolveHubPackageUrl(std::string_view url,
                                       const std::filesystem::path& hub_store,

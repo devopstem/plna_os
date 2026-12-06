@@ -1,0 +1,55 @@
+{
+  "plna_format": 1,
+  "package": "com.plna.hub.dashboard",
+  "version": "0.1.0",
+  "version_code": 1,
+  "sdk_min": 1,
+  "sdk_target": 1,
+  "runtime": "native",
+  "entry": "/app/bin/hub-dashboard",
+  "entry_native": "/app/bin/hub-dashboard",
+  "publisher": "devopstem",
+  "permissions": [
+    "plna.permission.NOTIFY",
+    "plna.permission.DATA_READ",
+    "plna.permission.DATA_WRITE",
+    "plna.permission.NETWORK",
+    "plna.permission.STORE_READ",
+    "plna.permission.STORE_WRITE",
+    "plna.permission.SYSTEM_UPDATE"
+  ],
+  "filesystem_rules": [
+    {
+      "path": "/data/apps/com.plna.hub.dashboard",
+      "access": "rw"
+    },
+    {
+      "path": "/data/hub/enrolls",
+      "access": "rw"
+    },
+    {
+      "path": "/plna/seed-packages",
+      "access": "ro"
+    }
+  ],
+  "seccomp_profile": "PLNA_STRICT",
+  "mac_type": "app_untrusted_t",
+  "ipc_exports": [],
+  "ipc_imports": [
+    "plna.service.notifd/v1",
+    "plna.service.datad/v1",
+    "plna.service.netd/v1",
+    "plna.service.stored/v1",
+    "plna.service.updated/v1"
+  ],
+  "ui": {
+    "theme": "glass_neon",
+    "surfaces": ["main"],
+    "wayland_role": "application"
+  },
+  "resources": {
+    "memory_max_mb": 128,
+    "cpu_weight": 100,
+    "gpu": "shared"
+  }
+}

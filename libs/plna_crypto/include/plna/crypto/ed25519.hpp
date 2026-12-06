@@ -15,6 +15,10 @@ struct Ed25519KeyPair {
 
 Ed25519KeyPair GenerateEd25519KeyPair();
 
+// Derive 32-byte public key from a 32-byte Ed25519 seed. Fail closed on size.
+bool PublicKeyFromSeed(std::span<const uint8_t> private_seed32,
+                       std::vector<uint8_t>& out32);
+
 bool WriteKeyPairPem(const Ed25519KeyPair& kp,
                      std::string_view priv_path,
                      std::string_view pub_path);

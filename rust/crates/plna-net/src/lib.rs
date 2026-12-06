@@ -129,6 +129,15 @@ pub fn ipc_secret_or_default(from_env: Option<&str>) -> String {
     }
 }
 
+/// Matches C++ `ScaffoldIpcSecretAllowed` / `DemoModeExact`:
+/// scaffold secret is demo-only (`PLNA_DEMO=1`).
+pub fn scaffold_ipc_secret_allowed(secret: &str) -> bool {
+    if secret != DEFAULT_IPC_SECRET {
+        return true;
+    }
+    matches!(std::env::var("PLNA_DEMO").ok().as_deref(), Some("1"))
+}
+
 fn current_ipc_secret() -> String {
     let env = std::env::var("PLNA_IPC_SECRET").ok();
     ipc_secret_or_default(env.as_deref())
@@ -148,6 +157,37 @@ pub fn mint_backend_gateway(
     hmac_sha512_hex(secret.as_bytes(), material.as_bytes())
 }
 
+/// Constant-time check of a broker gateway MAC.
+///
+/// Matches `plna::ipc::VerifyBackendGateway`: empty or wrong-length input
+/// fails, and a same-length digest is compared without early exit.
+pub fn verify_backend_gateway(
+    id: &str,
+    package: &str,
+    method: &str,
+    gateway: &str,
+    secret: &str,
+) -> bool {
+    if gateway.len() != 128 || !gateway.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return false;
+    }
+    let Ok(expect) = mint_backend_gateway(id, package, method, secret) else {
+        return false;
+    };
+    ct_eq(expect.as_bytes(), gateway.as_bytes())
+}
+
+fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
 fn hmac_sha512_hex(key: &[u8], data: &[u8]) -> Result<String, NetError> {
     let mut mac = Hmac::<Sha512>::new_from_slice(key).map_err(|_| NetError::Denied("hmac key"))?;
     mac.update(data);
@@ -155,11 +195,11 @@ fn hmac_sha512_hex(key: &[u8], data: &[u8]) -> Result<String, NetError> {
 }
 
 /// Length-prefixed frame: `[u32 big-endian length][payload]` (`plna::ipc::WriteFrame`).
-const MAX_FRAME: usize = 8 * 1024 * 1024;
+pub const MAX_FRAME: usize = 8 * 1024 * 1024;
 /// Matches netd `http_get_hub` cap (`kMax`).
 const HUB_MAX_BYTES: u32 = 4 * 1024 * 1024;
 
-fn write_frame(stream: &mut impl Write, payload: &[u8]) -> Result<(), NetError> {
+pub fn write_frame(stream: &mut impl Write, payload: &[u8]) -> Result<(), NetError> {
     if payload.is_empty() || payload.len() > u32::MAX as usize {
         return Err(NetError::Denied("frame length denied"));
     }
@@ -176,7 +216,7 @@ fn write_frame(stream: &mut impl Write, payload: &[u8]) -> Result<(), NetError> 
     Ok(())
 }
 
-fn read_frame(stream: &mut impl Read, max_bytes: usize) -> Result<Vec<u8>, NetError> {
+pub fn read_frame(stream: &mut impl Read, max_bytes: usize) -> Result<Vec<u8>, NetError> {
     let mut len_buf = [0u8; 4];
     stream
         .read_exact(&mut len_buf)
@@ -441,6 +481,17 @@ mod tests {
     }
 
     #[test]
+    fn scaffold_secret_denied_without_demo() {
+        // Do not rely on ambient PLNA_DEMO from the parent process.
+        std::env::remove_var("PLNA_DEMO");
+        assert!(!scaffold_ipc_secret_allowed(DEFAULT_IPC_SECRET));
+        assert!(scaffold_ipc_secret_allowed("production-secret"));
+        std::env::set_var("PLNA_DEMO", "1");
+        assert!(scaffold_ipc_secret_allowed(DEFAULT_IPC_SECRET));
+        std::env::remove_var("PLNA_DEMO");
+    }
+
+    #[test]
     fn gateway_mint_matches_known_vector() {
         // RFC 4231 HMAC-SHA-512 test case 1 (OpenSSL / C++ HmacSha512Hex).
         let rfc = hmac_sha512_hex(&[0x0bu8; 20], b"Hi There").unwrap();
@@ -461,6 +512,34 @@ mod tests {
             mac,
             "bf5e7960d7bc29b30bec9f9a26006acc9e92d7e454ffc6a1ec615f27fdc8733c5a5eaafd7e05f8d43cee31cb858a4b0081c3b3f57aa26342bb6b1aa858b99925"
         );
+        assert!(verify_backend_gateway(
+            "req1",
+            "com.plna.stored",
+            "http_get_hub",
+            &mac,
+            "plna-dev-secret",
+        ));
+        assert!(!verify_backend_gateway(
+            "req1",
+            "com.plna.stored",
+            "status",
+            &mac,
+            "plna-dev-secret",
+        ));
+        assert!(!verify_backend_gateway(
+            "req1",
+            "com.plna.stored",
+            "http_get_hub",
+            &mac,
+            "other-secret",
+        ));
+        assert!(!verify_backend_gateway(
+            "req1",
+            "com.plna.stored",
+            "http_get_hub",
+            "",
+            "plna-dev-secret",
+        ));
     }
 
     #[test]

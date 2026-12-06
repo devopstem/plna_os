@@ -32,7 +32,17 @@ const std::regex kCapRe("^[a-z][a-z0-9_.-]*$");
 
 bool IsPersistKey(std::string_view k) {
   return k == "lang" || k == "theme" || k == "site_id" || k == "scope" ||
-         k == "device_role" || k == "room_name";
+         k == "device_role" || k == "room_name" || k == "domain";
+}
+
+bool DomainKnown(std::string_view d) {
+  constexpr const char* kDomains[] = {
+      "game_club",     "retail",      "retail_sco", "smart_home",
+      "hospitality",   "education",   "logistics",  "enterprise_kiosk"};
+  for (const char* x : kDomains) {
+    if (d == x) return true;
+  }
+  return false;
 }
 
 }
@@ -108,6 +118,13 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
     // Fail closed: only hub scheme or https to site hub — no file:// / http.
     if (url.rfind("plna://hub/", 0) != 0 && url.rfind("https://", 0) != 0) {
       v.error = "app url must be plna://hub/… or https://";
+      return v;
+    }
+  }
+  if (profile.contains("domain")) {
+    if (!profile["domain"].is_string() ||
+        !DomainKnown(profile["domain"].get<std::string>())) {
+      v.error = "unknown or invalid domain";
       return v;
     }
   }

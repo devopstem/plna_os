@@ -1,6 +1,10 @@
 # Private mkdtemp helper (tests/test_tmpdir.hpp)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR})
 
+# CI builds RelWithDebInfo (-DNDEBUG). Security suites use <cassert> — keep
+# asserts live so crypto/IPC/SQL/PIN tests actually execute under ctest.
+add_compile_options(-UNDEBUG)
+
 add_executable(test_crypto test_crypto.cpp)
 target_link_libraries(test_crypto PRIVATE plna_crypto)
 add_test(NAME test_crypto COMMAND test_crypto)
@@ -101,7 +105,7 @@ target_link_libraries(test_netd_hub PRIVATE plna_catalog plna_crypto plna_ipc)
 add_dependencies(test_netd_hub netd)
 add_test(NAME test_netd_hub COMMAND test_netd_hub)
 set_tests_properties(test_netd_hub PROPERTIES
-  ENVIRONMENT "PLNA_NETD_BIN=$<TARGET_FILE:netd>;PLNA_ALLOW_BROKER_DIRECT=1"
+  ENVIRONMENT "PLNA_NETD_BIN=$<TARGET_FILE:netd>;PLNA_ALLOW_BROKER_DIRECT=1;PLNA_DEMO=1"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)
 
@@ -130,12 +134,29 @@ add_test(NAME test_setup_prefs COMMAND test_setup_prefs)
 add_executable(test_hub_claim
   test_hub_claim.cpp
   ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_home_wl.cpp
   ${CMAKE_SOURCE_DIR}/system/plna-shell/src/oobe.cpp)
 target_include_directories(test_hub_claim PRIVATE
   ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
 target_link_libraries(test_hub_claim PRIVATE
   plna_json plna_catalog plna_crypto plna_harden plna_ipc)
 add_test(NAME test_hub_claim COMMAND test_hub_claim)
+
+add_executable(test_hub_claim_seed
+  test_hub_claim_seed.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_claim.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/hub_home_wl.cpp
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src/oobe.cpp)
+target_include_directories(test_hub_claim_seed PRIVATE
+  ${CMAKE_SOURCE_DIR}/system/plna-shell/src)
+target_link_libraries(test_hub_claim_seed PRIVATE
+  plna_json plna_catalog plna_crypto plna_harden plna_ipc)
+add_dependencies(test_hub_claim_seed mkplna packaged)
+add_test(NAME test_hub_claim_seed COMMAND test_hub_claim_seed)
+set_tests_properties(test_hub_claim_seed PROPERTIES
+  ENVIRONMENT "PLNA_MKPLNA_BIN=$<TARGET_FILE:mkplna>;PLNA_PACKAGED_BIN=$<TARGET_FILE:packaged>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
 
 add_executable(test_recovery_qr
   test_recovery_qr.cpp
@@ -172,6 +193,15 @@ target_link_libraries(test_camerad_qr PRIVATE plna_ipc plna_crypto)
 add_dependencies(test_camerad_qr camerad)
 add_test(NAME test_camerad_qr COMMAND test_camerad_qr)
 set_tests_properties(test_camerad_qr PROPERTIES
-  ENVIRONMENT "PLNA_CAMERAD_BIN=$<TARGET_FILE:camerad>;PLNA_ALLOW_BROKER_DIRECT=1"
+  ENVIRONMENT "PLNA_CAMERAD_BIN=$<TARGET_FILE:camerad>;PLNA_ALLOW_BROKER_DIRECT=1;PLNA_DEMO=1"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)
+
+add_executable(test_hub_dashboard_store test_hub_dashboard_store.cpp)
+target_link_libraries(test_hub_dashboard_store PRIVATE plna_harden)
+add_dependencies(test_hub_dashboard_store hub-dashboard)
+add_test(NAME test_hub_dashboard_store COMMAND test_hub_dashboard_store)
+set_tests_properties(test_hub_dashboard_store PROPERTIES
+  ENVIRONMENT "PLNA_HUB_DASHBOARD_BIN=$<TARGET_FILE:hub-dashboard>"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)

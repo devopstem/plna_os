@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace plna::shell {
@@ -13,7 +14,9 @@ namespace plna::shell {
 enum class HubOobeStep {
   Language,
   Network,
-  Profile,
+  Sphere,    // vertical: game_club | retail | smart_home
+  Role,      // site.hub (Server) — room/POS terminals enroll via QR
+  SiteName,  // human site / hub label
   Password,
   Keys,
   Recovery,  // one-time recovery code / QR after claim
@@ -33,7 +36,11 @@ struct HubOobeUi {
   int wifi_scroll = 0;
   std::vector<WifiScanEntry> wifi_scan;
   bool wifi_scanning = false;
-  std::string hub_name = "PLNA Hub";
+  std::string domain = "game_club";  // sphere id
+  int sphere_index = 0;
+  std::string device_role = "site.hub";
+  int role_index = 0;
+  std::string hub_name = "Game Club";
   int name_index = 0;
   std::string password;
   std::string password_confirm;
@@ -54,6 +61,9 @@ struct HubOobeUi {
   std::string recovery_new_confirm;
   int recovery_phase = 0;  // 0=code 1=new pin 2=confirm
   std::string status = "Select language";
+  // Passed through to Hub claim. Empty seed dir uses {root}/plna/seed-packages.
+  std::string seed_packages_dir;
+  std::string packaged_bin;
   bool open = false;
   bool done = false;
   bool go_dashboard = false;
@@ -126,8 +136,8 @@ struct HubOobeLayout {
   double osk_row_h = 36;
 };
 
-// OSK rows: letters are lowercase; Shift/Caps apply at insert time.
-// Special tokens: "Sh" shift, "Bk" backspace, "Sp" space.
+// OSK rows: letters lowercase; Shift XOR Caps for letters; Shift alone for
+// digits (row0 becomes !@#$%^&*() while Shift is latched). Special: Sh/Bk/Sp.
 inline constexpr const char* kHubOskRows[] = {
     "1234567890",
     "qwertyuiop",
@@ -149,6 +159,16 @@ struct HubOskKey {
 HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step = HubOobeStep::Language);
 const char* HubOobeTitle(const HubOobeUi& ui);
 int HubOobeStepIndex(HubOobeStep s);
+inline constexpr int kHubOobeRailSteps = 7;
+
+// Chip labels for Sphere / Role / SiteName steps (ru from ui.lang).
+int HubOobeSphereCount();
+const char* HubOobeSphereLabel(const HubOobeUi& ui, int index);
+int HubOobeRoleChipCount(const HubOobeUi& ui);
+const char* HubOobeRoleChipLabel(const HubOobeUi& ui, int index);
+bool HubOobeRoleChipClaimable(const HubOobeUi& ui, int index);
+int HubOobeNamePresetCount(const HubOobeUi& ui);
+const char* HubOobeNamePresetLabel(const HubOobeUi& ui, int index);
 std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift,
                                       bool caps);
 
@@ -157,7 +177,7 @@ void HubOobeUiRefreshScan(HubOobeUi* ui, const std::string& root);
 bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
                     int width);
 bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
-                  bool shift);
+                  bool shift, std::string_view text = {});
 bool HubOobeUiScroll(HubOobeUi* ui, int discrete_steps);
 bool HubOobeUiTick(HubOobeUi* ui);
 bool HubOobeUiAppendChar(HubOobeUi* ui, char ch);

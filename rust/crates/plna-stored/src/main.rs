@@ -1,15 +1,22 @@
 //! plna-stored — system store broker (ADR-013).
-//! Hub mode binds the LAN catalog. Terminal mode does not open sockets.
+//! Hub mode binds the LAN catalog and `{root}/run/plna-ipc/stored.sock`.
+//! Terminal mode listens only on that broker socket (no LAN bind).
 #![forbid(unsafe_code)]
 
 mod hub_http;
+mod ipc;
 
-use plna_net::HubEndpoint;
-use plna_store_core::{ensure_hub_layout, StoreConfig, StoreMode};
+use plna_net::{
+    ipc_secret_or_default, scaffold_ipc_secret_allowed, HubEndpoint,
+};
+use plna_store_core::{
+    ensure_hub_layout, ingest_local, seed_wishlist_ingest_and_install, StoreConfig, StoreMode,
+};
 use std::env;
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::thread;
 
 fn usage() {
     eprintln!(
@@ -24,8 +31,22 @@ fn usage() {
            --hub-host <name>     Hub hostname (terminal)\n\
            --hub-port <port>     Hub store port (default 8743)\n\
            --listen-port <port>  Hub LAN bind port (default: --hub-port)\n\
-           --packaged <bin>      Path to packaged (install TCB)\n\n\
+           --packaged <bin>      Path to packaged (install TCB)\n\
+           --once ingest|seed    Hub catalog action, then exit (no LAN bind)\n\
+           --package <dir>       .plna directory (--once ingest)\n\
+           --site-priv <file>    32-byte site seed (--once)\n\
+           --seed-packages <dir> Signed package dirs (--once seed)\n\n\
          Fail closed. No telemetry. Terminal has no Internet client.\n\
+         --once ingest|seed updates the hub catalog and exits. It does not\n\
+         bind the LAN listener, the Unix broker, mint site.token, or\n\
+         generate TLS.\n\
+         Unix IPC (broker tree, not plna-app-ipc):\n\
+           {{root}}/run/plna-ipc/stored.sock  mode 0600\n\
+           Frame [u32 BE length][JSON]. Gateway HMAC-SHA512 required\n\
+           (PLNA_IPC_SECRET required in production; plna-dev-secret only with\n\
+           PLNA_DEMO=1). Unknown methods denied.\n\
+         Hub: LAN HTTPS on this thread, IPC accept loop on a side thread.\n\
+         Terminal: IPC only. Stays up after ready. No LAN bind.\n\
          Hub listens on 127.0.0.1 by default (use --listen-addr) with TLS;\n\
          GETs require X-Plna-Hub-Token matching hub_store/site.token.\n\
          First start writes {{hub-store}}/tls/hub.crt and hub.key if missing.\n\
@@ -35,10 +56,21 @@ fn usage() {
     );
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnceCmd {
+    Ingest,
+    Seed,
+}
+
+#[derive(Debug)]
 struct Parsed {
     cfg: StoreConfig,
     listen_port: u16,
     listen_addr: Ipv4Addr,
+    once: Option<OnceCmd>,
+    package: Option<PathBuf>,
+    site_priv: Option<PathBuf>,
+    seed_packages: Option<PathBuf>,
 }
 
 fn parse_args(args: &[String]) -> Result<Parsed, String> {
@@ -52,6 +84,10 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut listen_port: Option<u16> = None;
     let mut listen_addr = Ipv4Addr::LOCALHOST;
     let mut packaged = PathBuf::from("packaged");
+    let mut once: Option<OnceCmd> = None;
+    let mut package: Option<PathBuf> = None;
+    let mut site_priv: Option<PathBuf> = None;
+    let mut seed_packages: Option<PathBuf> = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -111,6 +147,41 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             "--packaged" => {
                 i += 1;
                 packaged = PathBuf::from(args.get(i).ok_or("missing --packaged")?);
+            }
+            "--once" => {
+                if once.is_some() {
+                    return Err("duplicate --once".into());
+                }
+                i += 1;
+                let verb = args.get(i).ok_or("missing --once verb")?;
+                once = Some(match verb.as_str() {
+                    "ingest" => OnceCmd::Ingest,
+                    "seed" => OnceCmd::Seed,
+                    _ => return Err("--once must be ingest|seed".into()),
+                });
+            }
+            "--package" => {
+                if package.is_some() {
+                    return Err("duplicate --package".into());
+                }
+                i += 1;
+                package = Some(PathBuf::from(args.get(i).ok_or("missing --package")?));
+            }
+            "--site-priv" => {
+                if site_priv.is_some() {
+                    return Err("duplicate --site-priv".into());
+                }
+                i += 1;
+                site_priv = Some(PathBuf::from(args.get(i).ok_or("missing --site-priv")?));
+            }
+            "--seed-packages" => {
+                if seed_packages.is_some() {
+                    return Err("duplicate --seed-packages".into());
+                }
+                i += 1;
+                seed_packages = Some(PathBuf::from(
+                    args.get(i).ok_or("missing --seed-packages")?,
+                ));
             }
             "-h" | "--help" => {
                 usage();
@@ -180,11 +251,104 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
         return Err("listen port invalid".into());
     }
 
+    match once {
+        Some(OnceCmd::Ingest) => {
+            if package.is_none() || site_priv.is_none() {
+                return Err("--once ingest requires --package and --site-priv".into());
+            }
+            if seed_packages.is_some() {
+                return Err("--seed-packages is not valid with --once ingest".into());
+            }
+        }
+        Some(OnceCmd::Seed) => {
+            if seed_packages.is_none() || site_priv.is_none() {
+                return Err("--once seed requires --seed-packages and --site-priv".into());
+            }
+            if package.is_some() {
+                return Err("--package is not valid with --once seed".into());
+            }
+        }
+        None => {
+            if package.is_some() || site_priv.is_some() || seed_packages.is_some() {
+                return Err("--package/--site-priv/--seed-packages require --once".into());
+            }
+        }
+    }
+
     Ok(Parsed {
         cfg,
         listen_port,
         listen_addr,
+        once,
+        package,
+        site_priv,
+        seed_packages,
     })
+}
+
+fn run_once(
+    cfg: &StoreConfig,
+    once: OnceCmd,
+    package: Option<PathBuf>,
+    site_priv: Option<PathBuf>,
+    seed_packages: Option<PathBuf>,
+) -> ExitCode {
+    if cfg.mode != StoreMode::Hub {
+        eprintln!("DENIED: --once requires --mode hub");
+        return ExitCode::from(2);
+    }
+    let Some(site_priv) = site_priv else {
+        eprintln!("DENIED: --site-priv required");
+        return ExitCode::from(2);
+    };
+    if let Err(e) = ensure_hub_layout(cfg) {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
+    match once {
+        OnceCmd::Ingest => {
+            let Some(package) = package else {
+                eprintln!("DENIED: --package required");
+                return ExitCode::from(2);
+            };
+            match ingest_local(cfg, &package, &site_priv) {
+                Ok(entry) => {
+                    println!(
+                        "plna-stored mode=hub once=ingest root={} hub_store={} id={} version={} status=ok",
+                        cfg.sysroot.display(),
+                        cfg.hub_store.display(),
+                        entry.id,
+                        entry.version
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        OnceCmd::Seed => {
+            let Some(seed_packages) = seed_packages else {
+                eprintln!("DENIED: --seed-packages required");
+                return ExitCode::from(2);
+            };
+            match seed_wishlist_ingest_and_install(cfg, &site_priv, &seed_packages, false) {
+                Ok(()) => {
+                    println!(
+                        "plna-stored mode=hub once=seed root={} hub_store={} status=ok",
+                        cfg.sysroot.display(),
+                        cfg.hub_store.display()
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -197,6 +361,10 @@ fn main() -> ExitCode {
         cfg,
         listen_port,
         listen_addr,
+        once,
+        package,
+        site_priv,
+        seed_packages,
     } = match parse_args(&args) {
         Ok(c) => c,
         Err(e) if e.is_empty() => return ExitCode::SUCCESS,
@@ -207,34 +375,74 @@ fn main() -> ExitCode {
         }
     };
 
+    if let Some(once) = once {
+        return run_once(&cfg, once, package, site_priv, seed_packages);
+    }
+
+    let boot_secret = ipc_secret_or_default(env::var("PLNA_IPC_SECRET").ok().as_deref());
+    if !scaffold_ipc_secret_allowed(&boot_secret) {
+        eprintln!(
+            "plna-stored: DENIED default plna-dev-secret \
+             (set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)"
+        );
+        return ExitCode::from(2);
+    }
+
     match cfg.mode {
         StoreMode::Hub => {
             if let Err(e) = ensure_hub_layout(&cfg) {
                 eprintln!("{e}");
                 return ExitCode::FAILURE;
             }
-            // Self-signed hub cert. Terminal trust is a later copy/pin, not here.
-            if let Err(e) = hub_http::ensure_hub_tls(&cfg.hub_store) {
-                eprintln!("{e}");
-                return ExitCode::FAILURE;
-            }
-            if let Err(e) = hub_http::ensure_site_token(&cfg.hub_store) {
-                eprintln!("{e}");
-                return ExitCode::FAILURE;
-            }
-            let listener = match hub_http::bind_hub_listener_on(listen_addr, listen_port) {
+            let ipc_listener = match ipc::bind_broker_socket(&cfg.sysroot) {
                 Ok(l) => l,
                 Err(e) => {
                     eprintln!("{e}");
                     return ExitCode::FAILURE;
                 }
             };
+            let ipc_sock = ipc::stored_sock(&cfg.sysroot);
+            // Self-signed hub cert. Terminal trust is a later copy/pin, not here.
+            if let Err(e) = hub_http::ensure_hub_tls(&cfg.hub_store) {
+                eprintln!("{e}");
+                let _ = std::fs::remove_file(&ipc_sock);
+                return ExitCode::FAILURE;
+            }
+            if let Err(e) = hub_http::ensure_site_token(&cfg.hub_store) {
+                eprintln!("{e}");
+                let _ = std::fs::remove_file(&ipc_sock);
+                return ExitCode::FAILURE;
+            }
+            let listener = match hub_http::bind_hub_listener_on(listen_addr, listen_port) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}");
+                    let _ = std::fs::remove_file(&ipc_sock);
+                    return ExitCode::FAILURE;
+                }
+            };
+            let ipc_cfg = cfg.clone();
+            if thread::Builder::new()
+                .name("plna-stored-ipc".into())
+                .spawn(move || {
+                    if let Err(e) = ipc::serve_listener(ipc_listener, &ipc_cfg) {
+                        eprintln!("{e}");
+                        std::process::exit(1);
+                    }
+                })
+                .is_err()
+            {
+                eprintln!("DENIED: ipc thread");
+                let _ = std::fs::remove_file(&ipc_sock);
+                return ExitCode::FAILURE;
+            }
             println!(
-                "plna-stored mode=hub root={} hub_store={} listen={}:{} tls=hub.crt token=site.token status=ready",
+                "plna-stored mode=hub root={} hub_store={} listen={}:{} ipc={} tls=hub.crt token=site.token status=ready",
                 cfg.sysroot.display(),
                 cfg.hub_store.display(),
                 listen_addr,
-                listen_port
+                listen_port,
+                ipc_sock.display()
             );
             if let Err(e) = hub_http::serve_hub_listener(listener, &cfg.hub_store) {
                 eprintln!("{e}");
@@ -242,13 +450,89 @@ fn main() -> ExitCode {
             }
         }
         StoreMode::Terminal => {
+            let ipc_listener = match ipc::bind_broker_socket(&cfg.sysroot) {
+                Ok(l) => l,
+                Err(e) => {
+                    eprintln!("{e}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let ep = cfg.hub_endpoint.as_ref().expect("checked");
             println!(
-                "plna-stored mode=terminal root={} hub={} status=ready (fetch via netd http_get_hub)",
+                "plna-stored mode=terminal root={} hub={} ipc={} status=ready (fetch via netd http_get_hub)",
                 cfg.sysroot.display(),
-                ep.authority().unwrap_or_else(|_| "?".into())
+                ep.authority().unwrap_or_else(|_| "?".into()),
+                ipc::stored_sock(&cfg.sysroot).display()
             );
+            if let Err(e) = ipc::serve_listener(ipc_listener, &cfg) {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
         }
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod parse_tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn once_ingest_parses() {
+        let parsed = parse_args(&args(&[
+            "--mode",
+            "hub",
+            "--root",
+            "/tmp/plna-root",
+            "--once",
+            "ingest",
+            "--package",
+            "/tmp/pkg.plna",
+            "--site-priv",
+            "/tmp/site.priv",
+        ]))
+        .unwrap();
+        assert_eq!(parsed.once, Some(OnceCmd::Ingest));
+        assert_eq!(parsed.cfg.mode, StoreMode::Hub);
+        assert!(parsed.package.is_some());
+        assert!(parsed.site_priv.is_some());
+    }
+
+    #[test]
+    fn once_seed_rejects_package_flag() {
+        let err = parse_args(&args(&[
+            "--mode",
+            "hub",
+            "--root",
+            "/tmp/plna-root",
+            "--once",
+            "seed",
+            "--seed-packages",
+            "/tmp/seed",
+            "--site-priv",
+            "/tmp/site.priv",
+            "--package",
+            "/tmp/pkg",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("not valid"), "{err}");
+    }
+
+    #[test]
+    fn once_verb_must_be_ingest_or_seed() {
+        let err = parse_args(&args(&[
+            "--mode",
+            "hub",
+            "--root",
+            "/tmp/plna-root",
+            "--once",
+            "publish",
+        ]))
+        .unwrap_err();
+        assert!(err.contains("ingest|seed"), "{err}");
+    }
 }

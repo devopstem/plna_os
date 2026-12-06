@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "plna-crypto"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -383,7 +383,7 @@ dependencies = [
 
 [[package]]
 name = "plna-net"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
  "hex",
  "hmac",
@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "plna-pkg"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -404,20 +404,22 @@ dependencies = [
 
 [[package]]
 name = "plna-store-core"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
  "ed25519-dalek",
+ "hex",
  "plna-crypto",
  "plna-net",
  "plna-pkg",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 
 [[package]]
 name = "plna-store-ui"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
  "plna-pkg",
  "plna-store-core",
@@ -427,10 +429,12 @@ dependencies = [
 
 [[package]]
 name = "plna-stored"
-version = "0.18.0"
+version = "0.19.1"
 dependencies = [
+ "ed25519-dalek",
  "hex",
  "plna-net",
+ "plna-pkg",
  "plna-store-core",
  "rcgen",
  "rustls",

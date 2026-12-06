@@ -60,6 +60,7 @@ int main(int argc, char** argv) {
   std::string hub_store;
   std::string enroll_bin = "plna-enroll";
   std::string packaged_bin;
+  std::string seed_packages_dir;
   std::string securityd_bin = "securityd";
   std::string owner_pin;
   bool seed_hub_home = false;  // demo/debug only — claim blank site.hub then UI
@@ -80,6 +81,7 @@ int main(int argc, char** argv) {
     else if (a == "--hub-store" && i + 1 < argc) hub_store = argv[++i];
     else if (a == "--enroll-bin" && i + 1 < argc) enroll_bin = argv[++i];
     else if (a == "--packaged" && i + 1 < argc) packaged_bin = argv[++i];
+    else if (a == "--seed-packages" && i + 1 < argc) seed_packages_dir = argv[++i];
     else if (a == "--securityd-bin" && i + 1 < argc) securityd_bin = argv[++i];
     else if (a == "--owner-pin" && i + 1 < argc) owner_pin = argv[++i];
     else if (a == "--socket" && i + 1 < argc) opt.nested_socket = argv[++i];
@@ -93,7 +95,8 @@ int main(int argc, char** argv) {
           << "  plna-shell --oobe-apply --root <sysroot> --enroll-profile <json> "
              "--hub-pub <pub> [--hub-store <dir>]\n"
           << "  plna-shell --dump-png <file.png>\n"
-          << "  plna-shell --wayland --seed-hub-home --root <sysroot>  (demo home)\n"
+          << "  plna-shell --wayland --seed-hub-home --root <sysroot>"
+             " [--packaged <bin>] [--seed-packages <dir>]  (demo home)\n"
           << "Blank device (no enroll.json) → OOBE: lang → wifi stub → enroll.\n";
       return 0;
     }
@@ -103,6 +106,7 @@ int main(int argc, char** argv) {
   opt.hub_store = hub_store;
   opt.enroll_bin = enroll_bin;
   opt.packaged_bin = packaged_bin;
+  opt.seed_packages_dir = seed_packages_dir;
   opt.securityd_bin = securityd_bin;
 
   if (const char* e = std::getenv("PLNA_ENROLL_BIN")) {
@@ -141,6 +145,12 @@ int main(int argc, char** argv) {
         in.hub_name = "PLNA Hub";
         in.owner_pin = "PlnaHub1!";
         in.wifi_ssid.clear();
+        in.packaged_bin = opt.packaged_bin;
+        in.seed_packages_dir = opt.seed_packages_dir;
+        // Demo without --seed-packages may claim empty; factory must ship seed.
+        if (in.seed_packages_dir.empty()) {
+          ::setenv("PLNA_ALLOW_EMPTY_HUB_SEED", "1", 1);
+        }
         std::string err;
         if (!plna::shell::CompleteHubClaim(opt.root, in, &err)) {
           explicit_bzero(in.owner_pin.data(), in.owner_pin.size());

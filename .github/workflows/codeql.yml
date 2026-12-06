@@ -57,5 +57,7 @@ jobs:
         uses: github/codeql-action/analyze@v3
         with:
           category: "/language:c-cpp"
-          # Fail the check on any CodeQL security finding of error severity
+          # upload=always: SARIF is uploaded even if the analyze step fails.
+          # Findings themselves do NOT fail this job — enforce via GitHub
+          # code-scanning branch protection / security severity settings.
           upload: always

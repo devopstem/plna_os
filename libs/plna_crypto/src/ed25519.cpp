@@ -82,6 +82,26 @@ Ed25519KeyPair GenerateEd25519KeyPair() {
   return kp;
 }
 
+bool PublicKeyFromSeed(std::span<const uint8_t> private_seed32,
+                       std::vector<uint8_t>& out32) {
+  if (private_seed32.size() != 32) return false;
+  EVP_PKEY* pkey = nullptr;
+  try {
+    pkey = PkeyFromSeed(private_seed32);
+  } catch (...) {
+    return false;
+  }
+  out32.assign(32, 0);
+  size_t pub_len = 32;
+  const int ok = EVP_PKEY_get_raw_public_key(pkey, out32.data(), &pub_len);
+  EVP_PKEY_free(pkey);
+  if (ok != 1 || pub_len != 32) {
+    out32.clear();
+    return false;
+  }
+  return true;
+}
+
 bool WriteKeyPairPem(const Ed25519KeyPair& kp,
                      std::string_view priv_path,
                      std::string_view pub_path) {

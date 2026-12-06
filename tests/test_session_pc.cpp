@@ -115,7 +115,16 @@ int main() {
   assert(a_list.body["sessions"][0]["seat_id"] == "pc-01");
   assert(a_list.body["sessions"][0]["scope"] == "vip-12");
 
-  // TTL expiry on read.
+  // Durability while still inside TTL (before any clock jump past ends_at).
+  {
+    plna::datad::SessionStore reloaded(tmp);
+    auto again = reloaded.Get("vip-99", "pc-01", t0 + 200);
+    assert(again.ok);
+    assert(again.body["active"] == true);
+    assert(again.body["scope"] == "vip-99");
+  }
+
+  // TTL expiry on read (also expires vip-99 in the same on-disk store).
   auto expired = store.Get("vip-12", "pc-01", t0 + 3600);
   assert(expired.ok);
   assert(expired.body["active"] == false);
@@ -140,13 +149,12 @@ int main() {
   assert(missing.ok);
   assert(missing.body["active"] == false);
 
-  // Durability: reload from same dir.
+  // After clock jump, persisted vip-99 must stay expired on reload.
   {
     plna::datad::SessionStore reloaded(tmp);
-    auto again = reloaded.Get("vip-99", "pc-01", t0 + 200);
-    assert(again.ok);
-    assert(again.body["active"] == true);
-    assert(again.body["scope"] == "vip-99");
+    auto dead = reloaded.Get("vip-99", "pc-01", t0 + 3700);
+    assert(dead.ok);
+    assert(dead.body["active"] == false);
   }
   std::cout << "test_session_pc ok\n";
   return 0;

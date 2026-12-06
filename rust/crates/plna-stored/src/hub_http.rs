@@ -577,12 +577,8 @@ fn complete_hub_tls(
     io_result
 }
 
-/// Bind hub listener. Default host is loopback (fail closed).
+/// Bind hub listener. Default callers pass loopback (fail closed).
 /// Pass `0.0.0.0` only with an explicit site token (always required on GETs).
-pub fn bind_hub_listener(port: u16) -> Result<TcpListener, String> {
-    bind_hub_listener_on(Ipv4Addr::LOCALHOST, port)
-}
-
 pub fn bind_hub_listener_on(host: Ipv4Addr, port: u16) -> Result<TcpListener, String> {
     if port == 0 {
         return Err("DENIED: listen port invalid".into());

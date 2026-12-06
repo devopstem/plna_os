@@ -148,6 +148,10 @@ pub struct CatalogEntry {
 pub struct HubCatalog {
     pub plna_store_format: u32,
     pub site_id: String,
+    /// OOBE vertical (`game_club`, `retail`, `retail_sco`, `smart_home`).
+    /// Missing on older indexes. Ingest must round-trip this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
     pub packages: Vec<CatalogEntry>,
 }
 
@@ -158,6 +162,11 @@ impl HubCatalog {
         }
         if self.site_id.is_empty() {
             return Err(PkgError::Denied("site_id required"));
+        }
+        if let Some(domain) = &self.domain {
+            if !domain_ok(domain) {
+                return Err(PkgError::Denied("catalog domain invalid"));
+            }
         }
         for p in &self.packages {
             if p.id.is_empty() || p.version.is_empty() || p.path.is_empty() {
@@ -171,6 +180,14 @@ impl HubCatalog {
         }
         Ok(())
     }
+}
+
+fn domain_ok(domain: &str) -> bool {
+    !domain.is_empty()
+        && domain.len() <= 64
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
 pub fn package_dir_name(id: &str, version: &str) -> String {
@@ -252,5 +269,26 @@ mod tests {
             permissions: vec![],
         };
         assert!(m.validate().is_err());
+    }
+
+    #[test]
+    fn hub_catalog_domain_optional() {
+        let raw = r#"{"plna_store_format":1,"site_id":"neon","packages":[]}"#;
+        let cat: HubCatalog = serde_json::from_str(raw).unwrap();
+        assert!(cat.domain.is_none());
+        cat.validate().unwrap();
+
+        let with = r#"{"plna_store_format":1,"site_id":"neon","domain":"game_club","packages":[]}"#;
+        let cat: HubCatalog = serde_json::from_str(with).unwrap();
+        assert_eq!(cat.domain.as_deref(), Some("game_club"));
+        cat.validate().unwrap();
+
+        let bad = HubCatalog {
+            plna_store_format: 1,
+            site_id: "neon".into(),
+            domain: Some("../etc".into()),
+            packages: vec![],
+        };
+        assert!(bad.validate().is_err());
     }
 }

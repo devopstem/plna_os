@@ -37,18 +37,26 @@ int main() {
   p.lang = "ru";
   p.theme = "graphite";
   p.brightness = 70;
+  p.font_scale = "large";
   std::string err;
   Require(plna::shell::SaveUiPrefs(root.string(), p, &err), err.c_str());
   auto loaded = plna::shell::LoadUiPrefs(root.string());
   Require(loaded.lang == "ru", "lang");
   Require(loaded.theme == "graphite", "theme");
   Require(loaded.brightness == 70, "brightness");
+  Require(loaded.font_scale == "large", "font_scale");
 
   p.theme = "evil/../x";
   Require(!plna::shell::SaveUiPrefs(root.string(), p, &err), "bad theme deny");
   p.theme = "graphite";
   p.brightness = 5;
   Require(!plna::shell::SaveUiPrefs(root.string(), p, &err), "dim deny");
+  p.brightness = 70;
+  p.font_scale = "huge";
+  Require(!plna::shell::SaveUiPrefs(root.string(), p, &err), "font deny");
+  Require(plna::shell::FontScaleOk("small"), "small ok");
+  Require(plna::shell::FontScaleOk("medium"), "medium ok");
+  Require(!plna::shell::FontScaleOk("xl"), "xl deny");
   std::cout << "test_setup_prefs OK\n";
   return 0;
 }

@@ -88,6 +88,24 @@ int main() {
     Require(Run(cmd.str()) == 0, "mkplna build");
   }
 
+  // Preferred pkgs/<name>, then legacy top-level hub-store/<name>.
+  {
+    const fs::path preferred = hub / "pkgs" / pkg_name;
+    fs::create_directories(preferred);
+    fs::copy(pkg, preferred,
+             fs::copy_options::recursive | fs::copy_options::overwrite_existing);
+    fs::path resolved_dir;
+    auto pref = plna::catalog::ResolveHubPackageUrl(
+        "plna://hub/pkgs/" + pkg_name.string(), hub, &resolved_dir);
+    Require(pref.ok, pref.error.c_str());
+    Require(resolved_dir.parent_path().filename() == "pkgs", "prefer pkgs/");
+    fs::remove_all(hub / "pkgs");
+    auto legacy = plna::catalog::ResolveHubPackageUrl(
+        "plna://hub/pkgs/" + pkg_name.string(), hub, &resolved_dir);
+    Require(legacy.ok, legacy.error.c_str());
+    Require(resolved_dir.parent_path().filename() == "hub", "legacy top-level");
+  }
+
   const auto sha =
       plna::crypto::Sha256HexFile((pkg / "content.sqfs").string());
 

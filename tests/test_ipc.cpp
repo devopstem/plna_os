@@ -40,6 +40,20 @@ int main() {
   // DATA_READ must not be enough for exec — router uses RequiredPermission.
   assert(*need != "plna.permission.DATA_READ");
 
+  // ADR-013 store broker: every method maps; unknown method denied.
+  auto st = plna::ipc::RequiredPermission("plna.service.stored/v1", "status");
+  assert(st && *st == "plna.permission.STORE_READ");
+  auto cat =
+      plna::ipc::RequiredPermission("plna.service.stored/v1", "catalog_list");
+  assert(cat && *cat == "plna.permission.STORE_READ");
+  auto ing =
+      plna::ipc::RequiredPermission("plna.service.stored/v1", "ingest_local");
+  assert(ing && *ing == "plna.permission.STORE_WRITE");
+  auto inst =
+      plna::ipc::RequiredPermission("plna.service.stored/v1", "install");
+  assert(inst && *inst == "plna.permission.STORE_WRITE");
+  assert(!plna::ipc::RequiredPermission("plna.service.stored/v1", "drop_all"));
+
   const auto gw = plna::ipc::MintBackendGateway("1", "com.x", "query", secret);
   assert(plna::ipc::VerifyBackendGateway("1", "com.x", "query", gw, secret));
   assert(!plna::ipc::VerifyBackendGateway("1", "com.x", "exec", gw, secret));

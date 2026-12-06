@@ -46,26 +46,80 @@ void ScrubKeyBytes(std::vector<uint8_t>* v) {
   v->clear();
 }
 
+bool SafeHubPkgId(const std::string& id) {
+  if (id.empty() || id.size() > 128 || id.find("..") != std::string::npos) {
+    return false;
+  }
+  for (unsigned char c : id) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
+                    c == '+';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+// Drop packaged installs for hub_packages before domain_seed.json is removed.
+void ScrubInstalledHubPackages(const std::string& root) {
+  const fs::path seed = fs::path(root) / "data" / "system" / "domain_seed.json";
+  std::error_code ec;
+  if (fs::is_symlink(seed, ec) || !fs::is_regular_file(seed)) return;
+  json j;
+  try {
+    std::ifstream in(seed);
+    j = json::parse(in);
+  } catch (...) {
+    return;
+  }
+  if (!j.contains("hub_packages") || !j["hub_packages"].is_array()) return;
+  for (const auto& p : j["hub_packages"]) {
+    if (!p.is_object()) continue;
+    const auto id = p.value("id", "");
+    if (!SafeHubPkgId(id)) continue;
+    fs::remove(fs::path(root) / "data" / "app-images" / (id + ".sqfs"), ec);
+    fs::remove(fs::path(root) / "data" / "system" / "packages" / (id + ".json"),
+               ec);
+    fs::remove_all(fs::path(root) / "apps" / id, ec);
+    fs::remove_all(fs::path(root) / "data" / "apps" / id, ec);
+  }
+}
+
 // Undo mid-flight Hub claim so NeedsOobe stays true and UI can retry.
 void RollbackHubClaimCell(const std::string& root) {
+  ScrubInstalledHubPackages(root);
   const fs::path cell = fs::path(root) / "data" / "system";
   const fs::path keys = fs::path(root) / "data" / "hub" / "keys";
   std::error_code ec;
   for (const char* name :
        {"enroll.json", "enroll.hub.pub", "device_role", "kiosk.json",
         "store_terminal.json", "hub.tls.crt", "hub.site.token",
-        "hub_identity.json", "owner_pin.json", "owner_pin.salt",
-        "recovery_pin.json", "recovery_pin.salt"}) {
+        "hub_identity.json", "site_domain", "domain_seed.json", "owner_pin.json",
+        "owner_pin.salt", "recovery_pin.json", "recovery_pin.salt"}) {
     fs::remove(cell / name, ec);
   }
   fs::remove(keys / "site-hub.seed", ec);
   fs::remove(keys / "site-hub.pub", ec);
+  fs::remove_all(fs::path(root) / "data" / "hub-store", ec);
+  // Mint list is claim-scoped — wipe enroll QR profiles on factory reset.
+  fs::remove_all(fs::path(root) / "data" / "hub" / "enrolls", ec);
 }
 
 bool WriteRaw0600(const fs::path& path, const std::vector<uint8_t>& data,
                   std::string* error) {
   std::error_code ec;
+  // O_NOFOLLOW covers only the leaf; refuse symlink parents.
+  for (fs::path p = path.parent_path(); !p.empty() && p != p.root_path();
+       p = p.parent_path()) {
+    if (fs::is_symlink(p, ec)) {
+      if (error) *error = "DENIED: hub key path is a symlink";
+      return false;
+    }
+  }
   fs::create_directories(path.parent_path(), ec);
+  if (fs::is_symlink(path.parent_path(), ec) || fs::is_symlink(path, ec)) {
+    if (error) *error = "DENIED: hub key path is a symlink";
+    return false;
+  }
   fs::remove(path, ec);
   const int fd =
       ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
@@ -159,6 +213,21 @@ bool ValidHubPassword(std::string_view pw, std::string* error) {
   return true;
 }
 
+bool FactoryResetHub(const std::string& root, std::string_view owner_pin,
+                     std::string* error) {
+  if (!IsHubPcBoard(root)) {
+    if (error) *error = "DENIED: factory reset only on site.hub";
+    return false;
+  }
+  auto chk = plna::harden::CheckOwnerPin(root, owner_pin);
+  if (!chk.ok) {
+    if (error) *error = chk.error.empty() ? "DENIED: owner PIN" : chk.error;
+    return false;
+  }
+  RollbackHubClaimCell(root);
+  return true;
+}
+
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
                       std::string* error,
                       std::string* recovery_plaintext_out) {
@@ -178,6 +247,21 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   }
   if (!ValidHubName(in.hub_name)) {
     if (error) *error = "DENIED: hub name 2..64 printable";
+    return false;
+  }
+  // Hub claim is always site.hub; domain selects the vertical seed profile.
+  static const char* kDomains[] = {
+      "game_club", "retail", "smart_home", "retail_sco", "hospitality",
+      "education", "logistics", "enterprise_kiosk"};
+  bool domain_ok = false;
+  for (const char* d : kDomains) {
+    if (in.domain == d) {
+      domain_ok = true;
+      break;
+    }
+  }
+  if (!domain_ok) {
+    if (error) *error = "DENIED: unknown domain";
     return false;
   }
   if (!WriteLocale(root, in.lang, error)) return false;
@@ -254,6 +338,9 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   const auto now = static_cast<std::int64_t>(std::time(nullptr));
   auto draft = plna::catalog::MakeEnrollDraft(
       "site.hub", in.hub_name, "hub", in.hub_name, now + 10L * 365L * 24L * 3600L);
+  draft["domain"] = in.domain;
+  draft["persist"] = json::array(
+      {"lang", "theme", "site_id", "scope", "device_role", "room_name", "domain"});
   draft["caps"] = json::array({"hub.site"});
   draft["hub_claim"] = true;
   draft["source"] = "hub_oobe";
@@ -304,6 +391,7 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   {
     json id{{"name", in.hub_name},
             {"role", "site.hub"},
+            {"domain", in.domain},
             {"source", "hub_oobe"},
             {"priv", "data/hub/keys/site-hub.seed"}};
     std::ofstream o(cell / "hub_identity.json");
@@ -314,7 +402,38 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
     }
     o << id.dump(2) << "\n";
   }
-  if (!WriteKioskAfterEnroll(root, "site.hub", error)) {
+  {
+    std::ofstream o(cell / "site_domain");
+    if (!o) {
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      return fail("DENIED: site_domain");
+    }
+    o << in.domain << "\n";
+  }
+  if (!WriteDomainSeedAfterHubClaim(root, in.domain, error)) {
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    RollbackHubClaimCell(root);
+    return false;
+  }
+  if (!WriteKioskAfterEnroll(root, "site.hub", error, in.domain)) {
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    RollbackHubClaimCell(root);
+    return false;
+  }
+  if (!InitHubStoreAfterClaim(root, in.hub_name, in.domain, kp.private_key,
+                              error)) {
+    ScrubKeyBytes(&kp.private_key);
+    ScrubKeyBytes(&kp.public_key);
+    RollbackHubClaimCell(root);
+    return false;
+  }
+  // Ingest local .plna and packaged-install required hub packages before the
+  // hub private seed is scrubbed. Missing seed dir is a no-op.
+  if (!ApplyHubDomainPackages(root, in.seed_packages_dir, in.packaged_bin,
+                              kp.private_key, error)) {
     ScrubKeyBytes(&kp.private_key);
     ScrubKeyBytes(&kp.public_key);
     RollbackHubClaimCell(root);
