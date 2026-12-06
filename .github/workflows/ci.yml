@@ -52,7 +52,8 @@ jobs:
             libwayland-bin \
             libwayland-client0 \
             libwayland-server0 \
-            libxml2
+            libxml2 \
+            libxkbcommon-dev
 
       - name: Configure
         run: |
