@@ -37,7 +37,8 @@ void Usage() {
          "selfcheck=pass.\n"
       << "\n"
       << "Without --token, mints PLNA_CAP_TOKEN from installed\n"
-      << "manifest.permissions (OEM-restricted perms dropped).\n"
+      << "manifest.permissions. OEM-restricted perms are dropped, except\n"
+      << "STORE_WRITE on com.plna.hub.dashboard.\n"
       << "Bare launch execs manifest.entry with --root <sysroot>.\n"
       << "A -- argv whose first word is an executable replaces the entry\n"
       << "(demo override). Anything else is appended to the entry.\n"
@@ -103,7 +104,8 @@ std::string MintFromManifest(const std::string& package,
   std::vector<std::string> perms;
   int dropped_oem = 0;
   for (const auto& p : manifest.permissions) {
-    if (plna::harden::IsOemRestrictedPermission(p)) {
+    if (plna::harden::IsOemRestrictedPermission(p) &&
+        !plna::harden::OemPermAllowedForPackage(package, p)) {
       ++dropped_oem;
       continue;
     }
@@ -149,7 +151,16 @@ int main(int argc, char** argv) {
     std::string a = argv[i];
     if (a == "--root" && i + 1 < argc) root = argv[++i];
     else if (a == "--package" && i + 1 < argc) package = argv[++i];
-    else if (a == "--no-landlock") landlock = false;
+    else if (a == "--no-landlock") {
+      // Demo/scaffold only — never default-on in production paths.
+      const char* demo = std::getenv("PLNA_DEMO");
+      if (!demo || demo[0] != '1' || demo[1] != '\0') {
+        std::cerr << "plna-spawn: DENIED --no-landlock "
+                     "(requires PLNA_DEMO=1)\n";
+        return 2;
+      }
+      landlock = false;
+    }
     else if (a == "--no-seccomp") seccomp = false;
     else if (a == "--no-namespaces") namespaces = false;
     else if (a == "--no-pid-ns") pid_ns = false;
@@ -279,7 +290,8 @@ int main(int argc, char** argv) {
           std::cerr << "plna-spawn: --token has undeclared perm " << p << "\n";
           return 1;
         }
-        if (plna::harden::IsOemRestrictedPermission(p)) {
+        if (plna::harden::IsOemRestrictedPermission(p) &&
+            !plna::harden::OemPermAllowedForPackage(package, p)) {
           std::cerr << "plna-spawn: --token OEM perm refused: " << p << "\n";
           return 1;
         }

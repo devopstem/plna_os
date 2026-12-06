@@ -6,6 +6,7 @@
 /keys/
 /Testing/
 rust/target/
+/third_party/xkbcommon-root/
 
 # Staged package payloads (binaries copied by stage_content.sh)
 apps/*/content/app/bin/
@@ -32,6 +33,10 @@ cmake_install.cmake
 **/plna/voice/llm/**
 **/plna/voice/tts/voices/**
 !**/plna/voice/**/.gitkeep
+
+# Python debris (local check scripts)
+**/__pycache__/
+*.py[cod]
 
 # OS junk
 .DS_Store

@@ -5,6 +5,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <ctime>
 #include <cstring>
 #include <cstdlib>
@@ -14,9 +15,13 @@
 #include <sstream>
 #include <vector>
 
+#include "plna/crypto/hash.hpp"
+#include "plna/manifest/manifest.hpp"
+
 #include <nlohmann/json.hpp>
 
 #include "plna/catalog/enroll_bind.hpp"
+#include "plna/crypto/ed25519.hpp"
 #include "plna/harden/owner_pin.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/frame.hpp"
@@ -107,6 +112,46 @@ std::vector<std::string> ListTrustedSsids(const std::string& root) {
     out.clear();
   }
   return out;
+}
+
+std::string WifiStatusViaNetd(const std::string& root) {
+  const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
+  if (!fs::exists(sock)) return "netd offline";
+  const int fd = plna::ipc::ConnectUnix(sock.string());
+  if (fd < 0) return "netd offline";
+  plna::ipc::BackendRequest req;
+  req.id = "shell-wifi-status";
+  req.package = "os.plna.shell";
+  req.method = "wifi_status";
+  req.body = json::object();
+  const std::string secret = plna::ipc::DefaultIpcSecret();
+  req.gateway = plna::ipc::MintBackendGateway(req.id, req.package, req.method,
+                                              secret);
+  if (!plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(req))) {
+    plna::ipc::CloseFd(fd);
+    return "netd offline";
+  }
+  std::string raw;
+  if (!plna::ipc::ReadFrame(fd, raw)) {
+    plna::ipc::CloseFd(fd);
+    return "netd offline";
+  }
+  plna::ipc::CloseFd(fd);
+  const auto resp = plna::ipc::ParseResponse(raw);
+  if (!resp.ok) return "netd error";
+  const auto ssid =
+      resp.body.value("active_ssid", resp.body.value("ssid", ""));
+  const auto link = resp.body.value("link", resp.body.value("state", "up"));
+  const auto wlan = resp.body.value("wlan_operstate", "");
+  if (!ssid.empty()) {
+    std::string line = std::string(link) + " · " + ssid;
+    if (!wlan.empty() && wlan != "absent") line += " · " + wlan;
+    return line;
+  }
+  if (!wlan.empty() && wlan != "absent") {
+    return std::string("netd ") + link + " · wlan " + wlan;
+  }
+  return std::string("netd ") + link;
 }
 
 std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
@@ -490,8 +535,1089 @@ bool StubConnectWifi(const std::string& root, const std::string& ssid,
   return true;
 }
 
+bool WriteDomainSeedAfterHubClaim(const std::string& root,
+                                  std::string_view domain, std::string* error) {
+  const fs::path cell = fs::path(root) / "data" / "system";
+  fs::create_directories(cell);
+  json seed{{"plna_domain_seed_format", 1},
+            {"domain", std::string(domain)},
+            {"role", "site.hub"},
+            {"source", "hub_oobe"}};
+  if (domain == "game_club") {
+    seed["seed_profile"] = "game_club.server";
+    seed["hub_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"},
+              {"required", true}}});
+    seed["store_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"}},
+         json{{"id", "com.plna.club.room"}, {"version", "0.1.0"}}});
+    seed["terminal_default_role"] = "club.room";
+    seed["terminal_launcher"] = "com.plna.club.room";
+    seed["notes"] = "Session + IoT room packages enroll via Hub QR";
+  } else if (domain == "retail" || domain == "retail_sco") {
+    seed["seed_profile"] = "retail.server";
+    seed["hub_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"},
+              {"required", true}}});
+    seed["store_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"}},
+         json{{"id", "com.plna.retail.planogram"}, {"version", "0.1.0"}}});
+    seed["terminal_default_role"] =
+        domain == "retail_sco" ? "retail.self_checkout" : "retail.pos";
+    seed["terminal_launcher"] = "com.plna.retail.planogram";
+    seed["notes"] = "POS / merchandiser terminals enroll via Hub QR";
+  } else if (domain == "smart_home") {
+    seed["seed_profile"] = "smart_home.server";
+    seed["hub_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"},
+              {"required", true}}});
+    seed["store_packages"] = json::array(
+        {json{{"id", "com.plna.hub.dashboard"}, {"version", "0.1.0"}}});
+    seed["terminal_default_role"] = "home.zone";
+    seed["terminal_launcher"] = "";
+    seed["notes"] = "Zone panels enroll via Hub QR";
+  } else {
+    if (error) *error = "DENIED: no domain seed for vertical";
+    return false;
+  }
+  std::ofstream o(cell / "domain_seed.json");
+  if (!o) {
+    if (error) *error = "DENIED: cannot write domain_seed.json";
+    return false;
+  }
+  o << seed.dump(2) << "\n";
+  return true;
+}
+
+bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
+                            std::string_view domain,
+                            std::span<const uint8_t> hub_priv_seed32,
+                            std::string* error) {
+  if (hub_priv_seed32.size() != 32) {
+    if (error) *error = "DENIED: hub store needs 32-byte seed";
+    return false;
+  }
+  if (site_id.empty()) {
+    if (error) *error = "DENIED: hub store site_id";
+    return false;
+  }
+  const fs::path data = fs::path(root) / "data";
+  const fs::path store = data / "hub-store";
+  const fs::path cell = data / "system";
+  std::error_code ec;
+  // Refuse symlink parents — O_NOFOLLOW only covers the final component.
+  for (const auto& p : {data, store, cell, store / "pkgs", store / "tls",
+                        store / "publishers"}) {
+    if (fs::is_symlink(p, ec)) {
+      if (error) *error = "DENIED: hub-store path is a symlink";
+      return false;
+    }
+  }
+  for (const char* sub : {"pkgs", "tls", "publishers"}) {
+    fs::create_directories(store / sub, ec);
+    if (ec) {
+      if (error) *error = "DENIED: hub-store mkdir";
+      return false;
+    }
+    if (fs::is_symlink(store / sub, ec) || fs::is_symlink(store, ec)) {
+      if (error) *error = "DENIED: hub-store path is a symlink";
+      return false;
+    }
+  }
+  // Mint site.token (0600) — LAN catalog auth (ADR-013).
+  {
+    const fs::path tok = store / "site.token";
+    fs::remove(tok, ec);
+    unsigned char raw[32];
+    const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0 || ::read(fd, raw, sizeof(raw)) != 32) {
+      if (fd >= 0) ::close(fd);
+      if (error) *error = "DENIED: site.token entropy";
+      return false;
+    }
+    ::close(fd);
+    static const char* hex = "0123456789abcdef";
+    std::string token;
+    token.resize(64);
+    for (size_t i = 0; i < 32; ++i) {
+      token[i * 2] = hex[raw[i] >> 4];
+      token[i * 2 + 1] = hex[raw[i] & 0xf];
+    }
+    explicit_bzero(raw, sizeof(raw));
+    const int tfd =
+        ::open(tok.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+               0600);
+    if (tfd < 0) {
+      if (error) *error = "DENIED: cannot create site.token";
+      return false;
+    }
+    const ssize_t n = ::write(tfd, token.data(), token.size());
+    ::close(tfd);
+    if (n != 64) {
+      if (error) *error = "DENIED: short site.token write";
+      return false;
+    }
+    fs::create_directories(cell, ec);
+    fs::remove(cell / "hub.site.token", ec);
+    const int cfd = ::open((cell / "hub.site.token").c_str(),
+                           O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                           0600);
+    if (cfd < 0) {
+      if (error) *error = "DENIED: hub.site.token";
+      return false;
+    }
+    const ssize_t cn = ::write(cfd, token.data(), token.size());
+    ::close(cfd);
+    explicit_bzero(token.data(), token.size());
+    if (cn != 64) {
+      if (error) *error = "DENIED: hub.site.token write";
+      return false;
+    }
+  }
+  // Empty signed catalog — packages filled when .plna are ingested.
+  {
+    json index{{"plna_store_format", 1},
+               {"site_id", site_id},
+               {"domain", std::string(domain)},
+               {"packages", json::array()}};
+    const fs::path idx = store / "index.json";
+    fs::remove(idx, ec);
+    {
+      std::ofstream o(idx);
+      if (!o) {
+        if (error) *error = "DENIED: hub-store index.json";
+        return false;
+      }
+      o << index.dump(2) << "\n";
+    }
+    if (!plna::crypto::SignFileDetached(idx.string(),
+                                        (store / "index.json.sig").string(),
+                                        hub_priv_seed32)) {
+      if (error) *error = "DENIED: cannot sign hub catalog";
+      return false;
+    }
+  }
+  // Wishlist from domain_seed (wanted packages — not yet in catalog).
+  {
+    json wanted = json::array();
+    const fs::path seed_path = cell / "domain_seed.json";
+    if (fs::is_regular_file(seed_path)) {
+      try {
+        std::ifstream in(seed_path);
+        auto seed = json::parse(in);
+        if (seed.contains("store_packages") && seed["store_packages"].is_array()) {
+          wanted = seed["store_packages"];
+        }
+      } catch (...) {
+        if (error) *error = "DENIED: domain_seed parse for wishlist";
+        return false;
+      }
+    }
+    json wish{{"plna_store_wishlist_format", 1},
+              {"site_id", site_id},
+              {"domain", std::string(domain)},
+              {"wanted", std::move(wanted)}};
+    std::ofstream o(store / "wishlist.json");
+    if (!o) {
+      if (error) *error = "DENIED: wishlist.json";
+      return false;
+    }
+    o << wish.dump(2) << "\n";
+  }
+  return true;
+}
+
+namespace {
+
+bool SafeToken(const std::string& s) {
+  if (s.empty() || s.size() > 128 || s.find("..") != std::string::npos) {
+    return false;
+  }
+  for (unsigned char c : s) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
+                    c == '+';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+bool IsPlnaDirName(const std::string& name) {
+  return name.size() >= 7 && name.ends_with(".plna") && SafeToken(name);
+}
+
+bool PathUnder(const fs::path& root, const fs::path& child, std::string* error,
+               const char* what) {
+  std::error_code ec;
+  const auto base = fs::weakly_canonical(root, ec);
+  if (ec) {
+    if (error) *error = std::string("DENIED: ") + what + " canonical";
+    return false;
+  }
+  const auto full = fs::weakly_canonical(child, ec);
+  if (ec) {
+    if (error) *error = std::string("DENIED: ") + what + " path";
+    return false;
+  }
+  const auto b = base.string();
+  const auto f = full.string();
+  if (!(f == b || (f.size() > b.size() && f[b.size()] == '/' &&
+                   f.compare(0, b.size(), b) == 0))) {
+    if (error) *error = std::string("DENIED: ") + what + " escapes root";
+    return false;
+  }
+  return true;
+}
+
+bool WriteTextNoFollow(const fs::path& path, const std::string& text,
+                       std::string* error) {
+  std::error_code ec;
+  if (fs::is_symlink(path, ec)) {
+    fs::remove(path, ec);
+    if (ec) {
+      if (error) *error = "DENIED: catalog symlink";
+      return false;
+    }
+  } else if (fs::exists(path)) {
+    fs::remove(path, ec);
+    if (ec) {
+      if (error) *error = "DENIED: cannot replace catalog";
+      return false;
+    }
+  }
+  const int fd =
+      ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0644);
+  if (fd < 0) {
+    if (error) *error = "DENIED: hub-store index.json";
+    return false;
+  }
+  size_t off = 0;
+  while (off < text.size()) {
+    const ssize_t w = ::write(fd, text.data() + off, text.size() - off);
+    if (w < 0) {
+      ::close(fd);
+      fs::remove(path, ec);
+      if (error) *error = "DENIED: hub-store index.json";
+      return false;
+    }
+    off += static_cast<size_t>(w);
+  }
+  if (::close(fd) != 0) {
+    fs::remove(path, ec);
+    if (error) *error = "DENIED: hub-store index.json";
+    return false;
+  }
+  return true;
+}
+
+// Package payloads can exceed the TLS-cert copier cap. Mode 0644, no symlink follow.
+bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* error) {
+  std::error_code ec;
+  if (fs::is_symlink(src, ec) || ec) {
+    if (error) *error = "DENIED: package symlink";
+    return false;
+  }
+  const int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (sfd < 0) {
+    if (error) *error = "DENIED: open package file";
+    return false;
+  }
+  struct stat st {};
+  if (::fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+    ::close(sfd);
+    if (error) *error = "DENIED: package file not regular";
+    return false;
+  }
+  constexpr off_t kMax = 512L * 1024L * 1024L;
+  if (st.st_size > kMax) {
+    ::close(sfd);
+    if (error) *error = "DENIED: package file too large";
+    return false;
+  }
+  fs::create_directories(dst.parent_path(), ec);
+  if (ec) {
+    ::close(sfd);
+    if (error) *error = "DENIED: package mkdir";
+    return false;
+  }
+  if (fs::is_symlink(dst)) {
+    ::close(sfd);
+    if (error) *error = "DENIED: package dest symlink";
+    return false;
+  }
+  fs::remove(dst, ec);
+  const int dfd =
+      ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0644);
+  if (dfd < 0) {
+    ::close(sfd);
+    if (error) *error = "DENIED: create package file";
+    return false;
+  }
+  char buf[1 << 16];
+  off_t left = st.st_size;
+  while (left > 0) {
+    const size_t chunk = static_cast<size_t>(
+        std::min<off_t>(left, static_cast<off_t>(sizeof(buf))));
+    const ssize_t n = ::read(sfd, buf, chunk);
+    if (n <= 0) {
+      ::close(sfd);
+      ::close(dfd);
+      fs::remove(dst, ec);
+      if (error) *error = "DENIED: short package read";
+      return false;
+    }
+    ssize_t woff = 0;
+    while (woff < n) {
+      const ssize_t w = ::write(dfd, buf + woff, static_cast<size_t>(n - woff));
+      if (w < 0) {
+        ::close(sfd);
+        ::close(dfd);
+        fs::remove(dst, ec);
+        if (error) *error = "DENIED: short package write";
+        return false;
+      }
+      woff += w;
+    }
+    left -= n;
+  }
+  ::close(sfd);
+  if (::close(dfd) != 0) {
+    fs::remove(dst, ec);
+    if (error) *error = "DENIED: package close";
+    return false;
+  }
+  return true;
+}
+
+bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* error) {
+  const auto name = dest.filename().string();
+  if (!IsPlnaDirName(name)) {
+    if (error) *error = "DENIED: package name";
+    return false;
+  }
+  std::error_code ec;
+  const auto parent = fs::weakly_canonical(dest.parent_path(), ec);
+  if (ec) {
+    if (error) *error = "DENIED: package parent";
+    return false;
+  }
+  if (!PathUnder(store, parent, error, "package parent")) return false;
+  if (fs::is_symlink(dest, ec)) {
+    if (error) *error = "DENIED: package dest symlink";
+    return false;
+  }
+  ec.clear();
+  if (fs::exists(dest, ec) && !ec) {
+    if (!fs::is_directory(dest) || fs::is_symlink(dest)) {
+      if (error) *error = "DENIED: package dest";
+      return false;
+    }
+    if (!PathUnder(store, dest, error, "package")) return false;
+    fs::remove_all(dest, ec);
+    if (ec) {
+      if (error) *error = "DENIED: cannot replace package dir";
+      return false;
+    }
+  }
+  fs::create_directories(dest, ec);
+  if (ec || fs::is_symlink(dest) || !fs::is_directory(dest) ||
+      !PathUnder(store, dest, error, "package")) {
+    if (error && error->empty()) *error = "DENIED: package mkdir";
+    return false;
+  }
+  return true;
+}
+
+bool PackageLayoutOk(const fs::path& dir, std::string* error) {
+  std::error_code ec;
+  if (fs::is_symlink(dir, ec) || !fs::is_directory(dir)) {
+    if (error) *error = "DENIED: .plna must be a directory";
+    return false;
+  }
+  static constexpr const char* kFiles[] = {
+      "manifest.json", "manifest.json.sig", "content.sqfs", "content.sqfs.sig"};
+  bool seen[4] = {};
+  int n = 0;
+  ec.clear();
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const fs::path p = it->path();
+    std::error_code sec;
+    if (fs::is_symlink(p, sec)) {
+      if (error) *error = "DENIED: symlink inside .plna";
+      return false;
+    }
+    if (!fs::is_regular_file(p)) {
+      if (error) *error = "DENIED: .plna layout";
+      return false;
+    }
+    const auto fname = p.filename().string();
+    bool known = false;
+    for (int i = 0; i < 4; ++i) {
+      if (fname == kFiles[i]) {
+        seen[i] = true;
+        known = true;
+        break;
+      }
+    }
+    if (!known) {
+      if (error) *error = "DENIED: unexpected file in .plna";
+      return false;
+    }
+    ++n;
+  }
+  if (ec || n != 4) {
+    if (error) *error = "DENIED: .plna layout";
+    return false;
+  }
+  for (bool s : seen) {
+    if (!s) {
+      if (error) *error = "DENIED: .plna layout";
+      return false;
+    }
+  }
+  return true;
+}
+
+bool VerifyPlnaSigs(const fs::path& dir, const std::vector<uint8_t>& pub,
+                    std::string* error) {
+  try {
+    if (!plna::crypto::VerifyFileDetached((dir / "manifest.json").string(),
+                                          (dir / "manifest.json.sig").string(),
+                                          pub)) {
+      if (error) *error = "DENIED: manifest signature";
+      return false;
+    }
+    if (!plna::crypto::VerifyFileDetached((dir / "content.sqfs").string(),
+                                          (dir / "content.sqfs.sig").string(),
+                                          pub)) {
+      if (error) *error = "DENIED: content signature";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: package signature";
+    return false;
+  }
+  return true;
+}
+
+bool LoadPublisherPub(const fs::path& pub_path, std::vector<uint8_t>* pub,
+                      std::string* error) {
+  std::error_code ec;
+  if (fs::is_symlink(pub_path, ec) || !fs::is_regular_file(pub_path)) {
+    if (error) *error = "DENIED: publisher pubkey";
+    return false;
+  }
+  try {
+    if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), *pub) ||
+        pub->size() != 32) {
+      if (error) *error = "DENIED: publisher pubkey";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: publisher pubkey";
+    return false;
+  }
+  return true;
+}
+
+bool ReadManifest(const fs::path& dir, plna::manifest::Manifest* m,
+                  std::string* error) {
+  try {
+    std::ifstream in(dir / "manifest.json");
+    if (!in) {
+      if (error) *error = "DENIED: manifest parse";
+      return false;
+    }
+    const std::string text((std::istreambuf_iterator<char>(in)), {});
+    *m = plna::manifest::Parse(text);
+  } catch (...) {
+    if (error) *error = "DENIED: manifest parse";
+    return false;
+  }
+  if (!plna::manifest::Validate(*m).empty()) {
+    if (error) *error = "DENIED: manifest invalid";
+    return false;
+  }
+  if (!SafeToken(m->package) || !SafeToken(m->version) || !SafeToken(m->publisher)) {
+    if (error) *error = "DENIED: manifest identity";
+    return false;
+  }
+  return true;
+}
+
+bool ContentHashOk(const fs::path& dir, const plna::manifest::Manifest& m,
+                   std::string* error) {
+  try {
+    const auto actual =
+        plna::crypto::Sha512HexFile((dir / "content.sqfs").string());
+    if (!plna::crypto::SecureEqual(actual, plna::manifest::ContentHashHex(m))) {
+      if (error) *error = "DENIED: content hash";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: content hash";
+    return false;
+  }
+  return true;
+}
+
+bool CatalogEntryShapeOk(const json& e) {
+  if (!e.is_object()) return false;
+  const auto id = e.value("id", "");
+  const auto ver = e.value("version", "");
+  const auto pub = e.value("publisher", "");
+  const auto path = e.value("path", "");
+  const auto sha = e.value("sha256_sqfs", "");
+  if (!SafeToken(id) || !SafeToken(ver) || !SafeToken(pub)) return false;
+  if (path != std::string("pkgs/") + id + "-" + ver + ".plna") return false;
+  if (sha.size() != 64) return false;
+  for (char c : sha) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+  }
+  return true;
+}
+
+bool ResignCatalog(const fs::path& store, const json& entries,
+                   std::span<const uint8_t> hub_priv_seed32, std::string* error) {
+  const fs::path idx = store / "index.json";
+  const fs::path sig = store / "index.json.sig";
+  std::error_code ec;
+  if (fs::is_symlink(idx, ec) || !fs::is_regular_file(idx)) {
+    if (error) *error = "DENIED: hub-store index.json";
+    return false;
+  }
+  if (fs::is_symlink(sig, ec) || !fs::is_regular_file(sig)) {
+    if (error) *error = "DENIED: hub catalog signature missing";
+    return false;
+  }
+  std::vector<uint8_t> pub;
+  if (!plna::crypto::PublicKeyFromSeed(hub_priv_seed32, pub) || pub.size() != 32) {
+    if (error) *error = "DENIED: hub catalog key";
+    return false;
+  }
+  try {
+    if (!plna::crypto::VerifyFileDetached(idx.string(), sig.string(), pub)) {
+      if (error) *error = "DENIED: hub catalog signature invalid";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: hub catalog signature invalid";
+    return false;
+  }
+  json index;
+  try {
+    std::ifstream in(idx);
+    index = json::parse(in);
+  } catch (...) {
+    if (error) *error = "DENIED: hub catalog parse";
+    return false;
+  }
+  if (!index.is_object() || index.value("plna_store_format", 0) != 1) {
+    if (error) *error = "DENIED: hub catalog format";
+    return false;
+  }
+  json kept = json::array();
+  if (index.contains("packages") && index["packages"].is_array()) {
+    for (const auto& e : index["packages"]) {
+      if (!CatalogEntryShapeOk(e)) {
+        if (error) *error = "DENIED: hub catalog entry invalid";
+        return false;
+      }
+      bool drop = false;
+      for (const auto& n : entries) {
+        if (e.value("id", "") == n.value("id", "") &&
+            e.value("version", "") == n.value("version", "")) {
+          drop = true;
+          break;
+        }
+      }
+      if (!drop) kept.push_back(e);
+    }
+  } else if (index.contains("packages")) {
+    if (error) *error = "DENIED: hub catalog packages";
+    return false;
+  }
+  for (const auto& n : entries) {
+    if (!CatalogEntryShapeOk(n)) {
+      if (error) *error = "DENIED: hub catalog entry invalid";
+      return false;
+    }
+    kept.push_back(n);
+  }
+  index["packages"] = std::move(kept);
+  if (!WriteTextNoFollow(idx, index.dump(2) + "\n", error)) return false;
+  fs::remove(sig, ec);
+  if (ec) {
+    if (error) *error = "DENIED: catalog sig replace";
+    return false;
+  }
+  try {
+    if (!plna::crypto::SignFileDetached(idx.string(), sig.string(),
+                                        hub_priv_seed32)) {
+      if (error) *error = "DENIED: cannot sign hub catalog";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: cannot sign hub catalog";
+    return false;
+  }
+  if (fs::is_symlink(sig) || !fs::is_regular_file(sig)) {
+    if (error) *error = "DENIED: catalog sig missing";
+    return false;
+  }
+  try {
+    if (!plna::crypto::VerifyFileDetached(idx.string(), sig.string(), pub)) {
+      if (error) *error = "DENIED: hub catalog resign verify";
+      return false;
+    }
+  } catch (...) {
+    if (error) *error = "DENIED: hub catalog resign verify";
+    return false;
+  }
+  return true;
+}
+
+void ScrubPackageIds(const std::string& root, const std::vector<std::string>& ids) {
+  for (const auto& id : ids) {
+    if (!SafeToken(id)) continue;
+    std::error_code ec;
+    fs::remove(fs::path(root) / "data" / "app-images" / (id + ".sqfs"), ec);
+    fs::remove(fs::path(root) / "data" / "system" / "packages" / (id + ".json"),
+               ec);
+    fs::remove_all(fs::path(root) / "apps" / id, ec);
+    fs::remove_all(fs::path(root) / "data" / "apps" / id, ec);
+  }
+}
+
+bool StageOnePlna(const std::string& root, const fs::path& store,
+                  const fs::path& src, json* entry, std::string* error) {
+  const std::string dirname = src.filename().string();
+  if (!PackageLayoutOk(src, error)) return false;
+  plna::manifest::Manifest m;
+  if (!ReadManifest(src, &m, error)) return false;
+  if (dirname != m.package + "-" + m.version + ".plna") {
+    if (error) *error = "DENIED: package directory name";
+    return false;
+  }
+  const fs::path pub_path = fs::path(root) / "plna" / "keys" / "publishers" /
+                            (m.publisher + ".pub");
+  std::vector<uint8_t> pub;
+  if (!LoadPublisherPub(pub_path, &pub, error)) return false;
+  if (!VerifyPlnaSigs(src, pub, error)) return false;
+  if (!ContentHashOk(src, m, error)) return false;
+
+  static constexpr const char* kFiles[] = {
+      "manifest.json", "manifest.json.sig", "content.sqfs", "content.sqfs.sig"};
+  const fs::path dest_pkgs = store / "pkgs" / dirname;
+  const fs::path dest_top = store / dirname;
+  if (!PreparePkgDir(store, dest_pkgs, error)) return false;
+  if (!PreparePkgDir(store, dest_top, error)) return false;
+  for (const char* f : kFiles) {
+    if (!CopyPackageFile(src / f, dest_pkgs / f, error)) return false;
+    if (!CopyPackageFile(src / f, dest_top / f, error)) return false;
+  }
+  if (!VerifyPlnaSigs(dest_pkgs, pub, error)) return false;
+  if (!ContentHashOk(dest_pkgs, m, error)) return false;
+  if (!VerifyPlnaSigs(dest_top, pub, error)) return false;
+  if (!ContentHashOk(dest_top, m, error)) return false;
+
+  std::string sha256;
+  try {
+    sha256 = plna::crypto::Sha256HexFile((dest_pkgs / "content.sqfs").string());
+  } catch (...) {
+    if (error) *error = "DENIED: content sha256";
+    return false;
+  }
+  if (sha256.size() != 64) {
+    if (error) *error = "DENIED: content sha256";
+    return false;
+  }
+  const fs::path mirror = store / "publishers" / (m.publisher + ".pub");
+  if (!CopyNofollowRegular(pub_path, mirror, error)) return false;
+
+  *entry = json{{"id", m.package},
+                {"version", m.version},
+                {"abi", m.abi ? *m.abi : std::string("any")},
+                {"sha256_sqfs", sha256},
+                {"publisher", m.publisher},
+                {"path", std::string("pkgs/") + dirname}};
+  return true;
+}
+
+bool IngestImpl(const std::string& root, const std::string& src_plna_dir,
+                std::span<const uint8_t> hub_priv_seed32, std::string* error) {
+  if (hub_priv_seed32.size() != 32) {
+    if (error) *error = "DENIED: hub store needs 32-byte seed";
+    return false;
+  }
+  if (src_plna_dir.empty()) {
+    if (error) *error = "DENIED: seed packages dir";
+    return false;
+  }
+  const fs::path src(src_plna_dir);
+  std::error_code ec;
+  if (fs::is_symlink(src, ec) || !fs::is_directory(src)) {
+    if (error) *error = "DENIED: seed packages dir";
+    return false;
+  }
+  const fs::path store = fs::path(root) / "data" / "hub-store";
+  if (fs::is_symlink(store) || !fs::is_directory(store) ||
+      fs::is_symlink(store / "pkgs") || !fs::is_directory(store / "pkgs") ||
+      fs::is_symlink(store / "publishers") ||
+      !fs::is_directory(store / "publishers")) {
+    if (error) *error = "DENIED: hub-store missing";
+    return false;
+  }
+
+  std::vector<fs::path> pkgs;
+  // Single .plna directory OR a seed folder of *.plna children.
+  if (IsPlnaDirName(src.filename().string())) {
+    pkgs.push_back(src);
+  } else {
+    ec.clear();
+    for (fs::directory_iterator it(src, ec), end; !ec && it != end;
+         it.increment(ec)) {
+      const fs::path p = it->path();
+      std::error_code sec;
+      if (fs::is_symlink(p, sec)) {
+        if (error) *error = "DENIED: symlink in seed packages";
+        return false;
+      }
+      sec.clear();
+      if (fs::is_directory(p, sec) && !sec) {
+        if (!IsPlnaDirName(p.filename().string())) {
+          if (error) *error = "DENIED: unexpected seed directory";
+          return false;
+        }
+        pkgs.push_back(p);
+        continue;
+      }
+      sec.clear();
+      if (!fs::is_regular_file(p, sec) || sec) {
+        if (error) *error = "DENIED: unexpected seed entry";
+        return false;
+      }
+    }
+    if (ec) {
+      if (error) *error = "DENIED: cannot list seed packages";
+      return false;
+    }
+  }
+  std::sort(pkgs.begin(), pkgs.end());
+
+  json entries = json::array();
+  for (const auto& p : pkgs) {
+    json entry;
+    if (!StageOnePlna(root, store, p, &entry, error)) return false;
+    entries.push_back(std::move(entry));
+  }
+  return ResignCatalog(store, entries, hub_priv_seed32, error);
+}
+
+bool ResolveSeedDir(const std::string& root, const std::string& seed_packages_dir,
+                    fs::path* out, bool* missing, std::string* error) {
+  *missing = false;
+  if (seed_packages_dir.find('\n') != std::string::npos) {
+    if (error) *error = "DENIED: seed packages path";
+    return false;
+  }
+  fs::path candidate;
+  const bool absolute = !seed_packages_dir.empty() &&
+                        fs::path(seed_packages_dir).is_absolute();
+  if (seed_packages_dir.empty()) {
+    candidate = fs::path(root) / "plna" / "seed-packages";
+  } else if (!absolute) {
+    if (seed_packages_dir.find("..") != std::string::npos) {
+      if (error) *error = "DENIED: seed packages path";
+      return false;
+    }
+    candidate = fs::path(root) / seed_packages_dir;
+  } else {
+    candidate = fs::path(seed_packages_dir);
+  }
+  std::error_code ec;
+  if (fs::is_symlink(candidate, ec)) {
+    if (error) *error = "DENIED: seed packages dir is a symlink";
+    return false;
+  }
+  ec.clear();
+  if (!fs::exists(candidate, ec)) {
+    *missing = true;
+    return true;
+  }
+  ec.clear();
+  if (!fs::is_directory(candidate, ec) || ec) {
+    if (error) *error = "DENIED: seed packages path is not a directory";
+    return false;
+  }
+  if (!absolute && !PathUnder(fs::path(root), candidate, error, "seed packages")) {
+    return false;
+  }
+  *out = candidate;
+  return true;
+}
+
+bool InstallRequiredHubPackages(const std::string& root,
+                                const std::string& packaged_bin,
+                                std::string* error) {
+  const fs::path seed_path =
+      fs::path(root) / "data" / "system" / "domain_seed.json";
+  std::error_code ec;
+  if (fs::is_symlink(seed_path, ec) || !fs::is_regular_file(seed_path)) {
+    if (error) *error = "DENIED: domain_seed missing";
+    return false;
+  }
+  json seed;
+  try {
+    std::ifstream in(seed_path);
+    seed = json::parse(in);
+  } catch (...) {
+    if (error) *error = "DENIED: domain_seed parse";
+    return false;
+  }
+  if (!seed.contains("hub_packages") || !seed["hub_packages"].is_array()) {
+    if (error) *error = "DENIED: hub_packages missing";
+    return false;
+  }
+
+  struct Req {
+    std::string id;
+    std::string version;
+    bool store = false;
+  };
+  std::vector<Req> reqs;
+  auto seen = [&](const std::string& id, const std::string& version) {
+    for (const auto& r : reqs) {
+      if (r.id == id && r.version == version) return true;
+    }
+    return false;
+  };
+  for (const auto& p : seed["hub_packages"]) {
+    if (!p.is_object()) {
+      if (error) *error = "DENIED: hub_packages entry";
+      return false;
+    }
+    if (p.contains("required") && !p["required"].is_boolean()) {
+      if (error) *error = "DENIED: hub_packages required flag";
+      return false;
+    }
+    // Omit flag → required (match Rust seed_wishlist / domain seed contract).
+    if (!p.value("required", true)) continue;
+    Req r;
+    r.id = p.value("id", "");
+    r.version = p.value("version", "");
+    if (!SafeToken(r.id) || !SafeToken(r.version)) {
+      if (error) *error = "DENIED: hub_packages id";
+      return false;
+    }
+    if (!seen(r.id, r.version)) reqs.push_back(std::move(r));
+  }
+  // store_packages are installed as well. required=false on hub_packages
+  // still skips those hub entries. A bad or missing store blob fails closed.
+  if (seed.contains("store_packages")) {
+    if (!seed["store_packages"].is_array()) {
+      if (error) *error = "DENIED: store_packages";
+      return false;
+    }
+    for (const auto& p : seed["store_packages"]) {
+      if (!p.is_object()) {
+        if (error) *error = "DENIED: store_packages entry";
+        return false;
+      }
+      Req r;
+      r.store = true;
+      r.id = p.value("id", "");
+      r.version = p.value("version", "");
+      if (!SafeToken(r.id) || !SafeToken(r.version)) {
+        if (error) *error = "DENIED: store_packages id";
+        return false;
+      }
+      if (!seen(r.id, r.version)) reqs.push_back(std::move(r));
+    }
+  }
+  if (reqs.empty()) return true;
+
+  if (packaged_bin.empty() ||
+      fs::is_symlink(fs::path(packaged_bin)) ||
+      !fs::is_regular_file(packaged_bin)) {
+    if (error) *error = "DENIED: packaged required for hub packages";
+    return false;
+  }
+
+  const fs::path store = fs::path(root) / "data" / "hub-store";
+  auto kind = [](const Req& r) -> const char* {
+    return r.store ? "store package" : "required hub package";
+  };
+  for (const auto& r : reqs) {
+    const std::string dirname = r.id + "-" + r.version + ".plna";
+    if (!IsPlnaDirName(dirname)) {
+      if (error) *error = std::string("DENIED: ") + kind(r) + " name";
+      return false;
+    }
+    const fs::path dir = store / "pkgs" / dirname;
+    if (fs::is_symlink(dir) || !fs::is_directory(dir)) {
+      if (error) *error = std::string("DENIED: ") + kind(r) + " missing: " + r.id;
+      return false;
+    }
+    plna::manifest::Manifest m;
+    if (!ReadManifest(dir, &m, error)) return false;
+    if (m.package != r.id || m.version != r.version) {
+      if (error) *error = std::string("DENIED: ") + kind(r) + " manifest";
+      return false;
+    }
+    if (!plna::manifest::AbiAllowsInstall(m.abi, plna::manifest::HostAbi())) {
+      if (error) *error = std::string("DENIED: ") + kind(r) + " ABI";
+      return false;
+    }
+    const fs::path pub = fs::path(root) / "plna" / "keys" / "publishers" /
+                         (m.publisher + ".pub");
+    std::vector<uint8_t> pub_bytes;
+    if (!LoadPublisherPub(pub, &pub_bytes, error)) return false;
+  }
+
+  std::vector<std::string> attempted;
+  for (const auto& r : reqs) {
+    const std::string dirname = r.id + "-" + r.version + ".plna";
+    const fs::path dir = store / "pkgs" / dirname;
+    plna::manifest::Manifest m;
+    if (!ReadManifest(dir, &m, error)) {
+      ScrubPackageIds(root, attempted);
+      return false;
+    }
+    const fs::path pub = fs::path(root) / "plna" / "keys" / "publishers" /
+                         (m.publisher + ".pub");
+    attempted.push_back(r.id);
+    const int rc = RunCmd({packaged_bin, "install", dir.string(), "--pubkey",
+                           pub.string(), "--root", root});
+    const fs::path reg =
+        fs::path(root) / "data" / "system" / "packages" / (r.id + ".json");
+    if (rc != 0 || fs::is_symlink(reg) || !fs::is_regular_file(reg)) {
+      ScrubPackageIds(root, attempted);
+      if (error) *error = "DENIED: packaged install failed: " + r.id;
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+bool IngestLocalPlnaToHubStore(const std::string& root,
+                               const std::string& src_plna_dir,
+                               std::span<const uint8_t> hub_priv_seed32,
+                               std::string* error) {
+  try {
+    return IngestImpl(root, src_plna_dir, hub_priv_seed32, error);
+  } catch (...) {
+    if (error) *error = "DENIED: hub package ingest failed";
+    return false;
+  }
+}
+
+bool AllowEmptyHubSeed() {
+  // Test/dev escape only — never default-on on device images.
+  const char* e = std::getenv("PLNA_ALLOW_EMPTY_HUB_SEED");
+  return e && std::string_view(e) == "1";
+}
+
+bool RequireDomainSeedBlobs(const std::string& root, const fs::path& seed_dir,
+                            std::string* error) {
+  const fs::path seed_path =
+      fs::path(root) / "data" / "system" / "domain_seed.json";
+  std::error_code ec;
+  if (fs::is_symlink(seed_path, ec) || !fs::is_regular_file(seed_path)) {
+    if (error) *error = "DENIED: domain_seed missing";
+    return false;
+  }
+  json seed;
+  try {
+    std::ifstream in(seed_path);
+    seed = json::parse(in);
+  } catch (...) {
+    if (error) *error = "DENIED: domain_seed parse";
+    return false;
+  }
+  auto need = [&](const json& arr, const char* label) -> bool {
+    if (!arr.is_array()) {
+      if (error) *error = std::string("DENIED: ") + label;
+      return false;
+    }
+    for (const auto& p : arr) {
+      if (!p.is_object()) {
+        if (error) *error = std::string("DENIED: ") + label + " entry";
+        return false;
+      }
+      const auto id = p.value("id", "");
+      const auto ver = p.value("version", "");
+      if (!SafeToken(id) || !SafeToken(ver)) {
+        if (error) *error = std::string("DENIED: ") + label + " id";
+        return false;
+      }
+      const std::string dirname = id + "-" + ver + ".plna";
+      if (!IsPlnaDirName(dirname)) {
+        if (error) *error = "DENIED: seed package name";
+        return false;
+      }
+      const fs::path dir = seed_dir / dirname;
+      if (fs::is_symlink(dir, ec)) {
+        if (error) *error = "DENIED: seed package is a symlink: " + id;
+        return false;
+      }
+      if (!fs::is_directory(dir, ec) || ec) {
+        if (error) *error = "DENIED: seed package missing: " + id;
+        return false;
+      }
+    }
+    return true;
+  };
+  if (seed.contains("hub_packages") &&
+      !need(seed["hub_packages"], "hub_packages")) {
+    return false;
+  }
+  if (seed.contains("store_packages") &&
+      !need(seed["store_packages"], "store_packages")) {
+    return false;
+  }
+  return true;
+}
+
+bool ApplyHubDomainPackages(const std::string& root,
+                            const std::string& seed_packages_dir,
+                            const std::string& packaged_bin,
+                            std::span<const uint8_t> hub_priv_seed32,
+                            std::string* error) {
+  try {
+    if (hub_priv_seed32.size() != 32) {
+      if (error) *error = "DENIED: hub store needs 32-byte seed";
+      return false;
+    }
+    fs::path seed;
+    bool missing = false;
+    if (!ResolveSeedDir(root, seed_packages_dir, &seed, &missing, error)) {
+      return false;
+    }
+    if (missing) {
+      if (AllowEmptyHubSeed()) return true;
+      if (error) *error = "DENIED: hub seed-packages required";
+      return false;
+    }
+    if (!RequireDomainSeedBlobs(root, seed, error)) return false;
+    if (!IngestLocalPlnaToHubStore(root, seed.string(), hub_priv_seed32, error)) {
+      return false;
+    }
+    if (!InstallRequiredHubPackages(root, packaged_bin, error)) return false;
+    return true;
+  } catch (...) {
+    if (error) *error = "DENIED: hub domain packages failed";
+    return false;
+  }
+}
+
 bool WriteKioskAfterEnroll(const std::string& root,
-                           const std::string& device_role, std::string* error) {
+                           const std::string& device_role, std::string* error,
+                           std::string_view domain) {
   const fs::path cell = fs::path(root) / "data" / "system";
   fs::create_directories(cell);
   // Defaults match catalog kiosk_default=false (desktop + PIN-gated setup).
@@ -514,7 +1640,20 @@ bool WriteKioskAfterEnroll(const std::string& root,
              device_role == "education.lab") {
     j["mode"] = "kiosk";
   }
-  // site.hub / club.controller / unknown → desktop (no forced launcher).
+  // Hub claim: desktop admin + vertical seed metadata (packages via store later).
+  if (device_role == "site.hub" && !domain.empty()) {
+    j["source"] = "hub_oobe";
+    j["domain"] = std::string(domain);
+    j["allow_install"] = true;  // Hub may ingest site .plna for terminals
+    j["allow_settings"] = true;
+    if (domain == "game_club") {
+      j["seed_profile"] = "game_club.server";
+    } else if (domain == "retail" || domain == "retail_sco") {
+      j["seed_profile"] = "retail.server";
+    } else if (domain == "smart_home") {
+      j["seed_profile"] = "smart_home.server";
+    }
+  }
   std::ofstream o(cell / "kiosk.json");
   if (!o) {
     if (error) *error = "DENIED: cannot write kiosk.json";

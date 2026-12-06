@@ -82,7 +82,9 @@
           "plna.permission.USB_PERIPHERAL",
           "plna.permission.VOICE_LISTEN",
           "plna.permission.POWER_READ",
-          "plna.permission.KIOSK_EXIT"
+          "plna.permission.KIOSK_EXIT",
+          "plna.permission.STORE_READ",
+          "plna.permission.STORE_WRITE"
         ]
       }
     },

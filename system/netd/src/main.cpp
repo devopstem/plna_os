@@ -1033,6 +1033,15 @@ int CmdServe(const std::vector<std::string>& args) {
   fs::create_directories(root / "data" / "system");
   LoadWifiProfiles(root);
   const auto sock = (root / "run" / "plna-ipc" / "netd.sock").string();
+  {
+    const std::string boot_secret = plna::ipc::DefaultIpcSecret();
+    if (!plna::ipc::ScaffoldIpcSecretAllowed(boot_secret)) {
+      std::cerr << "netd: DENIED default plna-dev-secret "
+                   "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
+      return 2;
+    }
+  }
+
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
     std::cerr << "netd: listen failed\n";

@@ -1,5 +1,7 @@
 #include "hub_oobe_wl.hpp"
 
+#include "scancode_text.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -17,8 +19,66 @@ void Scrub(std::string* s) {
   s->clear();
 }
 
-const char* kNamePresets[] = {"PLNA Hub", "Game Club", "Retail Store",
-                              "Smart Home"};
+struct SphereOpt {
+  const char* id;
+  const char* label_en;
+  const char* label_ru;
+};
+
+constexpr SphereOpt kSpheres[] = {
+    {"game_club", "Game Club", "Game Club"},
+    {"retail", "Retail Store", "Магазин"},
+    {"smart_home", "Smart Home", "Умный дом"},
+};
+constexpr int kSphereCount = 3;
+
+struct RoleOpt {
+  const char* id;       // device_role; empty = info-only (no claim)
+  const char* label_en;
+  const char* label_ru;
+  bool claimable;       // Hub OOBE only claims site.hub
+};
+
+// Hub PC image: claimable roles are always site.hub (vertical = domain).
+// Room/POS are shown as guidance — terminals enroll via QR from Hub.
+void RolesForDomain(const std::string& domain, std::vector<RoleOpt>* out) {
+  out->clear();
+  if (domain == "game_club") {
+    out->push_back({"site.hub", "Game Club Server (Hub)",
+                    "Сервер клуба (Hub)", true});
+    out->push_back({"", "Room terminal — QR from Hub",
+                    "Терминал комнаты — QR с Hub", false});
+  } else if (domain == "retail") {
+    out->push_back(
+        {"site.hub", "Retail Site Hub (Server)", "Сервер магазина (Hub)", true});
+    out->push_back(
+        {"", "POS / merchandiser — QR from Hub",
+         "Касса / мерч — QR с Hub", false});
+  } else {
+    out->push_back(
+        {"site.hub", "Smart Home Hub (Server)", "Хаб умного дома", true});
+    out->push_back(
+        {"", "Zone panel — QR from Hub", "Панель зоны — QR с Hub", false});
+  }
+}
+
+void NamePresetsForDomain(const std::string& domain,
+                          std::vector<const char*>* out) {
+  out->clear();
+  if (domain == "game_club") {
+    out->push_back("Game Club");
+    out->push_back("Club Hub");
+    out->push_back("VIP Club");
+  } else if (domain == "retail") {
+    out->push_back("Retail Store");
+    out->push_back("Shop Hub");
+    out->push_back("Market");
+  } else {
+    out->push_back("Smart Home");
+    out->push_back("Home Hub");
+    out->push_back("House");
+  }
+}
 
 bool Hit(double x, double y, double bx, double by, double w, double h) {
   return x >= bx && x <= bx + w && y >= by && y <= by + h;
@@ -42,8 +102,14 @@ void SyncStatus(HubOobeUi* ui) {
     case HubOobeStep::Network:
       ui->status = ru ? "Сеть" : "Network";
       break;
-    case HubOobeStep::Profile:
-      ui->status = ru ? "Имя хаба" : "Hub name";
+    case HubOobeStep::Sphere:
+      ui->status = ru ? "Сфера" : "Sphere";
+      break;
+    case HubOobeStep::Role:
+      ui->status = ru ? "Роль устройства" : "Device role";
+      break;
+    case HubOobeStep::SiteName:
+      ui->status = ru ? "Имя сайта" : "Site name";
       break;
     case HubOobeStep::Password:
       ui->status = ui->password_first
@@ -123,21 +189,28 @@ bool GoBack(HubOobeUi* ui, const std::string& root) {
     case HubOobeStep::Network:
       ui->step = HubOobeStep::Language;
       break;
-    case HubOobeStep::Profile:
+    case HubOobeStep::Sphere:
       ui->step = HubOobeStep::Network;
       HubOobeUiRefreshScan(ui, root);
+      break;
+    case HubOobeStep::Role:
+      ui->step = HubOobeStep::Sphere;
+      break;
+    case HubOobeStep::SiteName:
+      ui->step = HubOobeStep::Role;
       break;
     case HubOobeStep::Password:
       if (!ui->password_first) {
         ui->password_first = true;
         Scrub(&ui->password_confirm);
+        ui->osk_shift = false;
         SyncStatus(ui);
         return true;
       }
       Scrub(&ui->password);
       Scrub(&ui->password_confirm);
       ui->osk_shift = false;
-      ui->step = HubOobeStep::Profile;
+      ui->step = HubOobeStep::SiteName;
       break;
     case HubOobeStep::Login:
       Scrub(&ui->login_password);
@@ -156,6 +229,9 @@ bool FinishKeys(HubOobeUi* ui, const std::string& root) {
   in.hub_name = ui->hub_name;
   in.owner_pin = ui->password;
   in.wifi_ssid = ui->wifi_ssid;
+  in.domain = ui->domain.empty() ? "game_club" : ui->domain;
+  in.seed_packages_dir = ui->seed_packages_dir;
+  in.packaged_bin = ui->packaged_bin;
   std::string err;
   std::string recovery;
   if (!CompleteHubClaim(root, in, &err, &recovery)) {
@@ -264,11 +340,18 @@ struct OskKey {
 
 std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit,
                              bool caps) {
+  // Letters: Shift XOR Caps (same as LetterUpper / hardware AppendKey).
+  // Digits/symbols: Shift latch only (Caps does not affect them).
+  const bool letter_up = shift_lit ^ caps;
   std::vector<OskKey> keys;
   for (int r = 0; r < kHubOskRowCount; ++r) {
     const char* row = kHubOskRows[r];
     const double y = L.osk_y0 + static_cast<double>(r) * L.osk_row_h;
     if (r < 4) {
+      // Digits row uses shifted symbols while Shift is latched.
+      if (r == 0 && shift_lit) {
+        row = "!@#$%^&*()";
+      }
       const int n = static_cast<int>(std::strlen(row));
       const double total =
           static_cast<double>(n) * L.osk_key_w +
@@ -277,7 +360,7 @@ std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit,
       for (int i = 0; i < n; ++i) {
         OskKey k;
         char c = row[i];
-        if (c >= 'a' && c <= 'z' && (shift_lit || caps)) {
+        if (c >= 'a' && c <= 'z' && letter_up) {
           c = static_cast<char>(c - 'a' + 'A');
         }
         k.ch = c;
@@ -408,7 +491,8 @@ HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
   double nav_y = 400;
   if (step == HubOobeStep::Network) {
     nav_y = L.scroll_y + L.scroll_h + 16;
-  } else if (step == HubOobeStep::Profile) {
+  } else if (step == HubOobeStep::Sphere || step == HubOobeStep::Role ||
+             step == HubOobeStep::SiteName) {
     nav_y = L.profile_y0 + 4.0 * (L.profile_h + L.profile_gap) + 8;
   } else if (step == HubOobeStep::Language) {
     nav_y = L.cont_y;
@@ -427,18 +511,63 @@ int HubOobeStepIndex(HubOobeStep s) {
       return 0;
     case HubOobeStep::Network:
       return 1;
-    case HubOobeStep::Profile:
+    case HubOobeStep::Sphere:
       return 2;
+    case HubOobeStep::Role:
+      return 3;
+    case HubOobeStep::SiteName:
+      return 4;
     case HubOobeStep::Password:
     case HubOobeStep::Keys:
     case HubOobeStep::Recovery:
-      return 3;
+      return 5;
     case HubOobeStep::Login:
     case HubOobeStep::Splash:
     case HubOobeStep::Done:
-      return 4;
+      return 6;
   }
   return 0;
+}
+
+int HubOobeSphereCount() { return kSphereCount; }
+
+const char* HubOobeSphereLabel(const HubOobeUi& ui, int index) {
+  if (index < 0 || index >= kSphereCount) return "";
+  return ui.lang == "ru" ? kSpheres[index].label_ru : kSpheres[index].label_en;
+}
+
+int HubOobeRoleChipCount(const HubOobeUi& ui) {
+  std::vector<RoleOpt> roles;
+  RolesForDomain(ui.domain, &roles);
+  return static_cast<int>(roles.size());
+}
+
+const char* HubOobeRoleChipLabel(const HubOobeUi& ui, int index) {
+  std::vector<RoleOpt> roles;
+  RolesForDomain(ui.domain, &roles);
+  if (index < 0 || index >= static_cast<int>(roles.size())) return "";
+  return ui.lang == "ru" ? roles[static_cast<size_t>(index)].label_ru
+                         : roles[static_cast<size_t>(index)].label_en;
+}
+
+bool HubOobeRoleChipClaimable(const HubOobeUi& ui, int index) {
+  std::vector<RoleOpt> roles;
+  RolesForDomain(ui.domain, &roles);
+  if (index < 0 || index >= static_cast<int>(roles.size())) return false;
+  return roles[static_cast<size_t>(index)].claimable;
+}
+
+int HubOobeNamePresetCount(const HubOobeUi& ui) {
+  std::vector<const char*> names;
+  NamePresetsForDomain(ui.domain, &names);
+  return static_cast<int>(names.size());
+}
+
+const char* HubOobeNamePresetLabel(const HubOobeUi& ui, int index) {
+  std::vector<const char*> names;
+  NamePresetsForDomain(ui.domain, &names);
+  if (index < 0 || index >= static_cast<int>(names.size())) return "";
+  return names[static_cast<size_t>(index)];
 }
 
 const char* HubOobeTitle(const HubOobeUi& ui) {
@@ -448,8 +577,12 @@ const char* HubOobeTitle(const HubOobeUi& ui) {
       return ru ? "Выберите язык" : "Select language";
     case HubOobeStep::Network:
       return ru ? "Сеть" : "Network";
-    case HubOobeStep::Profile:
-      return ru ? "Имя хаба" : "Hub name";
+    case HubOobeStep::Sphere:
+      return ru ? "Выберите сферу" : "Choose sphere";
+    case HubOobeStep::Role:
+      return ru ? "Выберите роль" : "Choose role";
+    case HubOobeStep::SiteName:
+      return ru ? "Имя сайта" : "Site name";
     case HubOobeStep::Password:
       return ui.password_first ? (ru ? "Создайте пароль" : "Create password")
                               : (ru ? "Подтвердите пароль" : "Confirm password");
@@ -575,7 +708,7 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
       ui->wifi_index = -1;
       std::string err;
       ClearPreferredWifi(root, &err);  // drop stale preferred after prior tap
-      ui->step = HubOobeStep::Profile;
+      ui->step = HubOobeStep::Sphere;
       SyncStatus(ui);
       return true;
     }
@@ -600,7 +733,7 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         ui->wifi_ssid = ui->wifi_scan[static_cast<size_t>(idx)].ssid;
         std::string err;
         PersistPreferredWifi(root, ui->wifi_ssid, &err);
-        ui->step = HubOobeStep::Profile;
+        ui->step = HubOobeStep::Sphere;
         SyncStatus(ui);
         return true;
       }
@@ -612,13 +745,60 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
     return false;
   }
 
-  if (ui->step == HubOobeStep::Profile) {
-    for (int i = 0; i < 4; ++i) {
+  if (ui->step == HubOobeStep::Sphere) {
+    for (int i = 0; i < kSphereCount; ++i) {
+      const double top =
+          L.profile_y0 + static_cast<double>(i) * (L.profile_h + L.profile_gap);
+      if (Hit(x, y, L.profile_x, top, L.profile_w, L.profile_h)) {
+        ui->sphere_index = i;
+        ui->domain = kSpheres[i].id;
+        ui->role_index = 0;
+        ui->device_role = "site.hub";
+        ui->step = HubOobeStep::Role;
+        ui->field_error.clear();
+        SyncStatus(ui);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::Role) {
+    std::vector<RoleOpt> roles;
+    RolesForDomain(ui->domain, &roles);
+    for (int i = 0; i < static_cast<int>(roles.size()); ++i) {
+      const double top =
+          L.profile_y0 + static_cast<double>(i) * (L.profile_h + L.profile_gap);
+      if (!Hit(x, y, L.profile_x, top, L.profile_w, L.profile_h)) continue;
+      const auto& r = roles[static_cast<size_t>(i)];
+      if (!r.claimable) {
+        ui->status = ui->lang == "ru"
+                         ? "Терминалы подключаются QR с этого Hub"
+                         : "Terminals enroll via QR from this Hub";
+        return true;
+      }
+      ui->role_index = i;
+      ui->device_role = r.id ? r.id : "site.hub";
+      std::vector<const char*> names;
+      NamePresetsForDomain(ui->domain, &names);
+      ui->name_index = 0;
+      ui->hub_name = names.empty() ? "PLNA Hub" : names[0];
+      ui->step = HubOobeStep::SiteName;
+      SyncStatus(ui);
+      return true;
+    }
+    return false;
+  }
+
+  if (ui->step == HubOobeStep::SiteName) {
+    std::vector<const char*> names;
+    NamePresetsForDomain(ui->domain, &names);
+    for (int i = 0; i < static_cast<int>(names.size()); ++i) {
       const double top =
           L.profile_y0 + static_cast<double>(i) * (L.profile_h + L.profile_gap);
       if (Hit(x, y, L.profile_x, top, L.profile_w, L.profile_h)) {
         ui->name_index = i;
-        ui->hub_name = kNamePresets[i];
+        ui->hub_name = names[static_cast<size_t>(i)];
         ui->step = HubOobeStep::Password;
         ui->password_first = true;
         ui->show_password = true;
@@ -657,6 +837,7 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         ui->password_first = false;
         ui->field_error.clear();
         Scrub(&ui->password_confirm);
+        ui->osk_shift = false;  // confirm must start unshifted
         SyncStatus(ui);
         return true;
       }
@@ -664,8 +845,11 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         ui->field_error =
             ru ? "Пароли не совпали — начните снова" : "Mismatch — start over";
         ui->status = ui->field_error;
+        // Scrub BOTH — do not leave first password for accidental append.
+        Scrub(&ui->password);
         Scrub(&ui->password_confirm);
         ui->password_first = true;
+        ui->osk_shift = false;
         ui->login_shake = 1.0;
         return true;
       }
@@ -722,9 +906,11 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         }
         if (ui->recovery_new_pin != ui->recovery_new_confirm) {
           ui->field_error =
-              ru ? "Пароли не совпали" : "Passwords do not match";
+              ru ? "Пароли не совпали — начните снова" : "Mismatch — start over";
           ui->login_shake = 1.0;
+          Scrub(&ui->recovery_new_pin);
           Scrub(&ui->recovery_new_confirm);
+          ui->osk_shift = false;
           ui->recovery_phase = 1;
           return true;
         }
@@ -786,7 +972,13 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
       if (!r.ok) {
         ui->login_error = true;
         ui->login_shake = 1.0;
-        ui->field_error = ru ? "Неверный пароль" : "Wrong password";
+        if (r.error.find("not configured") != std::string::npos ||
+            r.error.find("salt") != std::string::npos) {
+          ui->field_error =
+              ru ? "Пароль не настроен" : "Password not configured";
+        } else {
+          ui->field_error = ru ? "Неверный пароль" : "Wrong password";
+        }
         ui->status = ui->field_error;
         Scrub(&ui->login_password);
         return true;
@@ -807,7 +999,7 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
 }
 
 bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
-                  bool shift) {
+                  bool shift, std::string_view text) {
   if (!ui || !ui->open || ui->done) return false;
   if (ui->step == HubOobeStep::Splash) return false;
 
@@ -887,10 +1079,26 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
 
   if (ui->step == HubOobeStep::Password) {
     std::string* f = ui->password_first ? &ui->password : &ui->password_confirm;
+    if (!text.empty() &&
+        AppendUtf8Field(f, text, kHubPasswordMax, true)) {
+      ui->field_error.clear();
+      return true;
+    }
     if (AppendKey(f, ui, linux_code, shift)) return true;
   }
   if (ui->step == HubOobeStep::Login) {
     if (auto* f = ActiveField(ui)) {
+      size_t lim = kHubPasswordMax;
+      bool ascii = true;
+      if (ui->recovery_entry && ui->recovery_phase == 0) {
+        lim = 40;
+        ascii = false;
+      }
+      if (!text.empty() && AppendUtf8Field(f, text, lim, ascii)) {
+        ui->login_error = false;
+        ui->field_error.clear();
+        return true;
+      }
       if (AppendKey(f, ui, linux_code, shift)) return true;
     }
   }

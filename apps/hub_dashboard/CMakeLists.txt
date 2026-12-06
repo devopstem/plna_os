@@ -12,7 +12,7 @@ target_include_directories(hub-dashboard PRIVATE
   ${PLNA_HOST_SDK}/include/pixman-1
 )
 target_link_directories(hub-dashboard PRIVATE ${PLNA_HOST_SDK}/lib)
-target_link_libraries(hub-dashboard PRIVATE wayland-client cairo m)
+target_link_libraries(hub-dashboard PRIVATE plna_sdk wayland-client cairo m)
 target_compile_options(hub-dashboard PRIVATE -Wall -Wextra -Wpedantic)
 
 add_custom_target(hub_dashboard_wayland_protocol

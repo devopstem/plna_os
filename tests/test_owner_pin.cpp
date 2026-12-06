@@ -22,6 +22,13 @@ int main() {
   assert(plna::harden::CheckOwnerPin(root.string(), "NeonClub7!").ok);
   assert(!plna::harden::CheckOwnerPin(root.string(), "WrongPin9!").ok);
 
+  // Settings-style change: wrong current stays; correct current + new works.
+  assert(!plna::harden::CheckOwnerPin(root.string(), "WrongCur1!").ok);
+  assert(plna::harden::SetOwnerPin(root.string(), "NeonClub8!").ok);
+  assert(plna::harden::CheckOwnerPin(root.string(), "NeonClub8!").ok);
+  assert(!plna::harden::CheckOwnerPin(root.string(), "NeonClub7!").ok);
+  assert(plna::harden::SetOwnerPin(root.string(), "NeonClub7!").ok);
+
   auto rec = plna::harden::SetRecoverySecret(
       root.string(), "recovery-secret-16chars-min");
   assert(rec.ok);

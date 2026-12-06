@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace plna::shell {
@@ -40,6 +43,9 @@ struct WifiScanEntry {
 // Mediated netd wifi_scan (nmcli). Empty if netd down / no radio.
 std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root);
 
+// Mediated netd wifi_status → short UI line (fail closed: "netd offline").
+std::string WifiStatusViaNetd(const std::string& root);
+
 // Record preferred SSID without claiming a live association.
 bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
                           std::string* error);
@@ -71,9 +77,43 @@ bool ApplyEnrollFromFile(const std::string& root, const std::string& enroll_bin,
                          const std::string& hub_store,
                          const std::string& packaged_bin, std::string* error);
 
-// After successful enroll: kiosk on, install off.
+// After successful enroll: kiosk/desktop policy from device_role.
+// Optional domain (Hub claim) enables vertical seed fields on site.hub.
 bool WriteKioskAfterEnroll(const std::string& root,
-                           const std::string& device_role, std::string* error);
+                           const std::string& device_role, std::string* error,
+                           std::string_view domain = {});
+
+// Hub claim only: write data/system/domain_seed.json for the chosen vertical.
+// Does not install .plna blobs (packaged/store follow-up); fail closed on unknown domain.
+bool WriteDomainSeedAfterHubClaim(const std::string& root,
+                                  std::string_view domain, std::string* error);
+
+// Hub claim: create data/hub-store (pkgs/tls/publishers), mint site.token (0600),
+// write empty signed index.json + wishlist from domain_seed. Needs hub priv seed.
+bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
+                            std::string_view domain,
+                            std::span<const uint8_t> hub_priv_seed32,
+                            std::string* error);
+
+// Ingest a single <id>-<ver>.plna directory OR a seed folder of such dirs into
+// data/hub-store/pkgs/ (+ legacy top-level copy), mirror publisher.pub, resign
+// index.json. Fail closed on symlink/bad sig/layout.
+bool IngestLocalPlnaToHubStore(const std::string& root,
+                               const std::string& src_plna_dir,
+                               std::span<const uint8_t> hub_priv_seed32,
+                               std::string* error);
+
+// Empty seed_packages_dir selects {root}/plna/seed-packages.
+// Missing seed-packages → DENIED (factory Hub must ship blobs). Escape only
+// with PLNA_ALLOW_EMPTY_HUB_SEED=1 (tests/dev; never default-on).
+// Existing dir: every hub_packages + store_packages blob must be present;
+// ingest all .plna; packaged-install required hub_packages (required defaults
+// true) and every store_packages entry. Fail closed.
+bool ApplyHubDomainPackages(const std::string& root,
+                            const std::string& seed_packages_dir,
+                            const std::string& packaged_bin,
+                            std::span<const uint8_t> hub_priv_seed32,
+                            std::string* error);
 
 // Persist enrolled hub endpoint for plna-stored --mode terminal.
 // Does not copy a certificate. Apply should write data/system/hub.tls.crt

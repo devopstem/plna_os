@@ -33,6 +33,10 @@ bool WriteLocaleFile(const std::string& root, const std::string& lang,
 
 }
 
+bool FontScaleOk(std::string_view scale) {
+  return scale == "small" || scale == "medium" || scale == "large";
+}
+
 UiPrefs LoadUiPrefs(const std::string& root) {
   UiPrefs p;
   const fs::path locale = fs::path(root) / "data" / "system" / "locale.json";
@@ -56,6 +60,8 @@ UiPrefs LoadUiPrefs(const std::string& root) {
       if (b < 20) b = 20;
       if (b > 100) b = 100;
       p.brightness = b;
+      const auto fs_scale = j.value("font_scale", p.font_scale);
+      if (FontScaleOk(fs_scale)) p.font_scale = fs_scale;
     } catch (...) {
     }
   }
@@ -76,12 +82,17 @@ bool SaveUiPrefs(const std::string& root, const UiPrefs& prefs,
     if (error) *error = "DENIED: brightness";
     return false;
   }
+  if (!FontScaleOk(prefs.font_scale)) {
+    if (error) *error = "DENIED: font_scale";
+    return false;
+  }
   if (!WriteLocaleFile(root, prefs.lang, error)) return false;
   const fs::path cell = fs::path(root) / "data" / "system";
   std::error_code ec;
   fs::create_directories(cell, ec);
   json j{{"theme", prefs.theme},
          {"brightness", prefs.brightness},
+         {"font_scale", prefs.font_scale},
          {"source", "setup"}};
   std::ofstream o(cell / "ui_prefs.json");
   if (!o) {

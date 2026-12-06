@@ -285,6 +285,15 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "iotd.sock").string();
+  {
+    const std::string boot_secret = plna::ipc::DefaultIpcSecret();
+    if (!plna::ipc::ScaffoldIpcSecretAllowed(boot_secret)) {
+      std::cerr << "iotd: DENIED default plna-dev-secret "
+                   "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
+      return 2;
+    }
+  }
+
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
     std::cerr << "iotd: listen failed\n";
@@ -308,6 +317,10 @@ int CmdServe(const std::vector<std::string>& args) {
       continue;
     }
     try {
+      if (!plna::ipc::AcceptBrokerPeer(cfd)) {
+        resp.ok = false;
+        resp.error = "DENIED: peer not ipcd";
+      } else {
       auto req = plna::ipc::ParseBackendRequest(raw);
       const std::string secret = plna::ipc::DefaultIpcSecret();
       if (!plna::ipc::VerifyBackendGateway(req.id, req.package, req.method,
@@ -317,6 +330,7 @@ int CmdServe(const std::vector<std::string>& args) {
         resp.error = "DENIED: backend gateway (call via ipcd)";
       } else {
         resp = Handle(req, root);
+      }
       }
     } catch (const std::exception& ex) {
       resp.ok = false;

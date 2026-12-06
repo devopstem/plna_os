@@ -23,7 +23,17 @@ std::string DefaultIpcSecret() {
   if (const char* env = std::getenv("PLNA_IPC_SECRET")) {
     if (*env) return env;
   }
-  return "plna-dev-secret";
+  return std::string(kScaffoldIpcSecret);
+}
+
+bool DemoModeExact() {
+  const char* demo = std::getenv("PLNA_DEMO");
+  return demo && demo[0] == '1' && demo[1] == '\0';
+}
+
+bool ScaffoldIpcSecretAllowed(std::string_view secret) {
+  if (secret != kScaffoldIpcSecret) return true;
+  return DemoModeExact();
 }
 
 std::string MintToken(const CapabilityToken& claims, std::string_view secret) {
@@ -171,6 +181,14 @@ std::optional<std::string> RequiredPermission(std::string_view service,
        "plna.permission.SYSTEM_UPDATE"},
       {"plna.service.updated/v1\nstage", "plna.permission.SYSTEM_UPDATE"},
       {"plna.service.updated/v1\nabort", "plna.permission.SYSTEM_UPDATE"},
+      // ADR-013 PLNA Store (plna-stored). Deny-by-default for unlisted methods.
+      {"plna.service.stored/v1\nstatus", "plna.permission.STORE_READ"},
+      {"plna.service.stored/v1\ncatalog_list", "plna.permission.STORE_READ"},
+      {"plna.service.stored/v1\nfetch_hub", "plna.permission.STORE_READ"},
+      {"plna.service.stored/v1\ningest_local", "plna.permission.STORE_WRITE"},
+      {"plna.service.stored/v1\npublish", "plna.permission.STORE_WRITE"},
+      {"plna.service.stored/v1\nsync_remote", "plna.permission.STORE_WRITE"},
+      {"plna.service.stored/v1\ninstall", "plna.permission.STORE_WRITE"},
   };
   const std::string key = std::string(service) + "\n" + std::string(method);
   const auto it = kMap.find(key);

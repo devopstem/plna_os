@@ -28,6 +28,8 @@ struct ShellOptions {
   std::string enroll_bin = "plna-enroll";
   std::string hub_store;
   std::string packaged_bin;
+  // Empty → {root}/plna/seed-packages during Hub claim.
+  std::string seed_packages_dir;
   std::string securityd_bin = "securityd";
 };
 

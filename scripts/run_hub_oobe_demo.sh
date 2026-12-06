@@ -66,8 +66,10 @@ echo "Hub demo root: $DEMO_ROOT"
 if [[ "$HOME_MODE" -eq 1 ]]; then
   echo "Launching Hub HOME (seed claim if needed; PLNA_DEMO=1)"
   echo "Lock / F2 password: PlnaHub1!"
+  echo "Note: nested Wayland on (Landlock apps → run/plna-app-ipc only)"
   export PLNA_DEMO=1
-  exec "$SHELL_BIN" --wayland --root "$DEMO_ROOT" --no-nested --seed-hub-home
+  # Nested compositor required for Store/dock app spawn (plna-app-ipc).
+  exec "$SHELL_BIN" --wayland --root "$DEMO_ROOT" --seed-hub-home
 fi
 
 echo "Launching Hub OOBE"

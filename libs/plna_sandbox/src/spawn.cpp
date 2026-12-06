@@ -38,6 +38,12 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
   rules.push_back({"/tmp", "rw"});
 
   const fs::path root_abs = fs::weakly_canonical(req.root);
+  auto under_prefix = [](const std::string& path, std::string prefix) {
+    if (!prefix.empty() && prefix.back() != '/') prefix.push_back('/');
+    return path == prefix.substr(0, prefix.size() - 1) ||
+           path.rfind(prefix, 0) == 0;
+  };
+  const fs::path broker_ipc = root_abs / "run" / "plna-ipc";
   for (const auto& r : req.manifest.filesystem_rules) {
     if (r.access == "none") continue;
     std::string path = r.path;
@@ -58,9 +64,16 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
     if (ec) continue;
     const auto root_s = root_abs.string();
     const auto can_s = canon.string();
-    if (can_s.rfind(root_s, 0) != 0) {
+    // Path-boundary: reject /sysroot-evil when root is /sysroot.
+    if (!under_prefix(can_s, root_s)) {
       std::cerr << "plna-spawn: rejecting path outside sysroot: " << can_s
                 << "\n";
+      continue;
+    }
+    // Absolute ban: apps never get broker sock tree (run/plna-ipc).
+    if (under_prefix(can_s, broker_ipc.string())) {
+      std::cerr << "plna-spawn: DENIED filesystem_rules under run/plna-ipc: "
+                << can_s << "\n";
       continue;
     }
     rules.push_back({can_s, r.access});
@@ -112,7 +125,15 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       auto rules = RulesFromManifest(req);
       if (!ApplyLandlock(rules, err)) {
         std::cerr << "plna-spawn landlock: " << err << "\n";
+        // Fail closed when the kernel has Landlock. Hosts without Landlock
+        // may continue only under PLNA_DEMO=1 (never default-on).
         if (LandlockSupported()) _exit(125);
+        const char* demo = std::getenv("PLNA_DEMO");
+        if (!demo || demo[0] != '1' || demo[1] != '\0') {
+          std::cerr << "plna-spawn: DENIED Landlock unavailable "
+                       "(set PLNA_DEMO=1 for scaffold hosts)\n";
+          _exit(125);
+        }
       }
     }
     if (req.enable_seccomp) {

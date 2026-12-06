@@ -27,15 +27,47 @@ EnrollValidation ResolveHubPackageUrl(std::string_view url,
     v.error = "invalid hub package name";
     return v;
   }
-  const fs::path dir = hub_store / name;
+  // 0 missing, 1 symlink, 2 directory, 3 other. Never follow a symlink.
+  auto kind = [](const fs::path& p) -> int {
+    std::error_code kec;
+    if (fs::is_symlink(p, kec)) return 1;
+    kec.clear();
+    if (!fs::exists(p, kec) || kec) return 0;
+    kec.clear();
+    if (fs::is_directory(p, kec) && !kec) return 2;
+    return 3;
+  };
+  const fs::path preferred = hub_store / "pkgs" / name;
+  const fs::path legacy = hub_store / name;
   std::error_code ec;
-  if (fs::is_symlink(dir, ec) || ec) {
+  if (fs::is_symlink(hub_store / "pkgs", ec)) {
+    v.error = "hub pkgs must not be a symlink";
+    return v;
+  }
+  ec.clear();
+  const int pk = kind(preferred);
+  if (pk == 1) {
     v.error = "hub package must not be a symlink";
     return v;
   }
-  if (!fs::is_directory(dir, ec) || ec) {
-    v.error = "hub package missing: " + dir.string();
+  if (pk == 3) {
+    v.error = "hub package missing: " + preferred.string();
     return v;
+  }
+  fs::path dir;
+  if (pk == 2) {
+    dir = preferred;
+  } else {
+    const int lk = kind(legacy);
+    if (lk == 1) {
+      v.error = "hub package must not be a symlink";
+      return v;
+    }
+    if (lk != 2) {
+      v.error = "hub package missing: " + legacy.string();
+      return v;
+    }
+    dir = legacy;
   }
   const auto base = fs::weakly_canonical(hub_store, ec);
   if (ec) {

@@ -14,6 +14,7 @@
 namespace fs = std::filesystem;
 
 int main() {
+  ::setenv("PLNA_ALLOW_EMPTY_HUB_SEED", "1", 1);
   plna::test::PrivateTmpDir tmpdir("plna-hub-rec-e2e");
   const fs::path root = tmpdir.path;
   fs::create_directories(root / "plna");

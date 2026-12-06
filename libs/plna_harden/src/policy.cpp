@@ -5,7 +5,7 @@
 namespace plna::harden {
 namespace {
 
-constexpr std::array<std::string_view, 7> kOemRestricted = {
+constexpr std::array<std::string_view, 8> kOemRestricted = {
     "plna.permission.VOICE_RAW",
     "plna.permission.SYSTEM_ALERT",
     "plna.permission.SYSTEM_UPDATE",
@@ -13,6 +13,8 @@ constexpr std::array<std::string_view, 7> kOemRestricted = {
     "plna.permission.KIOSK_EXIT",
     "plna.permission.GPIO_CONTROL",
     "plna.permission.DATA_EXPORT",
+    // Hub catalog mutate / packaged install via plna-stored (ADR-013).
+    "plna.permission.STORE_WRITE",
 };
 
 }
@@ -22,6 +24,13 @@ bool IsOemRestrictedPermission(std::string_view perm) {
     if (p == perm) return true;
   }
   return false;
+}
+
+bool OemPermAllowedForPackage(std::string_view package, std::string_view perm) {
+  // Hub admin console only: store mutate + OTA status (updated broker).
+  if (package != "com.plna.hub.dashboard") return false;
+  return perm == "plna.permission.STORE_WRITE" ||
+         perm == "plna.permission.SYSTEM_UPDATE";
 }
 
 std::string CheckMintPermissions(const std::vector<std::string>& perms,

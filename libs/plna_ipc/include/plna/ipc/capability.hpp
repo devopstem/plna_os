@@ -33,6 +33,15 @@ std::optional<std::string> RequiredPermission(std::string_view service,
 // Shared secret for host scaffold (override via --secret / PLNA_IPC_SECRET).
 std::string DefaultIpcSecret();
 
+// Known scaffold default — demo/CI only. Production must set PLNA_IPC_SECRET.
+inline constexpr std::string_view kScaffoldIpcSecret = "plna-dev-secret";
+
+// True only when PLNA_DEMO is exactly "1" (never default-on).
+bool DemoModeExact();
+
+// Fail closed: scaffold secret allowed only under DemoModeExact().
+bool ScaffoldIpcSecretAllowed(std::string_view secret);
+
 // ipcd→broker hop MAC so apps cannot call *.sock directly.
 std::string MintBackendGateway(std::string_view id, std::string_view package,
                                std::string_view method,

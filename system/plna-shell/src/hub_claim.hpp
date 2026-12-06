@@ -20,6 +20,13 @@ struct HubClaimInput {
   std::string hub_name;          // e.g. "Game Club Minsk"
   std::string owner_pin;         // hub password: 8..32 mixed (ValidHubPassword)
   std::string wifi_ssid;         // empty = offline mode
+  // Vertical (ADR-012 domains). Hub claim always device_role site.hub.
+  std::string domain = "game_club";
+  // Empty → {root}/plna/seed-packages. Missing directory does not fail claim.
+  std::string seed_packages_dir;
+  // packaged binary (install TCB). Required when the seed directory exists
+  // and domain_seed lists required hub packages.
+  std::string packaged_bin;
 };
 
 // Hub PC password policy (stricter than terminal PIN).
@@ -31,5 +38,9 @@ bool ValidHubPassword(std::string_view pw, std::string* error);
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
                       std::string* error,
                       std::string* recovery_plaintext_out = nullptr);
+
+// Danger Zone: verify owner PIN then wipe hub claim cell (fail closed).
+bool FactoryResetHub(const std::string& root, std::string_view owner_pin,
+                     std::string* error);
 
 }

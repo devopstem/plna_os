@@ -12,7 +12,11 @@
   "permissions": [
     "plna.permission.NOTIFY",
     "plna.permission.DATA_READ",
-    "plna.permission.DATA_WRITE"
+    "plna.permission.DATA_WRITE",
+    "plna.permission.NETWORK",
+    "plna.permission.STORE_READ",
+    "plna.permission.STORE_WRITE",
+    "plna.permission.SYSTEM_UPDATE"
   ],
   "filesystem_rules": [
     {
@@ -22,6 +26,10 @@
     {
       "path": "/data/hub/enrolls",
       "access": "rw"
+    },
+    {
+      "path": "/plna/seed-packages",
+      "access": "ro"
     }
   ],
   "seccomp_profile": "PLNA_STRICT",
@@ -29,7 +37,10 @@
   "ipc_exports": [],
   "ipc_imports": [
     "plna.service.notifd/v1",
-    "plna.service.datad/v1"
+    "plna.service.datad/v1",
+    "plna.service.netd/v1",
+    "plna.service.stored/v1",
+    "plna.service.updated/v1"
   ],
   "ui": {
     "theme": "glass_neon",

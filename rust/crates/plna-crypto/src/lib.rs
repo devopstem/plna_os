@@ -65,6 +65,14 @@ pub fn load_private_key_raw(path: &Path) -> Result<[u8; 32], CryptoError> {
     Ok(out)
 }
 
+/// Ed25519 public key for a raw 32-byte seed. Used to verify a catalog
+/// before the same seed re-signs it.
+pub fn public_key_from_seed(private_seed32: &[u8; 32]) -> [u8; 32] {
+    *SigningKey::from_bytes(private_seed32)
+        .verifying_key()
+        .as_bytes()
+}
+
 /// Verify Ed25519 over `message` with raw 32-byte pubkey and 64-byte signature.
 pub fn verify_ed25519(
     message: &[u8],

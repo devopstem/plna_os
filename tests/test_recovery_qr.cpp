@@ -12,6 +12,7 @@
 namespace fs = std::filesystem;
 
 int main() {
+  ::setenv("PLNA_ALLOW_EMPTY_HUB_SEED", "1", 1);
   const auto payload = plna::shell::RecoveryQrPayload("ABCDEFGHIJKLMNOPQRSTUV");
   assert(payload.rfind("PLNA-RECOVERY:1:", 0) == 0);
 

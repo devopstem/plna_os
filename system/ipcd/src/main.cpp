@@ -49,6 +49,7 @@ std::string ServiceSocket(const fs::path& root, const std::string& service) {
       {"plna.service.audiod/v1", "audiod.sock"},
       {"plna.service.inputd/v1", "inputd.sock"},
       {"plna.service.updated/v1", "updated.sock"},
+      {"plna.service.stored/v1", "stored.sock"},
   };
   const auto it = kMap.find(service);
   if (it == kMap.end()) return {};
@@ -162,14 +163,12 @@ int CmdServe(const std::vector<std::string>& args) {
     if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
     else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
   }
-  if (secret == "plna-dev-secret") {
-    // Fail closed for production images: known scaffold secret is demo-only.
-    const char* demo = std::getenv("PLNA_DEMO");
-    if (!demo || demo[0] != '1' || demo[1] != '\0') {
-      std::cerr << "ipcd: DENIED default plna-dev-secret "
-                   "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
-      return 2;
-    }
+  if (!plna::ipc::ScaffoldIpcSecretAllowed(secret)) {
+    std::cerr << "ipcd: DENIED default plna-dev-secret "
+                 "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
+    return 2;
+  }
+  if (secret == plna::ipc::kScaffoldIpcSecret) {
     std::cerr << "ipcd: WARNING using default plna-dev-secret (PLNA_DEMO=1)\n";
   }
 

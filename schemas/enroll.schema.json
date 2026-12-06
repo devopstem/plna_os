@@ -37,6 +37,20 @@
       "description": "Human label, e.g. VIP №12",
       "maxLength": 256
     },
+    "domain": {
+      "type": "string",
+      "description": "Product vertical (game_club, retail, smart_home, …)",
+      "enum": [
+        "game_club",
+        "retail",
+        "retail_sco",
+        "smart_home",
+        "hospitality",
+        "education",
+        "logistics",
+        "enterprise_kiosk"
+      ]
+    },
     "persist": {
       "type": "array",
       "items": {
@@ -47,7 +61,8 @@
           "site_id",
           "scope",
           "device_role",
-          "room_name"
+          "room_name",
+          "domain"
         ]
       },
       "uniqueItems": true

@@ -32,11 +32,15 @@
 #include "recovery_qr.hpp"
 #include "hub_oobe_wl.hpp"
 #include "hub_home_wl.hpp"
+#include "keyboard_xkb.hpp"
 #include "setup.hpp"
 #include "setup_wl.hpp"
 #include "xdg-shell-client-protocol.h"
 
 #include "plna/harden/owner_pin.hpp"
+
+#include <xkbcommon/xkbcommon.h>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 #ifndef MFD_CLOEXEC
 #define MFD_CLOEXEC 0x0001U
@@ -46,6 +50,12 @@ namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 namespace plna::shell {
+
+bool WaylandSocketForAppIpc(const std::string& root,
+                            const std::string& wayland_socket);
+pid_t LaunchKioskPackage(const std::string& root, const std::string& package,
+                         const std::string& wayland_socket);
+
 namespace {
 
 struct Theme {
@@ -96,8 +106,11 @@ struct State {
   double pulse = 0.0;
 
   NestedCompositor* nested = nullptr;
+  std::string nest_display;
   std::vector<NestedSurfaceView> nested_views;
   std::vector<pid_t> child_pids;
+  pid_t store_pid = -1;  // com.plna.hub.dashboard child (running-dot)
+  int wifi_poll = 0;
   bool blank_device = false;
   bool hub_claim = false;  // PC site.hub only — never terminal/tablet
   OobeUi oobe;
@@ -112,7 +125,13 @@ struct State {
   wl_keyboard* keyboard = nullptr;
   double pointer_x = 0;
   double pointer_y = 0;
-  bool shift_down = false;
+  bool shift_down = false;   // Left/Right Shift key events (legacy fallback)
+  bool shift_mod = false;    // compositor modifier mask (BT keyboards)
+  bool ctrl_down = false;
+  bool caps_lock = false;
+  XkbInput xkb;
+
+  bool ShiftHeld() const { return shift_down || shift_mod; }
 };
 
 bool ParseHexRgb(const std::string& hex, double* r, double* g, double* b) {
@@ -191,6 +210,25 @@ KioskPolicy LoadKiosk(const fs::path& root, bool force) {
     if (force) k.enabled = true;
   }
   return k;
+}
+
+// After Factory Reset: leave Home/Settings and restart Hub OOBE (fail closed).
+bool ApplyFactoryReclaim(State* st) {
+  if (!st || !st->setup.reclaim_hub) return false;
+  st->setup.reclaim_hub = false;
+  SetupUiClose(&st->setup);
+  st->hub_home = HubHomeUi{};
+  st->hub_claim = NeedsHubClaim(st->root);
+  st->blank_device = st->hub_claim || NeedsTerminalOobe(st->root);
+  if (st->hub_claim) {
+    HubOobeUiInit(&st->hub_oobe, st->root);
+    st->hub_oobe.seed_packages_dir = st->opt.seed_packages_dir;
+    st->hub_oobe.packaged_bin = st->opt.packaged_bin;
+  }
+  st->prefs = LoadUiPrefs(st->root);
+  st->theme = LoadTheme(st->root, st->prefs.theme);
+  st->kiosk = LoadKiosk(st->root, st->opt.kiosk);
+  return true;
 }
 
 void RefreshStatus(State& st) {
@@ -314,6 +352,15 @@ void FrameDone(void* data, wl_callback* cb, uint32_t) {
   if (st->hub_home.active && HubHomeUiTick(&st->hub_home)) {
     st->dirty = true;
   }
+  if (st->hub_home.active && !st->setup.open) {
+    // ~2s at 16ms poll — live netd status for top bar (not preferred_ssid).
+    if (++st->wifi_poll >= 120) {
+      st->wifi_poll = 0;
+      const std::string prev = st->hub_home.wifi_line;
+      HubHomeUiRefreshNet(&st->hub_home, st->root);
+      if (st->hub_home.wifi_line != prev) st->dirty = true;
+    }
+  }
   RefreshStatus(*st);
   if (st->nested) {
     st->nested->Poll();
@@ -386,34 +433,43 @@ void DrawHubStepRail(cairo_t* cr, double x, double y, int step_index, int total,
 }
 
 void DrawHubDockIcon(cairo_t* cr, HubHomeDock kind, double x, double y,
-                     double s, double ar, double ag, double ab) {
+                     double s, double ar, double ag, double ab, bool running) {
   const double cx = x + s / 2.0;
   const double cy = y + s / 2.0;
-  cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
-  RoundedRectPath(cr, x, y, s, s, 12.0);
+  cairo_set_source_rgba(cr, 1, 1, 1, 0.10);
+  RoundedRectPath(cr, x, y, s, s, 14.0);
   cairo_fill(cr);
-  cairo_set_source_rgba(cr, ar, ag, ab, 0.7);
-  cairo_set_line_width(cr, 1.6);
+  cairo_set_source_rgba(cr, ar, ag, ab, 0.85);
+  cairo_set_line_width(cr, 1.7);
   switch (kind) {
-    case HubHomeDock::Apps:
-      for (int r = 0; r < 2; ++r) {
-        for (int c = 0; c < 2; ++c) {
-          RoundedRectPath(cr, cx - 10 + c * 12, cy - 10 + r * 12, 8, 8, 2);
-          cairo_stroke(cr);
+    case HubHomeDock::Launchpad:
+      for (int r = 0; r < 3; ++r) {
+        for (int c = 0; c < 3; ++c) {
+          RoundedRectPath(cr, cx - 11 + c * 9, cy - 11 + r * 9, 6, 6, 1.5);
+          cairo_fill(cr);
         }
       }
       break;
+    case HubHomeDock::Store:
+      RoundedRectPath(cr, cx - 11, cy - 12, 22, 24, 4);
+      cairo_stroke(cr);
+      cairo_move_to(cr, cx - 11, cy - 2);
+      cairo_line_to(cr, cx + 11, cy - 2);
+      cairo_stroke(cr);
+      cairo_arc(cr, cx, cy + 4, 3.5, 0, 2 * M_PI);
+      cairo_stroke(cr);
+      break;
     case HubHomeDock::Devices:
-      cairo_arc(cr, cx, cy, 5, 0, 2 * M_PI);
+      cairo_arc(cr, cx, cy - 2, 5, 0, 2 * M_PI);
       cairo_fill(cr);
-      cairo_arc(cr, cx - 12, cy + 6, 3.5, 0, 2 * M_PI);
+      cairo_arc(cr, cx - 12, cy + 8, 3.5, 0, 2 * M_PI);
       cairo_fill(cr);
-      cairo_arc(cr, cx + 12, cy + 6, 3.5, 0, 2 * M_PI);
+      cairo_arc(cr, cx + 12, cy + 8, 3.5, 0, 2 * M_PI);
       cairo_fill(cr);
-      cairo_move_to(cr, cx, cy);
-      cairo_line_to(cr, cx - 12, cy + 6);
-      cairo_move_to(cr, cx, cy);
-      cairo_line_to(cr, cx + 12, cy + 6);
+      cairo_move_to(cr, cx, cy - 2);
+      cairo_line_to(cr, cx - 12, cy + 8);
+      cairo_move_to(cr, cx, cy - 2);
+      cairo_line_to(cr, cx + 12, cy + 8);
       cairo_stroke(cr);
       break;
     case HubHomeDock::Network:
@@ -446,6 +502,11 @@ void DrawHubDockIcon(cairo_t* cr, HubHomeDock kind, double x, double y,
     default:
       break;
   }
+  if (running) {
+    cairo_set_source_rgba(cr, ar, ag, ab, 0.95);
+    cairo_arc(cr, cx, y + s + 6, 2.4, 0, 2 * M_PI);
+    cairo_fill(cr);
+  }
 }
 
 void DrawHubHome(cairo_t* cr, State& st) {
@@ -454,47 +515,8 @@ void DrawHubHome(cairo_t* cr, State& st) {
   const double ab = st.theme.accent_b;
   const HubHomeLayout L = HubHomeMakeLayout(st.width, st.height);
   const bool ru = st.hub_home.lang == "ru";
-
-  cairo_pattern_t* wash = cairo_pattern_create_radial(
-      L.cx, L.clock_y, 20, L.cx, L.clock_y, st.width * 0.55);
-  cairo_pattern_add_color_stop_rgba(wash, 0.0, ar, ag, ab, 0.10);
-  cairo_pattern_add_color_stop_rgba(wash, 1.0, ar, ag, ab, 0.0);
-  cairo_set_source(cr, wash);
-  cairo_paint(cr);
-  cairo_pattern_destroy(wash);
-
-  const double base = L.clock_y + 10;
-  cairo_set_source_rgba(cr, 0.05, 0.12, 0.14, 0.85);
-  cairo_move_to(cr, 0, base + 120);
-  cairo_line_to(cr, st.width * 0.18, base + 40);
-  cairo_line_to(cr, st.width * 0.32, base + 70);
-  cairo_line_to(cr, L.cx, base - 30);
-  cairo_line_to(cr, st.width * 0.68, base + 70);
-  cairo_line_to(cr, st.width * 0.82, base + 40);
-  cairo_line_to(cr, st.width, base + 120);
-  cairo_close_path(cr);
-  cairo_fill(cr);
-  cairo_set_source_rgba(cr, 0.04, 0.09, 0.11, 0.55);
-  cairo_move_to(cr, 0, base + 120);
-  cairo_line_to(cr, st.width * 0.18, base + 200);
-  cairo_line_to(cr, st.width * 0.32, base + 170);
-  cairo_line_to(cr, L.cx, base + 270);
-  cairo_line_to(cr, st.width * 0.68, base + 170);
-  cairo_line_to(cr, st.width * 0.82, base + 200);
-  cairo_line_to(cr, st.width, base + 120);
-  cairo_close_path(cr);
-  cairo_fill(cr);
-
-  cairo_set_source_rgba(cr, 0.85, 0.95, 0.9, 0.22);
-  for (int side = -1; side <= 1; side += 2) {
-    for (int i = 0; i < 10; ++i) {
-      const double bx = L.cx + side * (70.0 + i * 14.0);
-      const double h =
-          18 + 28 * (0.5 + 0.5 * std::sin(st.pulse * 1.7 + i * 0.55 + side));
-      cairo_rectangle(cr, bx, base - h, 5, h);
-      cairo_fill(cr);
-    }
-  }
+  const bool locked =
+      st.hub_home.locked || st.hub_home.panel == HubHomePanel::Lock;
 
   char clock[8] = "00:00";
   {
@@ -504,146 +526,250 @@ void DrawHubHome(cairo_t* cr, State& st) {
     std::snprintf(clock, sizeof(clock), "%02d:%02d", local.tm_hour,
                   local.tm_min);
   }
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
-                         CAIRO_FONT_WEIGHT_NORMAL);
-  cairo_set_font_size(cr, 96);
-  cairo_set_source_rgba(cr, 0.95, 0.98, 0.97, 0.92);
-  cairo_text_extents_t te{};
-  cairo_text_extents(cr, clock, &te);
-  cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.clock_y);
-  cairo_show_text(cr, clock);
 
-  cairo_set_font_size(cr, 18);
-  cairo_set_source_rgba(cr, ar, ag, ab, 0.85);
-  cairo_text_extents_t ne{};
-  cairo_text_extents(cr, st.hub_home.hub_name.c_str(), &ne);
-  cairo_move_to(cr, L.cx - ne.width / 2.0 - ne.x_bearing, L.name_y);
-  cairo_show_text(cr, st.hub_home.hub_name.c_str());
+  // Wallpaper wash (hidden under Launchpad blur wash).
+  if (!locked && st.hub_home.panel != HubHomePanel::Launchpad) {
+    cairo_pattern_t* wash = cairo_pattern_create_radial(
+        L.cx, L.clock_y, 20, L.cx, L.clock_y, st.width * 0.55);
+    cairo_pattern_add_color_stop_rgba(wash, 0.0, ar, ag, ab, 0.10);
+    cairo_pattern_add_color_stop_rgba(wash, 1.0, ar, ag, ab, 0.0);
+    cairo_set_source(cr, wash);
+    cairo_paint(cr);
+    cairo_pattern_destroy(wash);
 
-  if (st.hub_home.panel != HubHomePanel::None || st.hub_home.locked) {
+    const double base = L.clock_y + 10;
+    cairo_set_source_rgba(cr, 0.05, 0.12, 0.14, 0.85);
+    cairo_move_to(cr, 0, base + 120);
+    cairo_line_to(cr, st.width * 0.18, base + 40);
+    cairo_line_to(cr, st.width * 0.32, base + 70);
+    cairo_line_to(cr, L.cx, base - 30);
+    cairo_line_to(cr, st.width * 0.68, base + 70);
+    cairo_line_to(cr, st.width * 0.82, base + 40);
+    cairo_line_to(cr, st.width, base + 120);
+    cairo_close_path(cr);
+    cairo_fill(cr);
+
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
+                           CAIRO_FONT_WEIGHT_NORMAL);
+    cairo_set_font_size(cr, 96);
+    cairo_set_source_rgba(cr, 0.95, 0.98, 0.97, 0.92);
+    cairo_text_extents_t te{};
+    cairo_text_extents(cr, clock, &te);
+    cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.clock_y);
+    cairo_show_text(cr, clock);
+  }
+
+  // Top menu bar (always on) — left title + right status only (no hub name).
+  cairo_rectangle(cr, 0, 0, st.width, L.top_bar_h);
+  cairo_set_source_rgba(cr, 0.06, 0.07, 0.08, 0.82);
+  cairo_fill(cr);
+  cairo_set_source_rgba(cr, 0.95, 0.97, 0.96, 0.92);
+  cairo_set_font_size(cr, 13);
+  cairo_move_to(cr, 16, 24);
+  cairo_show_text(cr, st.hub_home.active_app_title.c_str());
+  {
+    // Prefer live netd line; never imply association from preferred_ssid alone.
+    std::string net = st.hub_home.wifi_line;
+    if (net.empty()) net = ru ? "Сеть —" : "Net —";
+    if (net.size() > 36) net = net.substr(0, 34) + "…";
+    std::string right = net + "   " + clock;
+    cairo_text_extents_t re{};
+    cairo_text_extents(cr, right.c_str(), &re);
+    cairo_set_source_rgba(cr, 0.82, 0.88, 0.85, 0.9);
+    cairo_move_to(cr, st.width - re.width - 44, 24);
+    cairo_show_text(cr, right.c_str());
+    // Daemon orb (voice entry affordance).
+    const double ox = st.width - 22;
+    const double oy = L.top_bar_h / 2.0;
+    cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, st.daemon_online ? 0.9 : 0.25);
+    cairo_arc(cr, ox, oy, 6, 0, 2 * M_PI);
+    cairo_fill(cr);
+  }
+
+  if (locked) {
+    DrawGlassPanel(cr, L.cx - 220, L.lock_field_y - 80, 440, 220, 0.94);
+    cairo_set_source_rgb(cr, ar, ag, ab);
+    cairo_set_font_size(cr, 20);
+    const char* title = st.hub_home.recovery_mode
+                            ? (ru ? "Восстановление" : "Recovery")
+                            : (ru ? "Блокировка" : "Lock");
+    cairo_text_extents_t tt{};
+    cairo_text_extents(cr, title, &tt);
+    cairo_move_to(cr, L.cx - tt.width / 2.0 - tt.x_bearing, L.lock_field_y - 40);
+    cairo_show_text(cr, title);
+    const double shake =
+        st.hub_home.shake > 0 ? 8.0 * std::sin(st.hub_home.shake * 18.0) : 0.0;
+    const double field_w = 320;
+    const double field_x = L.cx - field_w / 2.0 + shake;
+    const std::string* raw = &st.hub_home.lock_password;
+    bool reveal = st.hub_home.show_lock;
+    const char* empty_ph = ru ? "пароль…" : "password…";
+    const char* go = ru ? "Разблок" : "Unlock";
+    if (st.hub_home.recovery_mode) {
+      reveal = true;
+      go = ru ? "Далее" : "Continue";
+      if (st.hub_home.recovery_phase == 0) {
+        raw = &st.hub_home.recovery_input;
+        empty_ph = ru ? "код…" : "recovery code…";
+      } else if (st.hub_home.recovery_phase == 1) {
+        raw = &st.hub_home.recovery_new_pin;
+        reveal = st.hub_home.show_lock;
+        empty_ph = ru ? "новый пароль…" : "new password…";
+      } else {
+        raw = &st.hub_home.recovery_new_confirm;
+        reveal = st.hub_home.show_lock;
+        empty_ph = ru ? "подтвердите…" : "confirm…";
+        go = ru ? "Сбросить" : "Reset";
+      }
+    }
+    std::string shown = reveal ? *raw : std::string(raw->size(), '*');
+    if (shown.empty()) shown = reveal ? empty_ph : "••••••••";
+    RoundedRectPath(cr, field_x, L.lock_field_y, field_w, 44, 12);
+    cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.8);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, ar, ag, ab, 0.5);
+    cairo_stroke(cr);
+    cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+    cairo_set_font_size(cr, 16);
+    cairo_move_to(cr, field_x + 16, L.lock_field_y + 28);
+    cairo_show_text(cr, shown.c_str());
+    if (!st.hub_home.lock_error.empty()) {
+      cairo_set_source_rgb(cr, 1.0, 0.45, 0.4);
+      cairo_set_font_size(cr, 13);
+      cairo_text_extents_t ee{};
+      cairo_text_extents(cr, st.hub_home.lock_error.c_str(), &ee);
+      cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing,
+                    L.lock_field_y - 12);
+      cairo_show_text(cr, st.hub_home.lock_error.c_str());
+    }
+    DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true, go);
+    if (st.hub_home.recovery_mode) {
+      DrawGlassChip(cr, L.cx - 80, L.lock_btn_y + 52, 160, 36, ar, ag, ab, false,
+                    ru ? "Отмена" : "Cancel");
+    }
+  } else if (st.hub_home.panel == HubHomePanel::Launchpad) {
+    cairo_set_source_rgba(cr, 0.04, 0.05, 0.06, 0.72);
+    cairo_paint(cr);
+    cairo_set_source_rgb(cr, 0.92, 0.95, 0.93);
+    cairo_set_font_size(cr, 22);
+    const char* title = ru ? "Программы" : "Launchpad";
+    cairo_text_extents_t tt{};
+    cairo_text_extents(cr, title, &tt);
+    cairo_move_to(cr, L.cx - tt.width / 2.0 - tt.x_bearing, L.panel_y + 28);
+    cairo_show_text(cr, title);
+    if (st.hub_home.installed_packages.empty()) {
+      cairo_set_font_size(cr, 14);
+      cairo_set_source_rgba(cr, 0.7, 0.78, 0.74, 0.9);
+      const char* empty =
+          ru ? "Нет установленных приложений" : "No installed apps yet";
+      cairo_text_extents_t ee{};
+      cairo_text_extents(cr, empty, &ee);
+      cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.cx * 0.55);
+      cairo_show_text(cr, empty);
+    } else {
+      const int cols = 4;
+      const double cell = 110;
+      const double grid_w = cols * cell;
+      const double gx0 = L.cx - grid_w / 2.0;
+      const double gy0 = L.panel_y + 56;
+      for (size_t i = 0; i < st.hub_home.installed_packages.size() && i < 16;
+           ++i) {
+        const int col = static_cast<int>(i) % cols;
+        const int row = static_cast<int>(i) / cols;
+        const double ix = gx0 + col * cell;
+        const double iy = gy0 + row * cell;
+        DrawGlassChip(cr, ix, iy, cell - 16, 72, ar, ag, ab, false, "");
+        cairo_set_source_rgb(cr, 0.9, 0.95, 0.92);
+        cairo_set_font_size(cr, 11);
+        std::string label = st.hub_home.installed_packages[i];
+        if (label == kHubStorePackage) label = "Store";
+        if (label.size() > 18) label = label.substr(0, 16) + "…";
+        cairo_text_extents_t le{};
+        cairo_text_extents(cr, label.c_str(), &le);
+        cairo_move_to(cr, ix + (cell - 16 - le.width) / 2.0, iy + 48);
+        cairo_show_text(cr, label.c_str());
+      }
+    }
+  } else if (st.hub_home.panel == HubHomePanel::Devices) {
     DrawGlassPanel(cr, L.panel_x, L.panel_y, L.panel_w, L.panel_h, 0.92);
     cairo_set_source_rgb(cr, ar, ag, ab);
     cairo_set_font_size(cr, 20);
-    const char* title = "";
-    if (st.hub_home.locked || st.hub_home.panel == HubHomePanel::Lock) {
-      title = st.hub_home.recovery_mode
-                  ? (ru ? "Восстановление" : "Recovery")
-                  : (ru ? "Блокировка" : "Lock");
-    } else if (st.hub_home.panel == HubHomePanel::Apps) {
-      title = ru ? "Программы" : "Apps";
-    } else if (st.hub_home.panel == HubHomePanel::Devices) {
-      title = ru ? "Устройства" : "Devices";
-    } else if (st.hub_home.panel == HubHomePanel::Network) {
-      title = ru ? "Сеть" : "Network";
-    }
-    cairo_text_extents_t tt{};
-    cairo_text_extents(cr, title, &tt);
-    cairo_move_to(cr, L.cx - tt.width / 2.0 - tt.x_bearing, L.panel_y + 36);
+    const char* title = ru ? "Устройства" : "Devices";
+    cairo_move_to(cr, L.panel_x + 28, L.panel_y + 36);
     cairo_show_text(cr, title);
 
-    cairo_set_font_size(cr, 14);
+    cairo_set_font_size(cr, 13);
     cairo_set_source_rgb(cr, 0.85, 0.92, 0.88);
-    if (st.hub_home.locked || st.hub_home.panel == HubHomePanel::Lock) {
-      const double shake =
-          st.hub_home.shake > 0 ? 8.0 * std::sin(st.hub_home.shake * 18.0) : 0.0;
-      const double field_w = 320;
-      const double field_x = L.cx - field_w / 2.0 + shake;
-      const std::string* raw = &st.hub_home.lock_password;
-      bool reveal = st.hub_home.show_lock;
-      const char* empty_ph = ru ? "пароль…" : "password…";
-      const char* go = ru ? "Разблок" : "Unlock";
-      if (st.hub_home.recovery_mode) {
-        reveal = true;
-        go = ru ? "Далее" : "Continue";
-        if (st.hub_home.recovery_phase == 0) {
-          raw = &st.hub_home.recovery_input;
-          empty_ph = ru ? "код…" : "recovery code…";
-        } else if (st.hub_home.recovery_phase == 1) {
-          raw = &st.hub_home.recovery_new_pin;
-          reveal = st.hub_home.show_lock;
-          empty_ph = ru ? "новый пароль…" : "new password…";
-        } else {
-          raw = &st.hub_home.recovery_new_confirm;
-          reveal = st.hub_home.show_lock;
-          empty_ph = ru ? "подтвердите…" : "confirm…";
-          go = ru ? "Сбросить" : "Reset";
-        }
+    const std::string role_line =
+        st.hub_home.hub_role.empty()
+            ? (ru ? "Роль хаба: —" : "Hub role: —")
+            : ((ru ? "Роль хаба: " : "Hub role: ") + st.hub_home.hub_role);
+    cairo_move_to(cr, L.panel_x + 28, L.panel_y + 68);
+    cairo_show_text(cr, role_line.c_str());
+    cairo_move_to(cr, L.panel_x + 28, L.panel_y + 90);
+    cairo_show_text(cr, st.hub_home.hub_keys_ok
+                            ? (ru ? "Ключи site-hub: OK" : "site-hub keys: OK")
+                            : (ru ? "Ключи site-hub: нет" : "site-hub keys: missing"));
+
+    cairo_set_source_rgba(cr, 0.65, 0.72, 0.68, 0.95);
+    cairo_set_font_size(cr, 12);
+    cairo_move_to(cr, L.panel_x + 28, L.panel_y + 118);
+    cairo_show_text(cr, ru ? "Minted QR-профили (не онлайн-флот):"
+                           : "Minted QR profiles (not live fleet):");
+
+    double y = L.panel_y + 142;
+    if (st.hub_home.enroll_mints.empty()) {
+      cairo_set_source_rgb(cr, 0.75, 0.8, 0.78);
+      cairo_move_to(cr, L.panel_x + 28, y);
+      cairo_show_text(cr, ru ? "Пока нет — создайте в Store → Enroll"
+                             : "None yet — mint in Store → Enroll");
+    } else {
+      cairo_set_source_rgb(cr, 0.9, 0.95, 0.92);
+      for (const auto& m : st.hub_home.enroll_mints) {
+        if (y > L.panel_y + L.panel_h - 80) break;
+        std::string line = m.label;
+        if (line.size() > 64) line = line.substr(0, 62) + "…";
+        cairo_move_to(cr, L.panel_x + 28, y);
+        cairo_show_text(cr, line.c_str());
+        y += 22;
       }
-      std::string shown = reveal ? *raw : std::string(raw->size(), '*');
-      if (shown.empty()) shown = reveal ? empty_ph : "••••••••";
-      RoundedRectPath(cr, field_x, L.lock_field_y, field_w, 44, 12);
-      cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.8);
-      cairo_fill_preserve(cr);
-      cairo_set_source_rgba(cr, ar, ag, ab, 0.5);
-      cairo_stroke(cr);
-      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-      cairo_set_font_size(cr, 16);
-      cairo_move_to(cr, field_x + 16, L.lock_field_y + 28);
-      cairo_show_text(cr, shown.c_str());
-      if (!st.hub_home.lock_error.empty()) {
-        cairo_set_source_rgb(cr, 1.0, 0.45, 0.4);
-        cairo_set_font_size(cr, 13);
-        cairo_text_extents_t ee{};
-        cairo_text_extents(cr, st.hub_home.lock_error.c_str(), &ee);
-        cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing,
-                      L.lock_field_y - 12);
-        cairo_show_text(cr, st.hub_home.lock_error.c_str());
-      }
-      DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true, go);
-      if (st.hub_home.recovery_mode) {
-        DrawGlassChip(cr, L.cx - 80, L.lock_btn_y + 52, 160, 36, ar, ag, ab,
-                      false, ru ? "Отмена" : "Cancel");
-      }
-    } else if (st.hub_home.panel == HubHomePanel::Apps) {
-      if (st.hub_home.apps.empty()) {
-        const char* empty =
-            ru ? "Пока нет установленных пакетов" : "No packages installed yet";
-        cairo_text_extents_t ee{};
-        cairo_text_extents(cr, empty, &ee);
-        cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.panel_y + 120);
-        cairo_show_text(cr, empty);
-      } else {
-        double y = L.panel_y + 70;
-        for (const auto& app : st.hub_home.apps) {
-          DrawGlassChip(cr, L.panel_x + 24, y, L.panel_w - 48, 36, ar, ag, ab,
-                        false, app.c_str());
-          y += 44;
-          if (y > L.panel_y + L.panel_h - 40) break;
-        }
-      }
-    } else if (st.hub_home.panel == HubHomePanel::Devices) {
-      const char* line1 =
-          ru ? "Hub keys готовы · site.hub" : "Hub keys ready · site.hub";
-      const char* line2 = ru ? "Enroll терминалов — следующий шаг"
-                             : "Terminal enroll — next step";
-      cairo_move_to(cr, L.panel_x + 28, L.panel_y + 100);
-      cairo_show_text(cr, line1);
-      cairo_move_to(cr, L.panel_x + 28, L.panel_y + 130);
-      cairo_show_text(cr, line2);
-    } else if (st.hub_home.panel == HubHomePanel::Network) {
-      const std::string line =
-          st.hub_home.wifi_ssid.empty()
-              ? (ru ? "Offline / сеть не выбрана" : "Offline / no preferred SSID")
-              : (std::string(ru ? "Сеть: " : "Preferred: ") +
-                 st.hub_home.wifi_ssid);
-      cairo_text_extents_t ee{};
-      cairo_text_extents(cr, line.c_str(), &ee);
-      cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.panel_y + 120);
-      cairo_show_text(cr, line.c_str());
-      const char* hint =
-          ru ? "Пароль Wi‑Fi настроим позже" : "Wi‑Fi password later";
-      cairo_set_source_rgba(cr, 0.7, 0.8, 0.75, 0.9);
-      cairo_set_font_size(cr, 12);
-      cairo_text_extents_t he{};
-      cairo_text_extents(cr, hint, &he);
-      cairo_move_to(cr, L.cx - he.width / 2.0 - he.x_bearing, L.panel_y + 150);
-      cairo_show_text(cr, hint);
+    }
+
+    const double btn_y = L.panel_y + L.panel_h - 56;
+    DrawGlassChip(cr, L.panel_x + 28, btn_y, 220, 40, ar, ag, ab, true,
+                  ru ? "Открыть Store" : "Open Store");
+  }
+
+  // Floating glass dock (hidden while locked).
+  if (!locked) {
+    RoundedRectPath(cr, L.dock_bar_x, L.dock_y - 10, L.dock_bar_w, L.dock_bar_h,
+                    22);
+    cairo_set_source_rgba(cr, 0.08, 0.10, 0.12, 0.72);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, ar, ag, ab, 0.28);
+    cairo_set_line_width(cr, 1.2);
+    cairo_stroke(cr);
+
+    for (int i = 0; i < static_cast<int>(HubHomeDock::Count); ++i) {
+      const double sc = HubHomeDockScale(st.hub_home, i);
+      const double s = L.dock_icon * sc;
+      const double dx = HubHomeDockX(L, i) + (L.dock_icon - s) / 2.0;
+      const double dy = L.dock_y + (L.dock_icon - s) / 2.0 - (sc - 1.0) * 10.0;
+      const bool running =
+          (static_cast<HubHomeDock>(i) == HubHomeDock::Store &&
+           st.hub_home.store_running) ||
+          (static_cast<HubHomeDock>(i) == HubHomeDock::Launchpad &&
+           st.hub_home.panel == HubHomePanel::Launchpad);
+      DrawHubDockIcon(cr, static_cast<HubHomeDock>(i), dx, dy, s, ar, ag, ab,
+                      running);
     }
   }
 
-  for (int i = 0; i < static_cast<int>(HubHomeDock::Count); ++i) {
-    DrawHubDockIcon(cr, static_cast<HubHomeDock>(i), HubHomeDockX(L, i), L.dock_y,
-                    L.dock_icon, ar, ag, ab);
+  if (!st.hub_home.status.empty() && !locked) {
+    cairo_set_font_size(cr, 11);
+    cairo_set_source_rgba(cr, 0.6, 0.68, 0.64, 0.85);
+    cairo_move_to(cr, 16, st.height - 8);
+    cairo_show_text(cr, st.hub_home.status.c_str());
   }
 }
 
@@ -681,18 +807,20 @@ void Paint(State& st) {
     cairo_stroke(cr);
   }
 
-  // Brand — product name only (no "SHELL"). Soft on Hub home.
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
-                         CAIRO_FONT_WEIGHT_BOLD);
-  cairo_set_font_size(cr, st.hub_home.active ? 28.0 : 48.0);
-  cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g,
-                       st.theme.accent_b);
-  cairo_move_to(cr, 48, 78);
-  cairo_show_text(cr, "PLNA");
-  cairo_set_source_rgb(cr, 0.92, 0.95, 0.98);
-  cairo_set_font_size(cr, 30);
-  cairo_move_to(cr, 185, 78);
-  cairo_show_text(cr, "OS");
+  // Brand — skip on Hub home (top bar already says PLNA OS).
+  if (!st.hub_home.active) {
+    cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
+                           CAIRO_FONT_WEIGHT_BOLD);
+    cairo_set_font_size(cr, 48.0);
+    cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g,
+                         st.theme.accent_b);
+    cairo_move_to(cr, 48, 78);
+    cairo_show_text(cr, "PLNA");
+    cairo_set_source_rgb(cr, 0.92, 0.95, 0.98);
+    cairo_set_font_size(cr, 30);
+    cairo_move_to(cr, 185, 78);
+    cairo_show_text(cr, "OS");
+  }
 
   // Chrome under brand — hide during Hub first-boot / Hub home (calm).
   if (!(st.blank_device && st.hub_claim) && !st.hub_home.active) {
@@ -700,7 +828,8 @@ void Paint(State& st) {
     cairo_set_source_rgb(cr, 0.75, 0.9, 0.75);
     cairo_move_to(cr, 48, 112);
     const std::string hud =
-        std::string("Security by devopstem  ·  ") + st.theme.name + "  ·  F2 setup";
+        std::string("Security by devopstem  ·  ") + st.theme.name +
+            "  ·  F2 Settings";
     cairo_show_text(cr, hud.c_str());
   }
 
@@ -724,8 +853,8 @@ void Paint(State& st) {
     const double panel_x = L.cx - panel_w / 2.0;
     DrawGlassPanel(cr, panel_x, 120, panel_w, st.height - 160, 0.90);
 
-    DrawHubStepRail(cr, L.cx - 56, 148, HubOobeStepIndex(st.hub_oobe.step), 5,
-                    ar, ag, ab);
+    DrawHubStepRail(cr, L.cx - 56, 148, HubOobeStepIndex(st.hub_oobe.step),
+                    kHubOobeRailSteps, ar, ag, ab);
 
     cairo_set_source_rgb(cr, ar, ag, ab);
     cairo_set_font_size(cr, 28);
@@ -796,14 +925,36 @@ void Paint(State& st) {
       }
       DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
                     ru ? "Назад" : "Back");
-    } else if (st.hub_oobe.step == HubOobeStep::Profile) {
-      const char* names[] = {"PLNA Hub", "Game Club", "Retail Store",
-                             "Smart Home"};
-      for (int i = 0; i < 4; ++i) {
+    } else if (st.hub_oobe.step == HubOobeStep::Sphere) {
+      for (int i = 0; i < HubOobeSphereCount(); ++i) {
         const double top = L.profile_y0 +
                            static_cast<double>(i) * (L.profile_h + L.profile_gap);
         DrawGlassChip(cr, L.profile_x, top, L.profile_w, L.profile_h, ar, ag, ab,
-                      i == st.hub_oobe.name_index, names[i]);
+                      i == st.hub_oobe.sphere_index,
+                      HubOobeSphereLabel(st.hub_oobe, i));
+      }
+      DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
+                    ru ? "Назад" : "Back");
+    } else if (st.hub_oobe.step == HubOobeStep::Role) {
+      const int n = HubOobeRoleChipCount(st.hub_oobe);
+      for (int i = 0; i < n; ++i) {
+        const double top = L.profile_y0 +
+                           static_cast<double>(i) * (L.profile_h + L.profile_gap);
+        const bool claimable = HubOobeRoleChipClaimable(st.hub_oobe, i);
+        DrawGlassChip(cr, L.profile_x, top, L.profile_w, L.profile_h, ar, ag, ab,
+                      claimable && i == st.hub_oobe.role_index,
+                      HubOobeRoleChipLabel(st.hub_oobe, i));
+      }
+      DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
+                    ru ? "Назад" : "Back");
+    } else if (st.hub_oobe.step == HubOobeStep::SiteName) {
+      const int n = HubOobeNamePresetCount(st.hub_oobe);
+      for (int i = 0; i < n; ++i) {
+        const double top = L.profile_y0 +
+                           static_cast<double>(i) * (L.profile_h + L.profile_gap);
+        DrawGlassChip(cr, L.profile_x, top, L.profile_w, L.profile_h, ar, ag, ab,
+                      i == st.hub_oobe.name_index,
+                      HubOobeNamePresetLabel(st.hub_oobe, i));
       }
       DrawGlassChip(cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false,
                     ru ? "Назад" : "Back");
@@ -1160,92 +1311,8 @@ void Paint(State& st) {
 
   if (st.setup.open) {
     DrawGlassPanel(cr, 48, 120, st.width - 96, st.height - 180, 0.9);
-    cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g,
-                         st.theme.accent_b);
-    cairo_set_font_size(cr, 24);
-    cairo_move_to(cr, 72, 160);
-    cairo_show_text(cr, "SYSTEM SETUP");
-    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-    cairo_set_font_size(cr, 14);
-    cairo_move_to(cr, 72, 188);
-    cairo_show_text(cr, st.setup.status.c_str());
-    if (st.setup.step == SetupStep::Pin) {
-      // Masked field — Hub passwords are typed via keyboard (pad still works).
-      {
-        std::string shown =
-            st.setup.pin.empty() ? "••••••••"
-                                 : std::string(st.setup.pin.size(), '*');
-        cairo_rectangle(cr, 72, 210, 280, 40);
-        cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.75);
-        cairo_fill(cr);
-        cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-        cairo_set_font_size(cr, 16);
-        cairo_move_to(cr, 88, 236);
-        cairo_show_text(cr, shown.c_str());
-        cairo_set_font_size(cr, 12);
-        cairo_set_source_rgba(cr, 0.7, 0.8, 0.75, 0.95);
-        cairo_move_to(cr, 72, 268);
-        cairo_show_text(cr, "Keyboard (Shift) or pad → OK");
-      }
-      const char* labels[12] = {"1", "2", "3", "4", "5", "6",
-                                "7", "8", "9", "CLR", "0", "OK"};
-      for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 3; ++col) {
-          const double bx = 72 + col * 70;
-          const double by = 280 + row * 50;
-          cairo_rectangle(cr, bx, by, 60, 40);
-          cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
-          cairo_fill(cr);
-          cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-          cairo_move_to(cr, bx + 18, by + 26);
-          cairo_show_text(cr, labels[row * 3 + col]);
-        }
-      }
-    } else {
-      auto fill_btn = [&](double x, double y, double w, double h, bool on) {
-        cairo_rectangle(cr, x, y, w, h);
-        cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, on ? 0.55 : 0.22);
-        cairo_fill(cr);
-      };
-      fill_btn(72, 200, 120, 44, st.setup.prefs.lang == "en");
-      fill_btn(220, 200, 120, 44, st.setup.prefs.lang == "ru");
-      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-      cairo_move_to(cr, 110, 228);
-      cairo_show_text(cr, "EN");
-      cairo_move_to(cr, 260, 228);
-      cairo_show_text(cr, "RU");
-      cairo_rectangle(cr, 72, 270, 88, 44);
-      cairo_rectangle(cr, 180, 270, 220, 44);
-      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
-      cairo_fill(cr);
-      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-      cairo_move_to(cr, 96, 298);
-      cairo_show_text(cr, "<");
-      cairo_move_to(cr, 200, 298);
-      cairo_show_text(cr, st.setup.prefs.theme.c_str());
-      cairo_rectangle(cr, 72, 340, 88, 44);
-      cairo_rectangle(cr, 180, 340, 88, 44);
-      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
-      cairo_fill(cr);
-      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-      cairo_move_to(cr, 100, 368);
-      cairo_show_text(cr, "-");
-      cairo_move_to(cr, 210, 368);
-      cairo_show_text(cr, "+");
-      const std::string br =
-          "Light " + std::to_string(st.setup.prefs.brightness) + "%";
-      cairo_move_to(cr, 290, 368);
-      cairo_show_text(cr, br.c_str());
-      cairo_rectangle(cr, 72, 420, 148, 48);
-      cairo_rectangle(cr, 240, 420, 120, 48);
-      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.4);
-      cairo_fill(cr);
-      cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
-      cairo_move_to(cr, 120, 450);
-      cairo_show_text(cr, "SAVE");
-      cairo_move_to(cr, 275, 450);
-      cairo_show_text(cr, "EXIT");
-    }
+    SetupUiPaint(cr, st.setup, st.width, st.height, st.theme.accent_r,
+                 st.theme.accent_g, st.theme.accent_b);
     cairo_destroy(cr);
     cairo_surface_destroy(csurf);
     buf->busy = true;
@@ -1341,15 +1408,15 @@ void Paint(State& st) {
     cairo_surface_destroy(app);
   }
 
-  cairo_set_font_size(cr, 13);
-  cairo_set_source_rgb(cr, 0.6, 0.7, 0.65);
-  cairo_move_to(cr, 48, st.height - 24);
-  if (st.kiosk.enabled && st.kiosk.mode == "kiosk") {
-    cairo_show_text(cr, "KIOSK LOCKED  ·  admin pin required to exit");
-  } else if (st.nested) {
-    cairo_show_text(cr, "PLNA nested compositor  ·  close window to exit");
-  } else {
-    cairo_show_text(cr, "PLNA OS UI  ·  close window to exit");
+  if (!st.hub_home.active) {
+    cairo_set_font_size(cr, 13);
+    cairo_set_source_rgb(cr, 0.6, 0.7, 0.65);
+    cairo_move_to(cr, 48, st.height - 24);
+    if (st.kiosk.enabled && st.kiosk.mode == "kiosk") {
+      cairo_show_text(cr, "KIOSK LOCKED  ·  admin pin required to exit");
+    } else if (st.nested) {
+      cairo_show_text(cr, "PLNA nested compositor  ·  close window to exit");
+    }
   }
 
   cairo_surface_flush(csurf);
@@ -1386,14 +1453,25 @@ void PointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t sx,
   auto* st = static_cast<State*>(data);
   st->pointer_x = wl_fixed_to_double(sx);
   st->pointer_y = wl_fixed_to_double(sy);
+  if (st->hub_home.active && !st->setup.open &&
+      HubHomeUiMotion(&st->hub_home, st->pointer_x, st->pointer_y, st->width,
+                      st->height)) {
+    st->dirty = true;
+  }
 }
 void PointerButton(void* data, wl_pointer*, uint32_t /*serial*/,
                    uint32_t /*time*/, uint32_t button, uint32_t state) {
   auto* st = static_cast<State*>(data);
   // BTN_LEFT = 0x110
   if (button != 0x110u || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
-  if (st->setup.open) {
-    if (SetupUiClick(&st->setup, st->root, st->pointer_x, st->pointer_y)) {
+  if (st->setup.open || st->setup.reclaim_hub) {
+    if (st->setup.open &&
+        SetupUiClick(&st->setup, st->root, st->pointer_x, st->pointer_y,
+                     st->width, st->height)) {
+      if (ApplyFactoryReclaim(st)) {
+        st->dirty = true;
+        return;
+      }
       if (st->setup.open) {
         st->prefs = st->setup.prefs;
         st->theme = LoadTheme(st->root, st->prefs.theme);
@@ -1403,18 +1481,55 @@ void PointerButton(void* data, wl_pointer*, uint32_t /*serial*/,
         st->theme = LoadTheme(st->root, st->prefs.theme);
       }
       st->dirty = true;
+    } else if (ApplyFactoryReclaim(st)) {
+      st->dirty = true;
     }
     return;
   }
   if (st->hub_home.active) {
-    bool open_settings = false;
+    HubHomeAction action;
     if (HubHomeUiClick(&st->hub_home, st->root, st->pointer_x, st->pointer_y,
-                       st->width, st->height, &open_settings)) {
+                       st->width, st->height, &action)) {
       st->dirty = true;
-      if (open_settings) {
-        const bool need_pin =
-            st->kiosk.settings_gate == "owner_pin" || !st->kiosk.allow_settings;
-        SetupUiOpen(&st->setup, st->root, need_pin || st->kiosk.enabled);
+      const bool need_pin =
+          st->kiosk.settings_gate == "owner_pin" || !st->kiosk.allow_settings;
+      if (action.kind == HubHomeActionKind::OpenSettings) {
+        SetupUiOpen(&st->setup, st->root, need_pin || st->kiosk.enabled,
+                    SetupPanel::System);
+      } else if (action.kind == HubHomeActionKind::OpenNetworkSettings) {
+        SetupUiOpen(&st->setup, st->root, need_pin || st->kiosk.enabled,
+                    SetupPanel::Network);
+      } else if (action.kind == HubHomeActionKind::LaunchPackage &&
+                 !action.package.empty()) {
+        // Landlock apps may only AF_UNIX under run/plna-app-ipc.
+        const bool nest_ok =
+            st->nested != nullptr &&
+            WaylandSocketForAppIpc(st->root, st->nest_display);
+        if (!nest_ok) {
+          st->hub_home.status =
+              "DENIED: app launch needs nested Wayland (plna-app-ipc)";
+        } else if (action.package == kHubStorePackage && st->store_pid > 0 &&
+                   ::kill(st->store_pid, 0) == 0) {
+          st->hub_home.store_running = true;
+          st->hub_home.active_app_title = "PLNA Store";
+          st->hub_home.status = "Store already running";
+        } else {
+          const pid_t pid =
+              LaunchKioskPackage(st->root, action.package, st->nest_display);
+          if (pid > 0) {
+            st->child_pids.push_back(pid);
+            if (action.package == kHubStorePackage) {
+              st->store_pid = pid;
+              st->hub_home.store_running = true;
+              st->hub_home.active_app_title = "PLNA Store";
+            }
+            st->hub_home.status = std::string("launched ") + action.package;
+          } else {
+            st->hub_home.status =
+                std::string("DENIED: spawn ") + action.package +
+                " (need package install + plna-spawn)";
+          }
+        }
       }
     }
     return;
@@ -1454,6 +1569,9 @@ void PointerAxisDiscrete(void* data, wl_pointer*, uint32_t axis,
   if (axis != WL_POINTER_AXIS_VERTICAL_SCROLL || discrete == 0) return;
   if (HubOobeUiScroll(&st->hub_oobe, discrete)) st->dirty = true;
 }
+void PointerAxisValue120(void*, wl_pointer*, uint32_t, int32_t) {}
+void PointerAxisRelativeDirection(void*, wl_pointer*, uint32_t, uint32_t) {}
+void PointerWarp(void*, wl_pointer*, wl_fixed_t, wl_fixed_t) {}
 const wl_pointer_listener kPointerListener = {
     .enter = PointerEnter,
     .leave = PointerLeave,
@@ -1464,23 +1582,75 @@ const wl_pointer_listener kPointerListener = {
     .axis_source = PointerAxisSource,
     .axis_stop = PointerAxisStop,
     .axis_discrete = PointerAxisDiscrete,
+    .axis_value120 = PointerAxisValue120,
+    .axis_relative_direction = PointerAxisRelativeDirection,
+    .warp = PointerWarp,
 };
 
-void KeyboardKeymap(void*, wl_keyboard*, uint32_t, int32_t fd, uint32_t) {
-  if (fd >= 0) ::close(fd);
+void KeyboardKeymap(void* data, wl_keyboard*, uint32_t format, int32_t fd,
+                    uint32_t size) {
+  auto* st = static_cast<State*>(data);
+  if (fd < 0) return;
+  // WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 == 1
+  if (format != 1u ||
+      !XkbInputLoadKeymapFd(&st->xkb, fd, size)) {
+    if (format != 1u) ::close(fd);
+    if (!XkbInputReady(st->xkb)) XkbInputLoadFallbackUsRu(&st->xkb);
+  }
 }
 void KeyboardEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {}
 void KeyboardLeave(void*, wl_keyboard*, uint32_t, wl_surface*) {}
 void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*/,
                  uint32_t key, uint32_t state) {
   auto* st = static_cast<State*>(data);
-  // Wayland key = linux evdev keycode − 8.
-  const uint32_t linux_code = key + 8;
-  if (linux_code == 42 || linux_code == 54) {
-    st->shift_down = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
-    return;
+  const bool pressed = (state == WL_KEYBOARD_KEY_STATE_PRESSED);
+  uint32_t linux_code = key + 8;
+  std::string text;
+  bool shift = st->ShiftHeld();
+  bool caps = st->caps_lock;
+  bool ctrl = st->ctrl_down;
+
+  if (XkbInputReady(st->xkb)) {
+    XkbKeyResult kr;
+    if (XkbInputKey(&st->xkb, key, pressed, &kr)) {
+      shift = kr.shift;
+      caps = kr.caps;
+      ctrl = kr.ctrl;
+      st->shift_down = kr.shift;
+      st->ctrl_down = kr.ctrl;
+      st->caps_lock = kr.caps;
+      if (!pressed) return;
+      if (kr.keysym == XKB_KEY_Escape) linux_code = 1;
+      else if (kr.keysym == XKB_KEY_BackSpace) linux_code = 14;
+      else if (kr.keysym == XKB_KEY_Return || kr.keysym == XKB_KEY_KP_Enter)
+        linux_code = 28;
+      else if (kr.keysym == XKB_KEY_Tab || kr.keysym == XKB_KEY_ISO_Left_Tab)
+        linux_code = 15;
+      else if (kr.keysym == XKB_KEY_F2) linux_code = 60;
+      else if (kr.keysym == XKB_KEY_Caps_Lock) linux_code = 58;
+      else if (kr.keysym == XKB_KEY_Delete) linux_code = 111;
+      text = std::move(kr.utf8);
+    }
+  } else {
+    if (linux_code == 42 || linux_code == 54) {
+      st->shift_down = pressed;
+      return;
+    }
+    if (linux_code == 29 || linux_code == 97) {
+      st->ctrl_down = pressed;
+      return;
+    }
+    if (linux_code == 58 && pressed) {
+      st->caps_lock = !st->caps_lock;
+      st->dirty = true;
+      return;
+    }
+    if (!pressed) return;
+    shift = st->ShiftHeld();
+    caps = st->caps_lock;
+    ctrl = st->ctrl_down;
   }
-  if (state != WL_KEYBOARD_KEY_STATE_PRESSED) return;
+
   // KEY_F2=60 — BIOS-like system setup (not during blank OOBE).
   // While Hub lock is up, F2 is reserved for recovery streak (F2×5), not Setup.
   if (linux_code == 60 && !st->blank_device &&
@@ -1499,8 +1669,16 @@ void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*
     st->dirty = true;
     return;
   }
-  if (st->setup.open) {
-    if (SetupUiKey(&st->setup, st->root, linux_code, st->shift_down)) {
+  // Password fields: no select/copy/paste by design (secrets stay masked).
+  if (ctrl) return;
+
+  if (st->setup.open || st->setup.reclaim_hub) {
+    if (st->setup.open &&
+        SetupUiKey(&st->setup, st->root, linux_code, shift, caps, text)) {
+      if (ApplyFactoryReclaim(st)) {
+        st->dirty = true;
+        return;
+      }
       if (st->setup.open) {
         st->prefs = st->setup.prefs;
         st->theme = LoadTheme(st->root, st->prefs.theme);
@@ -1509,18 +1687,20 @@ void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*
         st->theme = LoadTheme(st->root, st->prefs.theme);
       }
       st->dirty = true;
+    } else if (ApplyFactoryReclaim(st)) {
+      st->dirty = true;
     }
     return;
   }
   if (st->hub_home.active) {
-    if (HubHomeUiKey(&st->hub_home, st->root, linux_code, st->shift_down)) {
+    if (HubHomeUiKey(&st->hub_home, st->root, linux_code, shift, text)) {
       st->dirty = true;
     }
     return;
   }
   if (!st->blank_device) return;
   if (st->hub_claim) {
-    if (HubOobeUiKey(&st->hub_oobe, st->root, linux_code, st->shift_down)) {
+    if (HubOobeUiKey(&st->hub_oobe, st->root, linux_code, shift, text)) {
       st->dirty = true;
       if (st->hub_oobe.done) {
         st->blank_device = NeedsOobe(st->root);
@@ -1534,7 +1714,7 @@ void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*
     }
     return;
   }
-  if (OobeUiKey(&st->oobe, st->root, linux_code, "", st->opt.enroll_bin,
+  if (OobeUiKey(&st->oobe, st->root, linux_code, text, st->opt.enroll_bin,
                 st->opt.hub_pub, st->opt.hub_store, st->opt.packaged_bin,
                 st->opt.securityd_bin)) {
     st->dirty = true;
@@ -1542,11 +1722,25 @@ void KeyboardKey(void* data, wl_keyboard*, uint32_t /*serial*/, uint32_t /*time*
   }
 }
 void KeyboardModifiers(void* data, wl_keyboard*, uint32_t /*serial*/,
-                       uint32_t mods_depressed, uint32_t /*mods_latched*/,
-                       uint32_t /*mods_locked*/, uint32_t /*group*/) {
+                       uint32_t mods_depressed, uint32_t mods_latched,
+                       uint32_t mods_locked, uint32_t group) {
   auto* st = static_cast<State*>(data);
-  // XKB: Shift is typically bit 0 of the depressed mask.
-  st->shift_down = (mods_depressed & 1u) != 0;
+  if (XkbInputReady(st->xkb)) {
+    XkbInputModifiers(&st->xkb, mods_depressed, mods_latched, mods_locked,
+                      group);
+    st->shift_mod =
+        xkb_state_mod_name_is_active(st->xkb.state, XKB_MOD_NAME_SHIFT,
+                                     XKB_STATE_MODS_EFFECTIVE) == 1;
+    st->ctrl_down =
+        xkb_state_mod_name_is_active(st->xkb.state, XKB_MOD_NAME_CTRL,
+                                     XKB_STATE_MODS_EFFECTIVE) == 1;
+    st->caps_lock =
+        xkb_state_mod_name_is_active(st->xkb.state, XKB_MOD_NAME_CAPS,
+                                     XKB_STATE_MODS_EFFECTIVE) == 1;
+    return;
+  }
+  st->shift_mod = (mods_depressed & 0x1u) != 0;
+  if ((mods_locked & 0x2u) != 0) st->caps_lock = true;
 }
 void KeyboardRepeatInfo(void*, wl_keyboard*, int32_t, int32_t) {}
 const wl_keyboard_listener kKeyboardListener = {
@@ -1693,11 +1887,32 @@ std::string ResolveSpawnBin(const std::string& root) {
   return {};
 }
 
+bool WaylandSocketForAppIpc(const std::string& root,
+                            const std::string& wayland_socket) {
+  if (root.empty() || wayland_socket.empty() || wayland_socket[0] != '/') {
+    return false;
+  }
+  if (wayland_socket.find("..") != std::string::npos) return false;
+  std::error_code ec;
+  const fs::path want =
+      fs::weakly_canonical(fs::path(root) / "run" / "plna-app-ipc", ec);
+  if (ec) return false;
+  const fs::path got = fs::weakly_canonical(fs::path(wayland_socket).parent_path(),
+                                            ec);
+  if (ec) return false;
+  return got == want;
+}
+
 // Kiosk apps go through plna-spawn (Landlock/seccomp/netns) — never raw execl.
 pid_t LaunchKioskPackage(const std::string& root, const std::string& package,
                          const std::string& wayland_socket) {
   if (package.empty() || package.find('/') != std::string::npos ||
       package.find("..") != std::string::npos) {
+    return -1;
+  }
+  if (!WaylandSocketForAppIpc(root, wayland_socket)) {
+    std::cerr << "plna-shell: DENIED kiosk launch — WAYLAND_DISPLAY must be "
+                 "absolute under run/plna-app-ipc\n";
     return -1;
   }
   const fs::path manifest =
@@ -1715,7 +1930,6 @@ pid_t LaunchKioskPackage(const std::string& root, const std::string& package,
   if (pid < 0) return -1;
   if (pid == 0) {
     ::setpgid(0, 0);
-    // Absolute WAYLAND_DISPLAY under run/plna-app-ipc (Landlock ipc).
     ::setenv("WAYLAND_DISPLAY", wayland_socket.c_str(), 1);
     ::execl(spawn.c_str(), spawn.c_str(), "--root", root.c_str(), "--package",
             package.c_str(), static_cast<char*>(nullptr));
@@ -1727,6 +1941,14 @@ pid_t LaunchKioskPackage(const std::string& root, const std::string& package,
 
 int RunWaylandShell(const ShellOptions& opt) {
   State st;
+  XkbInputInit(&st.xkb);
+  struct XkbGuard {
+    XkbInput* p;
+    ~XkbGuard() { XkbInputDestroy(p); }
+  } xkb_guard{&st.xkb};
+  if (!XkbInputLoadFallbackUsRu(&st.xkb)) {
+    std::cerr << "plna-shell: WARN xkb fallback us,ru failed\n";
+  }
   st.root = opt.root;
   st.opt = opt;
   st.prefs = LoadUiPrefs(opt.root);
@@ -1738,6 +1960,8 @@ int RunWaylandShell(const ShellOptions& opt) {
   st.blank_device = st.hub_claim || NeedsTerminalOobe(opt.root);
   if (st.hub_claim) {
     HubOobeUiInit(&st.hub_oobe, st.root);
+    st.hub_oobe.seed_packages_dir = st.opt.seed_packages_dir;
+    st.hub_oobe.packaged_bin = st.opt.packaged_bin;
   } else if (st.blank_device) {
     OobeUiInit(&st.oobe, st.root);
   } else if (IsHubPcBoard(opt.root)) {
@@ -1754,6 +1978,8 @@ int RunWaylandShell(const ShellOptions& opt) {
     nest_display = abs.string();
   }
 
+  // Only publish nest_display when nested compositor is actually up.
+  st.nest_display.clear();
   NestedCompositor nested;
   if (opt.nested) {
     std::string err;
@@ -1762,6 +1988,7 @@ int RunWaylandShell(const ShellOptions& opt) {
       return 1;
     }
     st.nested = &nested;
+    st.nest_display = nest_display;
   }
 
   // Host display must not be the nested socket.
@@ -1885,12 +2112,23 @@ int RunWaylandShell(const ShellOptions& opt) {
       st.nested->Poll();
     }
 
-    // Reap exited apps
+    // Reap exited apps — clear Store running-dot (no lying neon).
     for (auto it = st.child_pids.begin(); it != st.child_pids.end();) {
       int status = 0;
       const pid_t r = ::waitpid(*it, &status, WNOHANG);
-      if (r > 0) it = st.child_pids.erase(it);
-      else ++it;
+      if (r > 0) {
+        if (*it == st.store_pid) {
+          st.store_pid = -1;
+          st.hub_home.store_running = false;
+          if (st.hub_home.active_app_title == "PLNA Store") {
+            st.hub_home.active_app_title = "PLNA OS";
+          }
+          st.dirty = true;
+        }
+        it = st.child_pids.erase(it);
+      } else {
+        ++it;
+      }
     }
   }
 
