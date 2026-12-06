@@ -39,7 +39,7 @@ jobs:
             libxkbcommon-dev
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
           languages: c-cpp
           # security-and-quality + extended C/C++ packs (stricter than default)
@@ -55,7 +55,7 @@ jobs:
           cmake --build build --parallel "$(nproc)"
 
       - name: Perform CodeQL analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
         with:
           category: "/language:c-cpp"
           # upload=always: SARIF is uploaded even if the analyze step fails.
