@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://devopstem.github.io/plna_os/sitemap.xml

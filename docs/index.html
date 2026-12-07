@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>PLNA OS — Zero Trust kiosk OS by devopstem</title>
+  <meta name="description" content="PLNA OS is a hardened userspace OS for Game Club, retail self-checkout, and smart-home panels. Blank until QR enroll. Hub PC owns the site. Apps never own raw hardware. Security by devopstem. Not a desktop Linux." />
+  <meta name="author" content="devopstem" />
+  <meta name="keywords" content="PLNA OS, Zero Trust, kiosk OS, Game Club, retail, self-checkout, smart home, Wayland, .plna, Hub enroll, devopstem" />
+  <link rel="canonical" href="https://devopstem.github.io/plna_os/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="PLNA OS — Zero Trust kiosk OS" />
+  <meta property="og:description" content="Blank image. Hub owns the business. Terminals enroll by QR. Brokers only. Fail closed. Security by devopstem." />
+  <meta property="og:url" content="https://devopstem.github.io/plna_os/" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="PLNA OS" />
+  <meta name="twitter:description" content="Hardened userspace OS for retail / Game Club / smart home — not a general desktop." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PLNA OS",
+    "applicationCategory": "OperatingSystem",
+    "operatingSystem": "Linux userspace (PLNA)",
+    "softwareVersion": "0.19.1",
+    "license": "https://www.gnu.org/licenses/gpl-3.0.html",
+    "url": "https://devopstem.github.io/plna_os/",
+    "codeRepository": "https://github.com/devopstem/plna_os",
+    "description": "Hardened Zero Trust userspace OS for Game Club, retail (including self-checkout), and smart-home panels. Blank until Hub QR enroll. Apps use brokers only — never raw sockets or device nodes. Security by devopstem.",
+    "author": {
+      "@type": "Organization",
+      "name": "devopstem",
+      "url": "https://github.com/devopstem"
+    },
+    "offers": {
+      "@type": "Offer",
+      "price": "0",
+      "priceCurrency": "USD"
+    }
+  }
+  </script>
+  <style>
+    :root {
+      --bg: #0b0d0c;
+      --bg2: #121614;
+      --ink: #e6efe6;
+      --muted: #8a9a8c;
+      --line: #243028;
+      --accent: #3dffa8;
+      --accent-dim: #1a5c40;
+      --warn: #c4a35a;
+      --bad: #c45a5a;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      --display: "Syne", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 15px;
+      line-height: 1.55;
+      background-image:
+        radial-gradient(ellipse 90% 55% at 15% -10%, #163528 0%, transparent 55%),
+        radial-gradient(ellipse 70% 40% at 100% 0%, #1a2220 0%, transparent 45%),
+        linear-gradient(180deg, #0b0d0c 0%, #0e1210 100%);
+      min-height: 100vh;
+    }
+    a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+    a:hover { color: #9bffd0; }
+    .wrap { width: min(1080px, calc(100% - 2.5rem)); margin: 0 auto; }
+
+    /* —— Hero: one composition —— */
+    .hero {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      padding: 4.5rem 0 3rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        repeating-linear-gradient(
+          0deg,
+          transparent,
+          transparent 2px,
+          rgba(61, 255, 168, 0.015) 2px,
+          rgba(61, 255, 168, 0.015) 3px
+        );
+      pointer-events: none;
+      animation: scan 12s linear infinite;
+      opacity: 0.5;
+    }
+    @keyframes scan {
+      from { transform: translateY(0); }
+      to { transform: translateY(48px); }
+    }
+    .brand {
+      font-family: var(--display);
+      font-weight: 800;
+      font-size: clamp(3.2rem, 11vw, 6.5rem);
+      letter-spacing: -0.04em;
+      line-height: 0.92;
+      margin: 0 0 1.25rem;
+      background: linear-gradient(120deg, #f2fff6 20%, var(--accent) 90%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      animation: brand-in 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+    }
+    @keyframes brand-in {
+      from { opacity: 0; transform: translateY(18px) skewX(-2deg); filter: blur(6px); }
+      to { opacity: 1; transform: none; filter: none; }
+    }
+    .lede {
+      max-width: 36rem;
+      font-size: 1.05rem;
+      color: var(--muted);
+      margin: 0 0 1.75rem;
+      animation: fade-up 0.8s 0.15s both;
+    }
+    .lede strong { color: var(--ink); font-weight: 500; }
+    .cta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1rem;
+      animation: fade-up 0.8s 0.28s both;
+    }
+    @keyframes fade-up {
+      from { opacity: 0; transform: translateY(12px); }
+      to { opacity: 1; transform: none; }
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.7rem 1.1rem;
+      border: 1px solid var(--accent-dim);
+      background: #0f1a14;
+      color: var(--accent);
+      font: 500 0.85rem/1 var(--mono);
+      text-decoration: none;
+      transition: border-color 0.15s, background 0.15s, transform 0.15s;
+    }
+    .btn:hover { border-color: var(--accent); background: #14261c; color: #b8ffdc; transform: translateY(-1px); }
+    .btn-ghost {
+      background: transparent;
+      border-color: var(--line);
+      color: var(--muted);
+    }
+    .btn-ghost:hover { color: var(--ink); border-color: var(--muted); background: #141816; }
+    .meta {
+      margin-top: 2.5rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      animation: fade-up 0.8s 0.4s both;
+    }
+
+    section { padding: 4rem 0; border-top: 1px solid var(--line); }
+    h2 {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: clamp(1.6rem, 3.5vw, 2.1rem);
+      letter-spacing: -0.02em;
+      margin: 0 0 0.5rem;
+    }
+    .sub { color: var(--muted); margin: 0 0 1.75rem; max-width: 40rem; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.82rem;
+    }
+    th, td {
+      text-align: left;
+      vertical-align: top;
+      padding: 0.85rem 0.75rem;
+      border-bottom: 1px solid var(--line);
+    }
+    th { color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: 0.06em; font-size: 0.7rem; }
+    td:first-child { color: var(--muted); width: 48%; }
+    td:last-child { color: var(--ink); }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 1.25rem;
+    }
+    .cell h3 {
+      margin: 0 0 0.4rem;
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--accent);
+      font-family: var(--mono);
+    }
+    .cell p { margin: 0; color: var(--muted); font-size: 0.85rem; }
+
+    .honest {
+      border: 1px solid var(--line);
+      padding: 1.25rem 1.35rem;
+      background: linear-gradient(135deg, #141a16, #101412);
+    }
+    .honest h3 {
+      margin: 0 0 0.6rem;
+      font-size: 0.8rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--warn);
+    }
+    .honest ul { margin: 0; padding-left: 1.1rem; color: var(--muted); font-size: 0.85rem; }
+    .honest li { margin: 0.35rem 0; }
+
+    .credits {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+      gap: 1rem;
+    }
+    .credit {
+      padding: 1rem 0;
+      border-top: 1px solid var(--line);
+    }
+    .credit .role {
+      font-size: 0.68rem;
+      letter-spacing: 0.1em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    .credit .who {
+      font-family: var(--display);
+      font-weight: 700;
+      font-size: 1.15rem;
+    }
+    .credit .note { font-size: 0.78rem; color: var(--muted); margin-top: 0.25rem; }
+    .homage {
+      margin-top: 1.5rem;
+      font-size: 0.75rem;
+      color: var(--muted);
+      max-width: 42rem;
+    }
+
+    footer {
+      padding: 2.5rem 0 3.5rem;
+      border-top: 1px solid var(--line);
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+    footer .row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem 1.5rem;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+
+    @media (max-width: 640px) {
+      .wrap { width: calc(100% - 1.5rem); }
+      table { display: block; overflow-x: auto; }
+      .hero { min-height: auto; padding-top: 3.5rem; }
+    }
+  </style>
+</head>
+<body>
+  <header class="hero">
+    <div class="wrap">
+      <p class="meta">v0.19.1 · GPL-3.0 · Security by <strong style="color:var(--ink)">devopstem</strong></p>
+      <h1 class="brand">PLNA OS</h1>
+      <p class="lede">
+        Hardened <strong>userspace</strong> for Game Club, retail (incl. self-checkout), and smart-home panels.
+        <strong>Blank until enroll.</strong> Hub owns the site. Terminals scan a QR.
+        Apps never own raw HW or net. <strong>Not</strong> a desktop Linux.
+      </p>
+      <div class="cta">
+        <a class="btn" href="https://github.com/devopstem/plna_os">View source on GitHub</a>
+        <a class="btn btn-ghost" href="https://github.com/devopstem/plna_os/blob/main/docs/ADR-011-hub-enroll-blank-device.md">Product contract (ADR-011)</a>
+      </div>
+    </div>
+  </header>
+
+  <section id="vs">
+    <div class="wrap">
+      <h2>What did not exist before</h2>
+      <p class="sub">Same table as the product ADR. If this looks like Android with a skin, you misread it.</p>
+      <table>
+        <thead>
+          <tr><th>Typical kiosk / Android / Linux</th><th>PLNA</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>Image ships a full app suite “just in case”</td><td><strong>Blank</strong> until enroll</td></tr>
+          <tr><td>Role baked at build or a 20+ screen wizard</td><td><strong>Short path</strong>: language → network → QR</td></tr>
+          <tr><td>Apps from Play / apt / USB sticks</td><td>Apps only from the <strong>site hub</strong> (signed <code>.plna</code>)</td></tr>
+          <tr><td>Admin password printed in the box</td><td>No factory club password — owner PIN at claim; recovery QR for reset only</td></tr>
+          <tr><td>App talks GPIO / MQTT / camera directly</td><td><strong>Brokers only</strong> (<code>gpiod</code>, <code>mqttd</code>, <code>camerad</code>, …)</td></tr>
+          <tr><td>One “smart” tablet runs the venue</td><td><strong>Hub + many thin</strong> room / lane / handset terminals</td></tr>
+          <tr><td>Business logic forked into the OS</td><td>Business UI in <code>.plna</code>; OS stays the platform</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="deploy">
+    <div class="wrap">
+      <h2>How a site deploys</h2>
+      <p class="sub">One OS image. Role comes from the Hub, not from the factory flash.</p>
+      <div class="grid">
+        <div class="cell">
+          <h3>Blank image</h3>
+          <p>Device does not know club / SCO / home until enroll succeeds.</p>
+        </div>
+        <div class="cell">
+          <h3>Hub PC</h3>
+          <p>OOBE → glass Home → mint enroll QR → local <code>.plna</code> store (TLS loopback by default).</p>
+        </div>
+        <div class="cell">
+          <h3>Terminals</h3>
+          <p>Language → Wi‑Fi / offline → scan QR → apps + kiosk for that room or lane.</p>
+        </div>
+        <div class="cell">
+          <h3>Zero Trust IPC</h3>
+          <p>HMAC-SHA-512+ capabilities, audience checks, Landlock, fail closed.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="honest">
+    <div class="wrap">
+      <h2>Scaffold honesty</h2>
+      <p class="sub">We do not sell vapor with a fake TPM sticker. Read this before you cite PLNA as “shipping ROM.”</p>
+      <div class="honest">
+        <h3>What is real vs stub (v0.19.1)</h3>
+        <ul>
+          <li>Host userspace, brokers, Hub OOBE / Home, enroll path, CI + Sonar + CodeQL gates — in tree.</li>
+          <li><code>mkimage</code> factory/OTA outputs are <strong>placeholder images</strong> — they do not flash devices.</li>
+          <li><code>wifi_connect_trusted</code> is still a stub; Store TLS LAN bind is opt-in (loopback default).</li>
+          <li>No asm cosplay, no fake attestation theatre. Demo flags never default-on in production paths.</li>
+          <li>Full bans and reporting: <a href="https://github.com/devopstem/plna_os/blob/main/SECURITY.md">SECURITY.md</a>.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="credits">
+    <div class="wrap">
+      <h2>Credits</h2>
+      <p class="sub">IT people asked. We answered. Homage — not affiliation with HBO / the show.</p>
+      <div class="credits">
+        <div class="credit">
+          <div class="role">Idea</div>
+          <div class="who">Richard</div>
+          <div class="note">Compression of the venue into one blank OS + Hub. Still arguing about the name.</div>
+        </div>
+        <div class="credit">
+          <div class="role">Code</div>
+          <div class="who">Gilfoyle</div>
+          <div class="note">Wrote the brokers. Fail closed. Mocked your fail-open PR in the review.</div>
+        </div>
+        <div class="credit">
+          <div class="role">Design</div>
+          <div class="who">Dinesh</div>
+          <div class="note">Glass UI, dock, and the part that is not a terminal font. Claims it is better than Gilfoyle’s.</div>
+        </div>
+        <div class="credit">
+          <div class="role">Ops / chaos</div>
+          <div class="who">Jared</div>
+          <div class="note">Kept the Hub OOBE from becoming a 40-screen wizard. Also the snacks.</div>
+        </div>
+        <div class="credit">
+          <div class="role">Security (actual)</div>
+          <div class="who">devopstem</div>
+          <div class="note">Real attribution. Zero Trust bans, tokens, Landlock, CI as TCB. Not a character.</div>
+        </div>
+      </div>
+      <p class="homage">
+        “Richard / Gilfoyle / Dinesh / Jared” are <em>Silicon Valley</em> (HBO) homage nicknames for roles on this open-source project.
+        Copyright in the characters belongs to their owners. <strong>Security by devopstem</strong> is the real engineering credit.
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    <div class="wrap row">
+      <div>
+        © 2026 <strong style="color:var(--ink)">devopstem</strong> ·
+        <a href="https://github.com/devopstem/plna_os/blob/main/LICENSE">GPL-3.0</a> ·
+        <a href="https://github.com/devopstem/plna_os">github.com/devopstem/plna_os</a>
+      </div>
+      <div>
+        <a href="https://github.com/devopstem/plna_os/blob/main/README.md">README</a> ·
+        <a href="https://sonarcloud.io/dashboard?id=devopstem_plna_os">Sonar</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

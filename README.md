@@ -1,7 +1,8 @@
 # PLNA OS
 
-**v0.19.1** — Security by **devopstem**.  
-Specialized Zero Trust OS for **retail**, **smart home**, **Game Club**, self-checkout, and related kiosks — **not** a general Linux desktop.
+**v0.19.1** — Security by **devopstem**.
+
+Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / КСО), **smart home** panels, and related kiosks — **not** a general Linux/Android desktop, sideload playground, or “install like Windows then pick 40 packages.”
 
 [![CI](https://github.com/devopstem/plna_os/actions/workflows/ci.yml/badge.svg)](https://github.com/devopstem/plna_os/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/devopstem/plna_os/actions/workflows/codeql.yml/badge.svg)](https://github.com/devopstem/plna_os/actions/workflows/codeql.yml)
@@ -9,22 +10,36 @@ Specialized Zero Trust OS for **retail**, **smart home**, **Game Club**, self-ch
 
 **License:** [GNU GPL v3](LICENSE) — © 2026 **devopstem**. Keep “Security by **devopstem**” in user-facing and security docs. Third-party components stay under their own licenses.
 
-**Security:** see [SECURITY.md](SECURITY.md) (reporting, Zero Trust bans, honest scaffold limits).
+**Security:** see [SECURITY.md](SECURITY.md) (reporting, Zero Trust bans, honest scaffold limits). Product contract: [ADR-011](docs/ADR-011-hub-enroll-blank-device.md).
+
+**Site (index for search / AI crawlers):** [devopstem.github.io/plna_os](https://devopstem.github.io/plna_os/) — enable in GitHub → **Settings → Pages** → Source: **Deploy from a branch** → Branch **`main`** / folder **`/docs`**. Includes JSON-LD, `robots.txt`, `sitemap.xml`. No custom domain until you own one (schemas still say `plna.os` aspirationally).
 
 ---
 
-## What this is
+## What this OS is (and is not)
 
-One userspace platform, many device roles:
+**One blank OS image** → a site **Hub PC** owns the business → **terminals enroll by QR** (role, apps, config). Same Zero Trust rules on PC and tablet: apps never own raw HW/net.
+
+| Typical kiosk / Android / Linux | PLNA |
+|---------------------------------|------|
+| Image ships a full app suite “just in case” | **Blank** until enroll — saves RAM, storage, power |
+| Role baked at build or a 20+ screen wizard | **Short path**: language → network → QR |
+| Apps from Play / apt / USB sticks | Apps only from the **site hub** (signed `.plna`) |
+| Admin password printed in the box | **No factory club password** — owner sets PIN at claim; separate **recovery QR** for PIN reset only |
+| App talks GPIO / MQTT / camera directly | **Brokers only** (`gpiod`, `mqttd`, `camerad`, …) |
+| One “smart” tablet runs the whole venue | **Hub + many thin** room / lane / handset terminals |
+| Business logic forked into the OS | Business UI in **`.plna`**; OS stays the platform |
+
+### How a site deploys
 
 | Piece | Role |
 |-------|------|
-| Blank image | Device knows nothing until QR / enroll from the site hub |
-| Hub (PC / mini-PC) | First-boot Hub OOBE → glass Home; mint enroll; local `.plna` store (TLS on **loopback by default**; LAN bind is opt-in) |
-| Terminals | Language → Wi‑Fi scan / offline → enroll → owner PIN → kiosk apps (`wifi_connect_trusted` is still a stub) |
-| Brokers | Apps never own Wi‑Fi, camera, mic, GPIO, MQTT raw |
+| Blank image | Device does not know club / SCO / home until enroll |
+| Hub (PC / mini-PC) | Hub OOBE → glass Home; mint enroll QR; local `.plna` store (TLS **loopback by default**; LAN bind opt-in) |
+| Terminals | Language → Wi‑Fi / offline → scan QR → apps + kiosk (`wifi_connect_trusted` still a stub) |
+| Brokers | Mediated Wi‑Fi, camera, mic, GPIO, MQTT — no raw sockets / `/dev` from `apps/` |
 
-Apps are signed `.plna` packages only. IPC is Zero Trust: capability tokens (HMAC-SHA-512+), audience checks, Landlock, fail closed.
+IPC: capability tokens (HMAC-SHA-512+), audience checks, Landlock, **fail closed**.
 
 ---
 
