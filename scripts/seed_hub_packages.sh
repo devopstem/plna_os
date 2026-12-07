@@ -49,10 +49,10 @@ pack_one() {
     --manifest "${manifest}" \
     --privkey "${KEYS}/publisher.priv" \
     --out "${dest}"
-  test -f "${dest}/manifest.json"
-  test -f "${dest}/manifest.json.sig"
-  test -f "${dest}/content.sqfs"
-  test -f "${dest}/content.sqfs.sig"
+  [[ -f "${dest}/manifest.json" ]]
+  [[ -f "${dest}/manifest.json.sig" ]]
+  [[ -f "${dest}/content.sqfs" ]]
+  [[ -f "${dest}/content.sqfs.sig" ]]
 }
 
 rm -rf "${OUT}"

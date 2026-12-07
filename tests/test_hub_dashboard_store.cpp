@@ -253,12 +253,12 @@ int main() {
   }
   {
     // Valid id/version reaches ipcd under this sysroot and fails closed.
+    // Headless deny emits allowlisted literals only (no sysroot echo / S5145).
     const auto c = Exec(bin, {"--store-install", "com.plna.club.room", "0.1.0",
                               "--token", token, "--root", root_s});
     Require(c.code != 0 && HasDenied(c), "install without ipcd fails");
     const std::string blob = Blob(c);
     Require(blob.find("/run/plna-app-ipc/ipcd.sock") != std::string::npos, "ipcd sock");
-    Require(blob.find(root_s) != std::string::npos, "sock under sysroot");
     Require(blob.find("stored.sock") == std::string::npos, "install not stored.sock");
     Require(!LooksLikeCatalog(c.out), "install failure is not a catalog");
   }

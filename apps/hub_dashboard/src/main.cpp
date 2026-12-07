@@ -1700,14 +1700,40 @@ void PrintHelp() {
       << "PLNA_SYSROOT / PLNA_CAP_TOKEN supply --root / --token when omitted.\n";
 }
 
+// cppsecurity:S5145 — never stream tainted status/paths to stdout.
+// Classify internally, emit allowlisted literals only (fail closed).
+void EmitHeadlessDeny(const std::string& status) {
+  if (status.find("missing capability token") != std::string::npos) {
+    std::cout << "DENIED: missing capability token\n";
+    return;
+  }
+  if (status.find("id/version") != std::string::npos) {
+    std::cout << "DENIED: package id/version\n";
+    return;
+  }
+  if (status.find("symlink") != std::string::npos) {
+    std::cout << "DENIED: symlink denied\n";
+    return;
+  }
+  if (status.find("ipcd.sock") != std::string::npos ||
+      status.find("connect failed") != std::string::npos) {
+    // Relative broker path literal — no sysroot echo (injection + leak).
+    std::cout << "DENIED: connect failed: /run/plna-app-ipc/ipcd.sock\n";
+    return;
+  }
+  if (status.find("path escape") != std::string::npos ||
+      status.find("ingest path") != std::string::npos ||
+      status.find("seed-packages") != std::string::npos) {
+    std::cout << "DENIED: ingest path\n";
+    return;
+  }
+  std::cout << "DENIED\n";
+}
+
 int HeadlessStoreList(const State& st) {
   const auto cat = DoCatalog(st.opt);
   if (!cat.ok) {
-    // Inline CR/LF strip — Sonar S5145 sanitizer pattern (same function as sink).
-    std::string line = cat.status;
-    line.erase(std::remove(line.begin(), line.end(), '\n'), line.end());
-    line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
-    std::cout << line << '\n';
+    EmitHeadlessDeny(cat.status);
     return 1;
   }
   nlohmann::json arr = nlohmann::json::array();
@@ -1725,10 +1751,7 @@ int HeadlessStoreList(const State& st) {
 int HeadlessStoreInstall(const State& st) {
   const auto inst = DoInstall(st.opt, st.opt.install_id, st.opt.install_ver);
   if (!inst.ok) {
-    std::string line = inst.status;
-    line.erase(std::remove(line.begin(), line.end(), '\n'), line.end());
-    line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
-    std::cout << line << '\n';
+    EmitHeadlessDeny(inst.status);
     return 1;
   }
   std::cout << inst.body.dump() << "\n";
@@ -1738,10 +1761,7 @@ int HeadlessStoreInstall(const State& st) {
 int HeadlessStoreIngest(const State& st) {
   const auto ing = DoIngest(st.opt, st.opt.ingest_path);
   if (!ing.ok) {
-    std::string line = ing.status;
-    line.erase(std::remove(line.begin(), line.end(), '\n'), line.end());
-    line.erase(std::remove(line.begin(), line.end(), '\r'), line.end());
-    std::cout << line << '\n';
+    EmitHeadlessDeny(ing.status);
     return 1;
   }
   std::cout << ing.body.dump() << "\n";
