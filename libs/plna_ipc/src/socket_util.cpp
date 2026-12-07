@@ -12,8 +12,11 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
+#include <iostream>
 #include <string>
 #include <vector>
+
+#include "plna/ipc/capability.hpp"
 
 namespace plna::ipc {
 namespace {
@@ -155,6 +158,36 @@ bool AcceptBrokerPeer(int client_fd) {
     return false;
   }
   return PeerTrusted(cred.pid, cred.uid);
+}
+
+bool AuthorizeBrokerClient(int client_fd, const BackendRequest& req,
+                           Response* resp) {
+  if (!resp) return false;
+  if (!AcceptBrokerPeer(client_fd)) {
+    resp->ok = false;
+    resp->error = "DENIED: peer not ipcd";
+    return false;
+  }
+  const std::string secret = DefaultIpcSecret();
+  if (!VerifyBackendGateway(req.id, req.package, req.method, req.gateway,
+                            secret)) {
+    resp->ok = false;
+    resp->id = req.id;
+    resp->error = "DENIED: backend gateway (call via ipcd)";
+    return false;
+  }
+  return true;
+}
+
+int RefuseScaffoldIpcSecret(const char* broker_name) {
+  const char* name = (broker_name && *broker_name) ? broker_name : "broker";
+  const std::string secret = DefaultIpcSecret();
+  if (!ScaffoldIpcSecretAllowed(secret)) {
+    std::cerr << name << ": DENIED default plna-dev-secret "
+                 "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
+    return 2;
+  }
+  return 0;
 }
 
 }

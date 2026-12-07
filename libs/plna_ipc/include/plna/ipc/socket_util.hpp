@@ -3,6 +3,8 @@
 #include <string>
 #include <string_view>
 
+#include "plna/ipc/protocol.hpp"
+
 namespace plna::ipc {
 
 // Returns listening fd, or -1 on error.
@@ -18,5 +20,12 @@ void CloseFd(int fd);
 // Or PLNA_ALLOW_BROKER_DIRECT=1 (tests/dev only — never default-on).
 // Fail closed otherwise. Does not trust /proc/comm or basename alone.
 bool AcceptBrokerPeer(int client_fd);
+
+// Shared broker hop: peer allowlist + gateway HMAC. On false, *resp is a deny.
+bool AuthorizeBrokerClient(int client_fd, const BackendRequest& req,
+                           Response* resp);
+
+// Startup gate: scaffold secret denied unless PLNA_DEMO=1. Returns 0 or 2.
+int RefuseScaffoldIpcSecret(const char* broker_name);
 
 }

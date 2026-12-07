@@ -1,4 +1,5 @@
 #include "hub_claim.hpp"
+#include "path_guard.hpp"
 
 #include "oobe.hpp"
 
@@ -76,32 +77,29 @@ void ScrubInstalledHubPackages(const std::string& root) {
     if (!p.is_object()) continue;
     const auto id = p.value("id", "");
     if (!SafeHubPkgId(id)) continue;
-    fs::remove(fs::path(root) / "data" / "app-images" / (id + ".sqfs"), ec);
-    fs::remove(fs::path(root) / "data" / "system" / "packages" / (id + ".json"),
-               ec);
-    fs::remove_all(fs::path(root) / "apps" / id, ec);
-    fs::remove_all(fs::path(root) / "data" / "apps" / id, ec);
+    RemoveUnderSysroot(root, fs::path("data") / "app-images" / (id + ".sqfs"));
+    RemoveUnderSysroot(root,
+                       fs::path("data") / "system" / "packages" / (id + ".json"));
+    RemoveAllUnderSysroot(root, fs::path("apps") / id);
+    RemoveAllUnderSysroot(root, fs::path("data") / "apps" / id);
   }
 }
 
 // Undo mid-flight Hub claim so NeedsOobe stays true and UI can retry.
 void RollbackHubClaimCell(const std::string& root) {
   ScrubInstalledHubPackages(root);
-  const fs::path cell = fs::path(root) / "data" / "system";
-  const fs::path keys = fs::path(root) / "data" / "hub" / "keys";
-  std::error_code ec;
   for (const char* name :
        {"enroll.json", "enroll.hub.pub", "device_role", "kiosk.json",
         "store_terminal.json", "hub.tls.crt", "hub.site.token",
         "hub_identity.json", "site_domain", "domain_seed.json", "owner_pin.json",
         "owner_pin.salt", "recovery_pin.json", "recovery_pin.salt"}) {
-    fs::remove(cell / name, ec);
+    RemoveUnderSysroot(root, fs::path("data") / "system" / name);
   }
-  fs::remove(keys / "site-hub.seed", ec);
-  fs::remove(keys / "site-hub.pub", ec);
-  fs::remove_all(fs::path(root) / "data" / "hub-store", ec);
+  RemoveUnderSysroot(root, fs::path("data") / "hub" / "keys" / "site-hub.seed");
+  RemoveUnderSysroot(root, fs::path("data") / "hub" / "keys" / "site-hub.pub");
+  RemoveAllUnderSysroot(root, fs::path("data") / "hub-store");
   // Mint list is claim-scoped — wipe enroll QR profiles on factory reset.
-  fs::remove_all(fs::path(root) / "data" / "hub" / "enrolls", ec);
+  RemoveAllUnderSysroot(root, fs::path("data") / "hub" / "enrolls");
 }
 
 bool WriteRaw0600(const fs::path& path, const std::vector<uint8_t>& data,

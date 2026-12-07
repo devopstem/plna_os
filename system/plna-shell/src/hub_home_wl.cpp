@@ -543,7 +543,7 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
         ui->panel = (ui->panel == HubHomePanel::Launchpad)
                         ? HubHomePanel::None
                         : HubHomePanel::Launchpad;
-        ui->status = ru ? "Launchpad" : "Launchpad";
+        ui->status = "Launchpad";
         return true;
       case HubHomeDock::Store:
         ui->panel = HubHomePanel::None;

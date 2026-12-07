@@ -1,4 +1,5 @@
 #include "oobe.hpp"
+#include "path_guard.hpp"
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -342,13 +343,35 @@ bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
 namespace {
 
 bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
+                         std::string_view src_jail, std::string_view dst_jail,
                          std::string* error) {
+  if (!PathUnderSysroot(src_jail, src) || !PathUnderSysroot(dst_jail, dst)) {
+    if (error) *error = "DENIED: copy path outside jail";
+    return false;
+  }
   std::error_code ec;
-  if (fs::is_symlink(src, ec) || ec) {
+  const fs::path src_c = fs::weakly_canonical(src, ec);
+  if (ec || !PathUnderSysroot(src_jail, src_c)) {
+    if (error) *error = "DENIED: source outside jail";
+    return false;
+  }
+  // Dest may not exist yet — jail the parent, keep leaf name.
+  const fs::path dst_parent = fs::weakly_canonical(dst.parent_path(), ec);
+  if (ec || !PathUnderSysroot(dst_jail, dst_parent)) {
+    if (error) *error = "DENIED: dest outside jail";
+    return false;
+  }
+  const fs::path dst_c = dst_parent / dst.filename();
+  if (dst_c.filename().generic_string().find("..") != std::string::npos ||
+      !PathUnderSysroot(dst_jail, dst_c)) {
+    if (error) *error = "DENIED: dest outside jail";
+    return false;
+  }
+  if (fs::is_symlink(src_c, ec) || ec) {
     if (error) *error = "DENIED: source symlink";
     return false;
   }
-  const int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  const int sfd = ::open(src_c.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (sfd < 0) {
     if (error) *error = "DENIED: open source";
     return false;
@@ -367,10 +390,10 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
     if (error) *error = "DENIED: read source";
     return false;
   }
-  fs::create_directories(dst.parent_path(), ec);
-  fs::remove(dst, ec);
+  fs::create_directories(dst_parent, ec);
+  fs::remove(dst_c, ec);
   const int dfd =
-      ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+      ::open(dst_c.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
              0600);
   if (dfd < 0) {
     if (error) *error = "DENIED: create dest";
@@ -379,7 +402,7 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
   const ssize_t w = ::write(dfd, buf.data(), buf.size());
   ::close(dfd);
   if (w != static_cast<ssize_t>(buf.size())) {
-    fs::remove(dst, ec);
+    fs::remove(dst_c, ec);
     if (error) *error = "DENIED: write dest";
     return false;
   }
@@ -387,12 +410,10 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
 }
 
 void RollbackEnrollCell(const std::string& root) {
-  const fs::path cell = fs::path(root) / "data" / "system";
-  std::error_code ec;
   for (const char* name :
        {"enroll.json", "device_role", "kiosk.json", "store_terminal.json",
         "hub.tls.crt", "hub.site.token"}) {
-    fs::remove(cell / name, ec);
+    RemoveUnderSysroot(root, fs::path("data") / "system" / name);
   }
 }
 
@@ -439,7 +460,9 @@ bool InstallHubTlsCert(const std::string& root, const std::string& hub_store,
   }
 
   const fs::path dst = fs::path(root) / "data" / "system" / "hub.tls.crt";
-  if (!CopyNofollowRegular(src, dst, error)) return false;
+  const std::string src_jail =
+      hub_store.empty() ? src.parent_path().string() : hub_store;
+  if (!CopyNofollowRegular(src, dst, src_jail, root, error)) return false;
 
   // Site LAN token for netd → hub GETs (required for every hub enroll).
   if (needs_hub) {
@@ -454,7 +477,8 @@ bool InstallHubTlsCert(const std::string& root, const std::string& hub_store,
     }
     const fs::path tok_dst =
         fs::path(root) / "data" / "system" / "hub.site.token";
-    if (!CopyNofollowRegular(tok_src, tok_dst, error)) return false;
+    if (!CopyNofollowRegular(tok_src, tok_dst, hub_store, root, error))
+      return false;
     if (::chmod(tok_dst.c_str(), 0600) != 0) {
       if (error) *error = "DENIED: chmod hub.site.token";
       return false;
@@ -568,8 +592,17 @@ bool StubConnectWifi(const std::string& root, const std::string& ssid,
 
 bool WriteDomainSeedAfterHubClaim(const std::string& root,
                                   std::string_view domain, std::string* error) {
-  const fs::path cell = fs::path(root) / "data" / "system";
-  fs::create_directories(cell);
+  fs::path cell;
+  if (!JoinUnderSysroot(root, fs::path("data") / "system", &cell)) {
+    if (error) *error = "DENIED: domain seed cell escapes root";
+    return false;
+  }
+  std::error_code ec;
+  fs::create_directories(cell, ec);
+  if (ec || !PathUnderSysroot(root, cell)) {
+    if (error) *error = "DENIED: domain seed mkdir";
+    return false;
+  }
   json seed{{"plna_domain_seed_format", 1},
             {"domain", std::string(domain)},
             {"role", "site.hub"},
@@ -611,12 +644,28 @@ bool WriteDomainSeedAfterHubClaim(const std::string& root,
     if (error) *error = "DENIED: no domain seed for vertical";
     return false;
   }
-  std::ofstream o(cell / "domain_seed.json");
-  if (!o) {
+  fs::path out;
+  if (!JoinUnderSysroot(root, fs::path("data") / "system" / "domain_seed.json",
+                        &out)) {
+    if (error) *error = "DENIED: domain_seed path";
+    return false;
+  }
+  fs::remove(out, ec);
+  const std::string text = seed.dump(2) + "\n";
+  const int fd =
+      ::open(out.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
+  if (fd < 0) {
     if (error) *error = "DENIED: cannot write domain_seed.json";
     return false;
   }
-  o << seed.dump(2) << "\n";
+  const ssize_t n = ::write(fd, text.data(), text.size());
+  ::close(fd);
+  if (n != static_cast<ssize_t>(text.size())) {
+    fs::remove(out, ec);
+    if (error) *error = "DENIED: cannot write domain_seed.json";
+    return false;
+  }
   return true;
 }
 
@@ -632,32 +681,50 @@ bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
     if (error) *error = "DENIED: hub store site_id";
     return false;
   }
-  const fs::path data = fs::path(root) / "data";
-  const fs::path store = data / "hub-store";
-  const fs::path cell = data / "system";
+  fs::path data, store, cell;
+  if (!JoinUnderSysroot(root, "data", &data) ||
+      !JoinUnderSysroot(root, fs::path("data") / "hub-store", &store) ||
+      !JoinUnderSysroot(root, fs::path("data") / "system", &cell)) {
+    if (error) *error = "DENIED: hub-store path escapes root";
+    return false;
+  }
   std::error_code ec;
   // Refuse symlink parents — O_NOFOLLOW only covers the final component.
   for (const auto& p : {data, store, cell, store / "pkgs", store / "tls",
                         store / "publishers"}) {
+    if (!PathUnderSysroot(root, p)) {
+      if (error) *error = "DENIED: hub-store path escapes root";
+      return false;
+    }
     if (fs::is_symlink(p, ec)) {
       if (error) *error = "DENIED: hub-store path is a symlink";
       return false;
     }
   }
   for (const char* sub : {"pkgs", "tls", "publishers"}) {
-    fs::create_directories(store / sub, ec);
+    fs::path subdir;
+    if (!JoinUnderSysroot(root, fs::path("data") / "hub-store" / sub, &subdir)) {
+      if (error) *error = "DENIED: hub-store mkdir";
+      return false;
+    }
+    fs::create_directories(subdir, ec);
     if (ec) {
       if (error) *error = "DENIED: hub-store mkdir";
       return false;
     }
-    if (fs::is_symlink(store / sub, ec) || fs::is_symlink(store, ec)) {
+    if (fs::is_symlink(subdir, ec) || fs::is_symlink(store, ec)) {
       if (error) *error = "DENIED: hub-store path is a symlink";
       return false;
     }
   }
   // Mint site.token (0600) — LAN catalog auth (ADR-013).
   {
-    const fs::path tok = store / "site.token";
+    fs::path tok;
+    if (!JoinUnderSysroot(root, fs::path("data") / "hub-store" / "site.token",
+                          &tok)) {
+      if (error) *error = "DENIED: site.token path";
+      return false;
+    }
     fs::remove(tok, ec);
     unsigned char raw[32];
     const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
@@ -689,10 +756,16 @@ bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
       return false;
     }
     fs::create_directories(cell, ec);
-    fs::remove(cell / "hub.site.token", ec);
-    const int cfd = ::open((cell / "hub.site.token").c_str(),
-                           O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-                           0600);
+    fs::path cell_tok;
+    if (!JoinUnderSysroot(root, fs::path("data") / "system" / "hub.site.token",
+                          &cell_tok)) {
+      if (error) *error = "DENIED: hub.site.token path";
+      return false;
+    }
+    fs::remove(cell_tok, ec);
+    const int cfd =
+        ::open(cell_tok.c_str(),
+               O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (cfd < 0) {
       if (error) *error = "DENIED: hub.site.token";
       return false;
@@ -711,18 +784,32 @@ bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
                {"site_id", site_id},
                {"domain", std::string(domain)},
                {"packages", json::array()}};
-    const fs::path idx = store / "index.json";
-    fs::remove(idx, ec);
-    {
-      std::ofstream o(idx);
-      if (!o) {
-        if (error) *error = "DENIED: hub-store index.json";
-        return false;
-      }
-      o << index.dump(2) << "\n";
+    fs::path idx, sig;
+    if (!JoinUnderSysroot(root, fs::path("data") / "hub-store" / "index.json",
+                          &idx) ||
+        !JoinUnderSysroot(root,
+                          fs::path("data") / "hub-store" / "index.json.sig",
+                          &sig)) {
+      if (error) *error = "DENIED: hub-store index path";
+      return false;
     }
-    if (!plna::crypto::SignFileDetached(idx.string(),
-                                        (store / "index.json.sig").string(),
+    fs::remove(idx, ec);
+    const std::string text = index.dump(2) + "\n";
+    const int ifd =
+        ::open(idx.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+               0600);
+    if (ifd < 0) {
+      if (error) *error = "DENIED: hub-store index.json";
+      return false;
+    }
+    const ssize_t wn = ::write(ifd, text.data(), text.size());
+    ::close(ifd);
+    if (wn != static_cast<ssize_t>(text.size())) {
+      fs::remove(idx, ec);
+      if (error) *error = "DENIED: hub-store index.json";
+      return false;
+    }
+    if (!plna::crypto::SignFileDetached(idx.string(), sig.string(),
                                         hub_priv_seed32)) {
       if (error) *error = "DENIED: cannot sign hub catalog";
       return false;
@@ -731,8 +818,10 @@ bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
   // Wishlist from domain_seed (wanted packages — not yet in catalog).
   {
     json wanted = json::array();
-    const fs::path seed_path = cell / "domain_seed.json";
-    if (fs::is_regular_file(seed_path)) {
+    fs::path seed_path;
+    if (JoinUnderSysroot(root, fs::path("data") / "system" / "domain_seed.json",
+                         &seed_path) &&
+        fs::is_regular_file(seed_path)) {
       try {
         std::ifstream in(seed_path);
         auto seed = json::parse(in);
@@ -748,12 +837,28 @@ bool InitHubStoreAfterClaim(const std::string& root, const std::string& site_id,
               {"site_id", site_id},
               {"domain", std::string(domain)},
               {"wanted", std::move(wanted)}};
-    std::ofstream o(store / "wishlist.json");
-    if (!o) {
+    fs::path wish_path;
+    if (!JoinUnderSysroot(root, fs::path("data") / "hub-store" / "wishlist.json",
+                          &wish_path)) {
       if (error) *error = "DENIED: wishlist.json";
       return false;
     }
-    o << wish.dump(2) << "\n";
+    fs::remove(wish_path, ec);
+    const std::string wtext = wish.dump(2) + "\n";
+    const int wfd = ::open(wish_path.c_str(),
+                           O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                           0600);
+    if (wfd < 0) {
+      if (error) *error = "DENIED: wishlist.json";
+      return false;
+    }
+    const ssize_t wn = ::write(wfd, wtext.data(), wtext.size());
+    ::close(wfd);
+    if (wn != static_cast<ssize_t>(wtext.size())) {
+      fs::remove(wish_path, ec);
+      if (error) *error = "DENIED: wishlist.json";
+      return false;
+    }
   }
   return true;
 }
@@ -800,25 +905,40 @@ bool PathUnder(const fs::path& root, const fs::path& child, std::string* error,
   return true;
 }
 
-bool WriteTextNoFollow(const fs::path& path, const std::string& text,
-                       std::string* error) {
+bool WriteTextNoFollow(const fs::path& path, std::string_view jail,
+                       const std::string& text, std::string* error) {
+  if (!PathUnderSysroot(jail, path)) {
+    if (error) *error = "DENIED: write path outside jail";
+    return false;
+  }
   std::error_code ec;
-  if (fs::is_symlink(path, ec)) {
-    fs::remove(path, ec);
+  const fs::path parent = fs::weakly_canonical(path.parent_path(), ec);
+  if (ec || !PathUnderSysroot(jail, parent)) {
+    if (error) *error = "DENIED: write path outside jail";
+    return false;
+  }
+  const fs::path safe = parent / path.filename();
+  if (safe.filename().generic_string().find("..") != std::string::npos ||
+      !PathUnderSysroot(jail, safe)) {
+    if (error) *error = "DENIED: write path outside jail";
+    return false;
+  }
+  if (fs::is_symlink(safe, ec)) {
+    fs::remove(safe, ec);
     if (ec) {
       if (error) *error = "DENIED: catalog symlink";
       return false;
     }
-  } else if (fs::exists(path)) {
-    fs::remove(path, ec);
+  } else if (fs::exists(safe)) {
+    fs::remove(safe, ec);
     if (ec) {
       if (error) *error = "DENIED: cannot replace catalog";
       return false;
     }
   }
   const int fd =
-      ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-             0644);
+      ::open(safe.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
   if (fd < 0) {
     if (error) *error = "DENIED: hub-store index.json";
     return false;
@@ -828,28 +948,50 @@ bool WriteTextNoFollow(const fs::path& path, const std::string& text,
     const ssize_t w = ::write(fd, text.data() + off, text.size() - off);
     if (w < 0) {
       ::close(fd);
-      fs::remove(path, ec);
+      fs::remove(safe, ec);
       if (error) *error = "DENIED: hub-store index.json";
       return false;
     }
     off += static_cast<size_t>(w);
   }
   if (::close(fd) != 0) {
-    fs::remove(path, ec);
+    fs::remove(safe, ec);
     if (error) *error = "DENIED: hub-store index.json";
     return false;
   }
   return true;
 }
 
-// Package payloads can exceed the TLS-cert copier cap. Mode 0644, no symlink follow.
-bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* error) {
+// Package payloads can exceed the TLS-cert copier cap. Mode 0600, no symlink follow.
+bool CopyPackageFile(const fs::path& src, const fs::path& dst,
+                     std::string_view src_jail, std::string_view dst_jail,
+                     std::string* error) {
+  if (!PathUnderSysroot(src_jail, src) || !PathUnderSysroot(dst_jail, dst)) {
+    if (error) *error = "DENIED: package path outside jail";
+    return false;
+  }
   std::error_code ec;
-  if (fs::is_symlink(src, ec) || ec) {
+  const fs::path src_c = fs::weakly_canonical(src, ec);
+  if (ec || !PathUnderSysroot(src_jail, src_c)) {
+    if (error) *error = "DENIED: package path outside jail";
+    return false;
+  }
+  const fs::path dst_parent = fs::weakly_canonical(dst.parent_path(), ec);
+  if (ec || !PathUnderSysroot(dst_jail, dst_parent)) {
+    if (error) *error = "DENIED: package path outside jail";
+    return false;
+  }
+  const fs::path dst_c = dst_parent / dst.filename();
+  if (dst_c.filename().generic_string().find("..") != std::string::npos ||
+      !PathUnderSysroot(dst_jail, dst_c)) {
+    if (error) *error = "DENIED: package path outside jail";
+    return false;
+  }
+  if (fs::is_symlink(src_c, ec) || ec) {
     if (error) *error = "DENIED: package symlink";
     return false;
   }
-  const int sfd = ::open(src.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  const int sfd = ::open(src_c.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
   if (sfd < 0) {
     if (error) *error = "DENIED: open package file";
     return false;
@@ -866,21 +1008,21 @@ bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* erro
     if (error) *error = "DENIED: package file too large";
     return false;
   }
-  fs::create_directories(dst.parent_path(), ec);
+  fs::create_directories(dst_parent, ec);
   if (ec) {
     ::close(sfd);
     if (error) *error = "DENIED: package mkdir";
     return false;
   }
-  if (fs::is_symlink(dst)) {
+  if (fs::is_symlink(dst_c)) {
     ::close(sfd);
     if (error) *error = "DENIED: package dest symlink";
     return false;
   }
-  fs::remove(dst, ec);
+  fs::remove(dst_c, ec);
   const int dfd =
-      ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-             0644);
+      ::open(dst_c.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
   if (dfd < 0) {
     ::close(sfd);
     if (error) *error = "DENIED: create package file";
@@ -895,7 +1037,7 @@ bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* erro
     if (n <= 0) {
       ::close(sfd);
       ::close(dfd);
-      fs::remove(dst, ec);
+      fs::remove(dst_c, ec);
       if (error) *error = "DENIED: short package read";
       return false;
     }
@@ -905,7 +1047,7 @@ bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* erro
       if (w < 0) {
         ::close(sfd);
         ::close(dfd);
-        fs::remove(dst, ec);
+        fs::remove(dst_c, ec);
         if (error) *error = "DENIED: short package write";
         return false;
       }
@@ -915,7 +1057,7 @@ bool CopyPackageFile(const fs::path& src, const fs::path& dst, std::string* erro
   }
   ::close(sfd);
   if (::close(dfd) != 0) {
-    fs::remove(dst, ec);
+    fs::remove(dst_c, ec);
     if (error) *error = "DENIED: package close";
     return false;
   }
@@ -926,6 +1068,10 @@ bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* err
   const auto name = dest.filename().string();
   if (!IsPlnaDirName(name)) {
     if (error) *error = "DENIED: package name";
+    return false;
+  }
+  if (!PathUnderSysroot(store.string(), dest)) {
+    if (error) *error = "DENIED: package dest escapes store";
     return false;
   }
   std::error_code ec;
@@ -946,11 +1092,19 @@ bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* err
       return false;
     }
     if (!PathUnder(store, dest, error, "package")) return false;
+    if (!PathUnderSysroot(store.string(), dest)) {
+      if (error) *error = "DENIED: package dest escapes store";
+      return false;
+    }
     fs::remove_all(dest, ec);
     if (ec) {
       if (error) *error = "DENIED: cannot replace package dir";
       return false;
     }
+  }
+  if (!PathUnderSysroot(store.string(), dest)) {
+    if (error) *error = "DENIED: package dest escapes store";
+    return false;
   }
   fs::create_directories(dest, ec);
   if (ec || fs::is_symlink(dest) || !fs::is_directory(dest) ||
@@ -1178,7 +1332,12 @@ bool ResignCatalog(const fs::path& store, const json& entries,
     kept.push_back(n);
   }
   index["packages"] = std::move(kept);
-  if (!WriteTextNoFollow(idx, index.dump(2) + "\n", error)) return false;
+  if (!WriteTextNoFollow(idx, store.string(), index.dump(2) + "\n", error))
+    return false;
+  if (!PathUnderSysroot(store.string(), sig)) {
+    if (error) *error = "DENIED: catalog sig path";
+    return false;
+  }
   fs::remove(sig, ec);
   if (ec) {
     if (error) *error = "DENIED: catalog sig replace";
@@ -1213,12 +1372,11 @@ bool ResignCatalog(const fs::path& store, const json& entries,
 void ScrubPackageIds(const std::string& root, const std::vector<std::string>& ids) {
   for (const auto& id : ids) {
     if (!SafeToken(id)) continue;
-    std::error_code ec;
-    fs::remove(fs::path(root) / "data" / "app-images" / (id + ".sqfs"), ec);
-    fs::remove(fs::path(root) / "data" / "system" / "packages" / (id + ".json"),
-               ec);
-    fs::remove_all(fs::path(root) / "apps" / id, ec);
-    fs::remove_all(fs::path(root) / "data" / "apps" / id, ec);
+    RemoveUnderSysroot(root, fs::path("data") / "app-images" / (id + ".sqfs"));
+    RemoveUnderSysroot(root,
+                       fs::path("data") / "system" / "packages" / (id + ".json"));
+    RemoveAllUnderSysroot(root, fs::path("apps") / id);
+    RemoveAllUnderSysroot(root, fs::path("data") / "apps" / id);
   }
 }
 
@@ -1246,8 +1404,12 @@ bool StageOnePlna(const std::string& root, const fs::path& store,
   if (!PreparePkgDir(store, dest_pkgs, error)) return false;
   if (!PreparePkgDir(store, dest_top, error)) return false;
   for (const char* f : kFiles) {
-    if (!CopyPackageFile(src / f, dest_pkgs / f, error)) return false;
-    if (!CopyPackageFile(src / f, dest_top / f, error)) return false;
+    if (!CopyPackageFile(src / f, dest_pkgs / f, src.string(), store.string(),
+                         error))
+      return false;
+    if (!CopyPackageFile(src / f, dest_top / f, src.string(), store.string(),
+                         error))
+      return false;
   }
   if (!VerifyPlnaSigs(dest_pkgs, pub, error)) return false;
   if (!ContentHashOk(dest_pkgs, m, error)) return false;
@@ -1266,7 +1428,8 @@ bool StageOnePlna(const std::string& root, const fs::path& store,
     return false;
   }
   const fs::path mirror = store / "publishers" / (m.publisher + ".pub");
-  if (!CopyNofollowRegular(pub_path, mirror, error)) return false;
+  if (!CopyNofollowRegular(pub_path, mirror, root, store.string(), error))
+    return false;
 
   *entry = json{{"id", m.package},
                 {"version", m.version},
