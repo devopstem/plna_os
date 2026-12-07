@@ -154,10 +154,13 @@ int main(int argc, char** argv) {
         std::string err;
         if (!plna::shell::CompleteHubClaim(opt.root, in, &err)) {
           explicit_bzero(in.owner_pin.data(), in.owner_pin.size());
+          ::unsetenv("PLNA_ALLOW_EMPTY_HUB_SEED");
           std::cerr << err << "\n";
           return 1;
         }
         explicit_bzero(in.owner_pin.data(), in.owner_pin.size());
+        // Do not leave empty-seed bypass sticky for later reclaim in this process.
+        ::unsetenv("PLNA_ALLOW_EMPTY_HUB_SEED");
         std::cout << "seed-hub-home: claimed (demo password; PLNA_DEMO=1)\n";
       }
     }

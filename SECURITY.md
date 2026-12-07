@@ -50,6 +50,7 @@ Documented so operators are not misled:
 - TPM path may report a software seal stub — not a hardware quote.
 - Hub Home **Devices** is a mint list, not a live fleet / terminal inventory.
 - CodeQL workflow success means analysis **ran**; severity gating is via GitHub code-scanning / branch protection (see CI docs).
+- Hub mint of enroll profiles from the sandboxed Store app still needs a shell-mediated path for `site-hub.seed` (Landlock does not grant broker/key trees to apps).
 
 ## Security-related tests / CI
 

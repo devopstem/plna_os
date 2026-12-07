@@ -1,9 +1,11 @@
 //! Fail-closed Unix broker for `plna.service.stored/v1`.
 //!
 //! Listens on `{sysroot}/run/plna-ipc/stored.sock` (broker tree). Apps never
-//! connect here; ipcd forwards a gateway HMAC. Security by devopstem.
+//! connect here; ipcd forwards a gateway HMAC after peer allowlist.
+//! Security by devopstem.
 #![forbid(unsafe_code)]
 
+use crate::peer::accept_broker_peer;
 use plna_net::{
     ipc_secret_or_default, read_frame, verify_backend_gateway, write_frame, MAX_FRAME,
 };
@@ -88,12 +90,26 @@ pub fn serve_listener(listener: UnixListener, cfg: &StoreConfig) -> Result<(), S
     loop {
         match listener.accept() {
             Ok((mut stream, _)) => {
+                if !accept_broker_peer(&stream) {
+                    let _ = write_deny_peer(&mut stream);
+                    continue;
+                }
                 let _ = serve_one(&mut stream, cfg);
             }
             Err(e) if e.kind() == ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("DENIED: ipc accept: {e}")),
         }
     }
+}
+
+fn write_deny_peer(stream: &mut UnixStream) -> Result<(), String> {
+    let body = serde_json::to_vec(&json!({
+        "ok": false,
+        "id": "",
+        "error": "DENIED: peer not ipcd",
+    }))
+    .map_err(|e| e.to_string())?;
+    write_frame(stream, &body).map_err(|e| e.to_string())
 }
 
 pub fn serve_one(stream: &mut UnixStream, cfg: &StoreConfig) -> Result<(), String> {

@@ -54,6 +54,10 @@ int main() {
   assert(inst && *inst == "plna.permission.STORE_WRITE");
   assert(!plna::ipc::RequiredPermission("plna.service.stored/v1", "drop_all"));
 
+  auto wf =
+      plna::ipc::RequiredPermission("plna.service.netd/v1", "wifi_forget");
+  assert(wf && *wf == "plna.permission.NETWORK");
+
   const auto gw = plna::ipc::MintBackendGateway("1", "com.x", "query", secret);
   assert(plna::ipc::VerifyBackendGateway("1", "com.x", "query", gw, secret));
   assert(!plna::ipc::VerifyBackendGateway("1", "com.x", "exec", gw, secret));

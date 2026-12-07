@@ -24,6 +24,8 @@ serde = { version = "=1.0.215", features = ["derive"] }
 serde_json = "=1.0.133"
 thiserror = "=2.0.3"
 hex = "=0.4.3"
+# Exact pin — SO_PEERCRED peer gate for brokers (matches C++ AcceptBrokerPeer).
+libc = "=0.2.169"
 # Hub LAN TLS (ADR-013). Exact pins — ring, not the aws-lc default.
 rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "=2.2.0"

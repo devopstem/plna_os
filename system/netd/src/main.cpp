@@ -848,6 +848,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"methods",
            {"status", "resolve", "http_get", "http_get_hub", "wifi_status",
             "ifaces", "wifi_list_trusted", "wifi_scan", "wifi_connect_trusted",
+            "wifi_forget",
             "wifi_failover"}},
           {"hub_fetch", "enroll-bound only (ADR-013)"},
       };
@@ -1004,6 +1005,18 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
                      {"ssid", ssid},
                      {"link", g_wifi.link}};
       }
+    } else if (req.method == "wifi_forget") {
+      // Clear in-memory + on-disk preferred association (not a real radio leave
+      // until wpa_supplicant is driven). One writer with wifi_status.
+      std::lock_guard lock(g_wifi.mu);
+      g_wifi.active_ssid.clear();
+      g_wifi.link = "offline";
+      SaveWifiProfiles(root);
+      resp.ok = true;
+      resp.body = {{"forgotten", true},
+                   {"link", g_wifi.link},
+                   {"active_ssid", g_wifi.active_ssid},
+                   {"radio", "stub"}};
     } else if (req.method == "wifi_failover") {
       // Simulate loss of Wi-Fi → cellular backup.
       std::lock_guard lock(g_wifi.mu);

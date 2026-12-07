@@ -228,6 +228,37 @@ bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
 }
 
 bool ClearPreferredWifi(const std::string& root, std::string* error) {
+  // Prefer mediated netd wifi_forget so in-memory status matches the file.
+  const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
+  if (fs::exists(sock)) {
+    const int fd = plna::ipc::ConnectUnix(sock.string());
+    if (fd >= 0) {
+      plna::ipc::BackendRequest req;
+      req.id = "shell-wifi-forget";
+      req.package = "os.plna.shell";
+      req.method = "wifi_forget";
+      req.body = json::object();
+      const std::string secret = plna::ipc::DefaultIpcSecret();
+      req.gateway = plna::ipc::MintBackendGateway(req.id, req.package, req.method,
+                                                  secret);
+      if (plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(req))) {
+        std::string raw;
+        if (plna::ipc::ReadFrame(fd, raw)) {
+          plna::ipc::CloseFd(fd);
+          const auto resp = plna::ipc::ParseResponse(raw);
+          if (resp.ok) return true;
+          if (error) {
+            *error = (resp.error && !resp.error->empty())
+                         ? ("DENIED: " + *resp.error)
+                         : "DENIED: wifi_forget";
+          }
+          return false;
+        }
+      }
+      plna::ipc::CloseFd(fd);
+    }
+  }
+  // netd offline — clear file only (fail closed on write).
   const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
   json j = json::object();
   if (fs::exists(p)) {

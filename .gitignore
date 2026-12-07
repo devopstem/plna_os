@@ -8,6 +8,13 @@
 rust/target/
 /third_party/xkbcommon-root/
 
+# Secrets / key material (CI gitleaks is backstop — never stage these)
+.env
+.env.*
+*.pem
+*.p12
+*.key
+
 # Staged package payloads (binaries copied by stage_content.sh)
 apps/*/content/app/bin/
 **/content.sqfs

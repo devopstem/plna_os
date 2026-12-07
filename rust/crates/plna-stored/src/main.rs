@@ -1,7 +1,11 @@
 //! plna-stored — system store broker (ADR-013).
 //! Hub mode binds the LAN catalog and `{root}/run/plna-ipc/stored.sock`.
 //! Terminal mode listens only on that broker socket (no LAN bind).
-#![forbid(unsafe_code)]
+// Unsafe is confined to `peer` (SO_PEERCRED). Other modules stay safe.
+#![deny(unsafe_code)]
+
+#[allow(unsafe_code)]
+mod peer;
 
 mod hub_http;
 mod ipc;

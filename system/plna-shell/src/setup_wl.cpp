@@ -520,7 +520,7 @@ void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
             true, ar,
            ag, ab);
     DrawBtn(cr, cx + 300, 292, 140, 36,
-            ru ? "Сбросить pref" : "Clear pref", true, ar, ag, ab);
+            ru ? "Забыть (stub)" : "Forget (stub)", true, ar, ag, ab);
     const int max_rows = 6;
     for (int row = 0; row < max_rows; ++row) {
       const int idx = ui.wifi_scroll + row;
@@ -769,7 +769,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
         ui->status = err;
         return true;
       }
-      ui->status = "Preferred cleared (not radio forget — no wifi_forget API)";
+      ui->status = "Preferred cleared via netd wifi_forget (radio still stub)";
       SetupUiRefresh(ui, root);
       return true;
     }

@@ -413,6 +413,11 @@ void HubHomeUiInit(HubHomeUi* ui, const std::string& root) {
   *ui = HubHomeUi{};
   ui->active = true;
   ui->active_app_title = "PLNA OS";
+  // Fail closed: Owner PIN configured → start locked (Store/Launchpad gated).
+  if (plna::harden::OwnerPinConfigured(root)) {
+    ui->locked = true;
+    ui->panel = HubHomePanel::Lock;
+  }
   HubHomeUiRefresh(ui, root);
 }
 

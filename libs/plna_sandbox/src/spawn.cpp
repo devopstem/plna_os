@@ -168,6 +168,16 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       ::setenv(e.substr(0, eq).c_str(), e.substr(eq + 1).c_str(), 1);
     }
 
+    // Apps must never inherit host IPC/demo secrets. plna-spawn parent keeps
+    // them for MintToken; the child drops them before exec.
+    ::unsetenv("PLNA_IPC_SECRET");
+    ::unsetenv("PLNA_DEMO");
+    ::unsetenv("PLNA_ALLOW_SPAWN_OVERRIDE");
+    ::unsetenv("PLNA_ALLOW_BROKER_DIRECT");
+    ::unsetenv("PLNA_ALLOW_EMPTY_HUB_SEED");
+    ::unsetenv("PLNA_OOBE_ALLOW_WIFI_STUB");
+    ::unsetenv("PLNA_ALLOW_RAW");
+
     ::execv(argv[0], argv.data());
     std::cerr << "plna-spawn exec failed: " << argv[0] << "\n";
     _exit(127);
