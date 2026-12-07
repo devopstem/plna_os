@@ -342,9 +342,10 @@ bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
 
 namespace {
 
-bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
+// Shared O_NOFOLLOW copy under jails. max_bytes caps payload size (fail closed).
+bool CopyRegularNoFollow(const fs::path& src, const fs::path& dst,
                          std::string_view src_jail, std::string_view dst_jail,
-                         std::string* error) {
+                         off_t max_bytes, std::string* error) {
   if (!PathUnderSysroot(src_jail, src) || !PathUnderSysroot(dst_jail, dst)) {
     if (error) *error = "DENIED: copy path outside jail";
     return false;
@@ -355,15 +356,19 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
     if (error) *error = "DENIED: source outside jail";
     return false;
   }
-  // Dest may not exist yet — jail the parent, keep leaf name.
   const fs::path dst_parent = fs::weakly_canonical(dst.parent_path(), ec);
   if (ec || !PathUnderSysroot(dst_jail, dst_parent)) {
     if (error) *error = "DENIED: dest outside jail";
     return false;
   }
-  const fs::path dst_c = dst_parent / dst.filename();
-  if (dst_c.filename().generic_string().find("..") != std::string::npos ||
-      !PathUnderSysroot(dst_jail, dst_c)) {
+  const auto leaf = dst.filename().generic_string();
+  if (leaf.empty() || leaf == "." || leaf == ".." ||
+      leaf.find("..") != std::string::npos) {
+    if (error) *error = "DENIED: dest outside jail";
+    return false;
+  }
+  const fs::path dst_c = dst_parent / leaf;
+  if (!PathUnderSysroot(dst_jail, dst_c)) {
     if (error) *error = "DENIED: dest outside jail";
     return false;
   }
@@ -378,35 +383,71 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
   }
   struct stat st {};
   if (::fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
-      st.st_size > 256 * 1024) {
+      st.st_size > max_bytes) {
     ::close(sfd);
     if (error) *error = "DENIED: source not regular";
     return false;
   }
-  std::vector<char> buf(static_cast<size_t>(st.st_size));
-  const ssize_t n = ::read(sfd, buf.data(), buf.size());
-  ::close(sfd);
-  if (n != static_cast<ssize_t>(buf.size())) {
-    if (error) *error = "DENIED: read source";
+  fs::create_directories(dst_parent, ec);
+  if (ec) {
+    ::close(sfd);
+    if (error) *error = "DENIED: dest mkdir";
     return false;
   }
-  fs::create_directories(dst_parent, ec);
+  if (fs::is_symlink(dst_c, ec)) {
+    ::close(sfd);
+    if (error) *error = "DENIED: dest symlink";
+    return false;
+  }
   fs::remove(dst_c, ec);
   const int dfd =
       ::open(dst_c.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
              0600);
   if (dfd < 0) {
+    ::close(sfd);
     if (error) *error = "DENIED: create dest";
     return false;
   }
-  const ssize_t w = ::write(dfd, buf.data(), buf.size());
-  ::close(dfd);
-  if (w != static_cast<ssize_t>(buf.size())) {
+  char buf[1 << 16];
+  off_t left = st.st_size;
+  while (left > 0) {
+    const size_t chunk = static_cast<size_t>(
+        std::min<off_t>(left, static_cast<off_t>(sizeof(buf))));
+    const ssize_t n = ::read(sfd, buf, chunk);
+    if (n <= 0) {
+      ::close(sfd);
+      ::close(dfd);
+      fs::remove(dst_c, ec);
+      if (error) *error = "DENIED: read source";
+      return false;
+    }
+    ssize_t woff = 0;
+    while (woff < n) {
+      const ssize_t w = ::write(dfd, buf + woff, static_cast<size_t>(n - woff));
+      if (w < 0) {
+        ::close(sfd);
+        ::close(dfd);
+        fs::remove(dst_c, ec);
+        if (error) *error = "DENIED: write dest";
+        return false;
+      }
+      woff += w;
+    }
+    left -= n;
+  }
+  ::close(sfd);
+  if (::close(dfd) != 0) {
     fs::remove(dst_c, ec);
     if (error) *error = "DENIED: write dest";
     return false;
   }
   return true;
+}
+
+bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
+                         std::string_view src_jail, std::string_view dst_jail,
+                         std::string* error) {
+  return CopyRegularNoFollow(src, dst, src_jail, dst_jail, 256 * 1024, error);
 }
 
 void RollbackEnrollCell(const std::string& root) {
@@ -962,106 +1003,11 @@ bool WriteTextNoFollow(const fs::path& path, std::string_view jail,
   return true;
 }
 
-// Package payloads can exceed the TLS-cert copier cap. Mode 0600, no symlink follow.
 bool CopyPackageFile(const fs::path& src, const fs::path& dst,
                      std::string_view src_jail, std::string_view dst_jail,
                      std::string* error) {
-  if (!PathUnderSysroot(src_jail, src) || !PathUnderSysroot(dst_jail, dst)) {
-    if (error) *error = "DENIED: package path outside jail";
-    return false;
-  }
-  std::error_code ec;
-  const fs::path src_c = fs::weakly_canonical(src, ec);
-  if (ec || !PathUnderSysroot(src_jail, src_c)) {
-    if (error) *error = "DENIED: package path outside jail";
-    return false;
-  }
-  const fs::path dst_parent = fs::weakly_canonical(dst.parent_path(), ec);
-  if (ec || !PathUnderSysroot(dst_jail, dst_parent)) {
-    if (error) *error = "DENIED: package path outside jail";
-    return false;
-  }
-  const fs::path dst_c = dst_parent / dst.filename();
-  if (dst_c.filename().generic_string().find("..") != std::string::npos ||
-      !PathUnderSysroot(dst_jail, dst_c)) {
-    if (error) *error = "DENIED: package path outside jail";
-    return false;
-  }
-  if (fs::is_symlink(src_c, ec) || ec) {
-    if (error) *error = "DENIED: package symlink";
-    return false;
-  }
-  const int sfd = ::open(src_c.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-  if (sfd < 0) {
-    if (error) *error = "DENIED: open package file";
-    return false;
-  }
-  struct stat st {};
-  if (::fstat(sfd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
-    ::close(sfd);
-    if (error) *error = "DENIED: package file not regular";
-    return false;
-  }
-  constexpr off_t kMax = 512L * 1024L * 1024L;
-  if (st.st_size > kMax) {
-    ::close(sfd);
-    if (error) *error = "DENIED: package file too large";
-    return false;
-  }
-  fs::create_directories(dst_parent, ec);
-  if (ec) {
-    ::close(sfd);
-    if (error) *error = "DENIED: package mkdir";
-    return false;
-  }
-  if (fs::is_symlink(dst_c)) {
-    ::close(sfd);
-    if (error) *error = "DENIED: package dest symlink";
-    return false;
-  }
-  fs::remove(dst_c, ec);
-  const int dfd =
-      ::open(dst_c.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-             0600);
-  if (dfd < 0) {
-    ::close(sfd);
-    if (error) *error = "DENIED: create package file";
-    return false;
-  }
-  char buf[1 << 16];
-  off_t left = st.st_size;
-  while (left > 0) {
-    const size_t chunk = static_cast<size_t>(
-        std::min<off_t>(left, static_cast<off_t>(sizeof(buf))));
-    const ssize_t n = ::read(sfd, buf, chunk);
-    if (n <= 0) {
-      ::close(sfd);
-      ::close(dfd);
-      fs::remove(dst_c, ec);
-      if (error) *error = "DENIED: short package read";
-      return false;
-    }
-    ssize_t woff = 0;
-    while (woff < n) {
-      const ssize_t w = ::write(dfd, buf + woff, static_cast<size_t>(n - woff));
-      if (w < 0) {
-        ::close(sfd);
-        ::close(dfd);
-        fs::remove(dst_c, ec);
-        if (error) *error = "DENIED: short package write";
-        return false;
-      }
-      woff += w;
-    }
-    left -= n;
-  }
-  ::close(sfd);
-  if (::close(dfd) != 0) {
-    fs::remove(dst_c, ec);
-    if (error) *error = "DENIED: package close";
-    return false;
-  }
-  return true;
+  return CopyRegularNoFollow(src, dst, src_jail, dst_jail, 512L * 1024L * 1024L,
+                             error);
 }
 
 bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* error) {
@@ -1070,45 +1016,52 @@ bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* err
     if (error) *error = "DENIED: package name";
     return false;
   }
-  if (!PathUnderSysroot(store.string(), dest)) {
-    if (error) *error = "DENIED: package dest escapes store";
-    return false;
-  }
   std::error_code ec;
-  const auto parent = fs::weakly_canonical(dest.parent_path(), ec);
-  if (ec) {
+  const auto store_c = fs::weakly_canonical(store, ec);
+  if (ec || store_c.empty()) {
     if (error) *error = "DENIED: package parent";
     return false;
   }
-  if (!PathUnder(store, parent, error, "package parent")) return false;
-  if (fs::is_symlink(dest, ec)) {
+  // Resolve dest → rel under store, then ONLY touch JoinUnderSysroot result.
+  fs::path rel;
+  {
+    const auto parent = fs::weakly_canonical(dest.parent_path(), ec);
+    if (ec) {
+      if (error) *error = "DENIED: package parent";
+      return false;
+    }
+    const fs::path candidate = parent / name;
+    rel = fs::relative(candidate, store_c, ec);
+    if (ec || rel.empty() || rel.is_absolute() ||
+        rel.generic_string().find("..") != std::string::npos) {
+      if (error) *error = "DENIED: package dest escapes store";
+      return false;
+    }
+  }
+  fs::path safe;
+  if (!JoinUnderSysroot(store_c.string(), rel, &safe)) {
+    if (error) *error = "DENIED: package dest escapes store";
+    return false;
+  }
+  if (fs::is_symlink(safe, ec)) {
     if (error) *error = "DENIED: package dest symlink";
     return false;
   }
   ec.clear();
-  if (fs::exists(dest, ec) && !ec) {
-    if (!fs::is_directory(dest) || fs::is_symlink(dest)) {
+  if (fs::exists(safe, ec) && !ec) {
+    if (!fs::is_directory(safe) || fs::is_symlink(safe)) {
       if (error) *error = "DENIED: package dest";
       return false;
     }
-    if (!PathUnder(store, dest, error, "package")) return false;
-    if (!PathUnderSysroot(store.string(), dest)) {
-      if (error) *error = "DENIED: package dest escapes store";
-      return false;
-    }
-    fs::remove_all(dest, ec);
+    fs::remove_all(safe, ec);
     if (ec) {
       if (error) *error = "DENIED: cannot replace package dir";
       return false;
     }
   }
-  if (!PathUnderSysroot(store.string(), dest)) {
-    if (error) *error = "DENIED: package dest escapes store";
-    return false;
-  }
-  fs::create_directories(dest, ec);
-  if (ec || fs::is_symlink(dest) || !fs::is_directory(dest) ||
-      !PathUnder(store, dest, error, "package")) {
+  fs::create_directories(safe, ec);
+  if (ec || fs::is_symlink(safe) || !fs::is_directory(safe) ||
+      !PathUnder(store_c, safe, error, "package")) {
     if (error && error->empty()) *error = "DENIED: package mkdir";
     return false;
   }
@@ -1266,8 +1219,12 @@ bool CatalogEntryShapeOk(const json& e) {
 
 bool ResignCatalog(const fs::path& store, const json& entries,
                    std::span<const uint8_t> hub_priv_seed32, std::string* error) {
-  const fs::path idx = store / "index.json";
-  const fs::path sig = store / "index.json.sig";
+  fs::path idx, sig;
+  if (!JoinUnderSysroot(store.string(), "index.json", &idx) ||
+      !JoinUnderSysroot(store.string(), "index.json.sig", &sig)) {
+    if (error) *error = "DENIED: hub-store index path";
+    return false;
+  }
   std::error_code ec;
   if (fs::is_symlink(idx, ec) || !fs::is_regular_file(idx)) {
     if (error) *error = "DENIED: hub-store index.json";
@@ -1334,10 +1291,6 @@ bool ResignCatalog(const fs::path& store, const json& entries,
   index["packages"] = std::move(kept);
   if (!WriteTextNoFollow(idx, store.string(), index.dump(2) + "\n", error))
     return false;
-  if (!PathUnderSysroot(store.string(), sig)) {
-    if (error) *error = "DENIED: catalog sig path";
-    return false;
-  }
   fs::remove(sig, ec);
   if (ec) {
     if (error) *error = "DENIED: catalog sig replace";
