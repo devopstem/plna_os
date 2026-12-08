@@ -214,17 +214,44 @@ bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
   if (!j.contains("trusted") || !j["trusted"].is_array()) {
     j["trusted"] = json::array();
   }
+  bool in_trusted = false;
+  for (const auto& t : j["trusted"]) {
+    if (t.value("ssid", "") == ssid) {
+      in_trusted = true;
+      break;
+    }
+  }
+  // Hub/terminal shell promotes a scanned SSID into the allowlist before netd
+  // associate — apps still cannot invent SSIDs without NETWORK + this file.
+  if (!in_trusted) {
+    j["trusted"].push_back(
+        {{"ssid", ssid}, {"priority", 100}, {"failover_cellular", true}});
+  }
+  // Preferred only — do not claim active/link until netd associate succeeds.
   j["preferred_ssid"] = ssid;
-  j["active_ssid"] = ssid;
-  j["link"] = "selected-pending";
+  if (!j.contains("active_ssid")) j["active_ssid"] = "";
+  if (!j.contains("link") || j.value("link", "") == "selected-pending") {
+    j["link"] = "offline";
+  }
   std::error_code ec;
   fs::create_directories(p.parent_path(), ec);
-  std::ofstream o(p);
-  if (!o) {
+  if (fs::is_symlink(p, ec)) fs::remove(p, ec);
+  else if (fs::exists(p)) fs::remove(p, ec);
+  const std::string text = j.dump(2) + "\n";
+  const int fd =
+      ::open(p.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
+  if (fd < 0) {
     if (error) *error = "DENIED: cannot write wifi_profiles";
     return false;
   }
-  o << j.dump(2) << "\n";
+  const ssize_t n = ::write(fd, text.data(), text.size());
+  ::close(fd);
+  if (n != static_cast<ssize_t>(text.size())) {
+    fs::remove(p, ec);
+    if (error) *error = "DENIED: cannot write wifi_profiles";
+    return false;
+  }
   return true;
 }
 

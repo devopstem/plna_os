@@ -85,7 +85,23 @@ Hub LAN is TLS (rustls). First Hub start generates `{hub-store}/tls/hub.crt` and
 
 ### Local IPC (`plna.service.stored/v1`)
 
-Methods (permission-mapped in ipcd): `status`, `catalog_list`, `ingest_local`, `publish`, `sync_remote` (Hub only), `fetch_hub` (Terminal only), `install`.
+Methods (permission-mapped in ipcd): `status`, `catalog_list`, `verify_local`, `ingest_local`, `publish`, `sync_remote` (Hub only), `fetch_hub` (Terminal only), `install`.
+
+### Store package gates (fail closed)
+
+Before Hub catalog mutation or Terminal `packaged install`, `plna-store-core` runs numbered gates. Bad packages return `DENIED: store gate N/7 (name): …` — no silent allow.
+
+| # | Name | Check |
+|---|------|--------|
+| 1 | layout | Exactly four signed members; no symlinks/extras |
+| 2 | manifest | Schema validate; package / version / publisher / entry shape |
+| 3 | permissions | Deny-by-default allowlist (`plna.permission.*`) |
+| 4 | abi | Host ABI match (or `any`) |
+| 5 | publisher | Trust key present (32-byte regular file) |
+| 6 | crypto | Ed25519 detached sigs + SHA-512 `content_hash` |
+| 7 | integrity | Non-empty `content.sqfs` |
+
+`verify_local` (STORE_READ) runs the same gates without writing the catalog. Ingest re-runs gates on the staged copy before `index.json` resign.
 
 ---
 

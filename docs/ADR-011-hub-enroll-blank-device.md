@@ -33,7 +33,7 @@ What this is **not**: a general desktop, sideload playground, or “install like
 
 | Typical kiosk / Android / Linux | PLNA |
 |---------------------------------|------|
-| Device image often ships full app suite “just in case” | **Blank** until enroll — saves RAM, storage, power |
+| Device image often ships full app suite “just in case” | **Blank** until enroll — saves RAM, storage, power ([system requirements](SYSTEM-REQUIREMENTS.md): Hub **4 GB / 64 GB** min) |
 | Role baked at build or manual setup wizard (20+ screens) | **Short path**: language → network → QR |
 | Apps from Play / apt / USB sticks | Apps only from **site hub** URLs in signed profile |
 | Admin password printed in the box | **No factory club password** — owner sets PIN at first claim; separate **recovery QR** for PIN reset only |

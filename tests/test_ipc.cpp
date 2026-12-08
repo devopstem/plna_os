@@ -46,6 +46,9 @@ int main() {
   auto cat =
       plna::ipc::RequiredPermission("plna.service.stored/v1", "catalog_list");
   assert(cat && *cat == "plna.permission.STORE_READ");
+  auto ver =
+      plna::ipc::RequiredPermission("plna.service.stored/v1", "verify_local");
+  assert(ver && *ver == "plna.permission.STORE_READ");
   auto ing =
       plna::ipc::RequiredPermission("plna.service.stored/v1", "ingest_local");
   assert(ing && *ing == "plna.permission.STORE_WRITE");

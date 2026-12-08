@@ -5,6 +5,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <openssl/ssl.h>
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -44,11 +46,12 @@ namespace {
 volatile std::sig_atomic_t g_stop = 0;
 void OnSignal(int) { g_stop = 1; }
 
-// Trusted Wi-Fi profiles (stub): no wpa_supplicant yet. Failover flag only.
+// Trusted SSID allowlist + mediated nmcli associate (apps never own radio).
 struct WifiState {
   std::mutex mu;
   std::string active_ssid;
-  std::string link = "stub-disconnected";  // stub-wifi | stub-cellular | stub-disconnected
+  // wifi | offline | stub-wifi | stub-cellular | stub-disconnected | selected-pending
+  std::string link = "offline";
   std::vector<nlohmann::json> trusted;
 };
 
@@ -58,24 +61,89 @@ fs::path WifiProfilesPath(const fs::path& root) {
   return root / "data" / "system" / "wifi_profiles.json";
 }
 
+bool DemoModeExact() {
+  const char* demo = std::getenv("PLNA_DEMO");
+  return demo && demo[0] == '1' && demo[1] == '\0';
+}
+
+bool SsidSafe(std::string_view ssid) {
+  if (ssid.empty() || ssid.size() > 32) return false;
+  for (unsigned char c : ssid) {
+    if (c < 32 || c > 126) return false;
+  }
+  return true;
+}
+
+// fork/exec — never build an nmcli shell string (injection).
+int RunArgv(const std::vector<std::string>& argv) {
+  if (argv.empty()) return 127;
+  const pid_t pid = ::fork();
+  if (pid < 0) return 127;
+  if (pid == 0) {
+    std::vector<char*> av;
+    av.reserve(argv.size() + 1);
+    for (const auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
+    av.push_back(nullptr);
+    ::execvp(av[0], av.data());
+    _exit(127);
+  }
+  int st = 0;
+  if (::waitpid(pid, &st, 0) < 0) return 127;
+  if (WIFEXITED(st)) return WEXITSTATUS(st);
+  return 127;
+}
+
+bool NmcliPresent() {
+  return RunArgv({"nmcli", "-v"}) == 0;
+}
+
+// Associate via NetworkManager. Open nets: no password. Secured: psk required.
+bool WifiAssociateNmcli(const std::string& ssid, const std::string& psk,
+                        std::string* detail) {
+  std::vector<std::string> argv = {"nmcli", "device", "wifi", "connect", ssid};
+  if (!psk.empty()) {
+    argv.push_back("password");
+    argv.push_back(psk);
+  }
+  const int rc = RunArgv(argv);
+  if (rc == 0) return true;
+  if (detail) {
+    *detail = psk.empty() ? "nmcli connect failed (open or missing PSK)"
+                          : "nmcli connect failed";
+  }
+  return false;
+}
+
+void WifiDisconnectNmcliBestEffort() {
+  // Best-effort radio leave; policy forget still clears profiles on failure.
+  (void)RunArgv({"nmcli", "device", "disconnect", "wlan0"});
+  (void)RunArgv({"nmcli", "device", "disconnect", "wlp1s0"});
+}
+
 void LoadWifiProfiles(const fs::path& root) {
   std::lock_guard lock(g_wifi.mu);
   g_wifi.trusted.clear();
   const auto p = WifiProfilesPath(root);
   if (!fs::exists(p)) {
-    g_wifi.trusted = {
-        {{"ssid", "PLNA-Store"}, {"priority", 100}, {"failover_cellular", true}},
-        {{"ssid", "PLNA-GameClub"}, {"priority", 90}, {"failover_cellular", true}},
-    };
+    // Empty allowlist when no file — never invent SSIDs that forget/failover
+    // would then persist to disk (fail closed).
+    g_wifi.active_ssid.clear();
+    g_wifi.link = "offline";
     return;
   }
-  std::ifstream in(p);
-  auto j = nlohmann::json::parse(in);
-  if (j.contains("trusted") && j["trusted"].is_array()) {
-    g_wifi.trusted = j["trusted"].get<std::vector<nlohmann::json>>();
+  try {
+    std::ifstream in(p);
+    auto j = nlohmann::json::parse(in);
+    if (j.contains("trusted") && j["trusted"].is_array()) {
+      g_wifi.trusted = j["trusted"].get<std::vector<nlohmann::json>>();
+    }
+    g_wifi.active_ssid = j.value("active_ssid", "");
+    g_wifi.link = j.value("link", "offline");
+  } catch (...) {
+    g_wifi.trusted.clear();
+    g_wifi.active_ssid.clear();
+    g_wifi.link = "offline";
   }
-  g_wifi.active_ssid = j.value("active_ssid", "");
-  g_wifi.link = j.value("link", "stub-disconnected");
 }
 
 void SaveWifiProfiles(const fs::path& root) {
@@ -84,9 +152,34 @@ void SaveWifiProfiles(const fs::path& root) {
       {"active_ssid", g_wifi.active_ssid},
       {"link", g_wifi.link},
   };
-  fs::create_directories(WifiProfilesPath(root).parent_path());
-  std::ofstream out(WifiProfilesPath(root));
-  out << j.dump(2) << "\n";
+  const auto path = WifiProfilesPath(root);
+  fs::create_directories(path.parent_path());
+  // May contain optional psk — mode 0600, O_NOFOLLOW.
+  std::error_code ec;
+  if (fs::is_symlink(path, ec)) fs::remove(path, ec);
+  else if (fs::exists(path)) fs::remove(path, ec);
+  const std::string text = j.dump(2) + "\n";
+  const int fd =
+      ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+             0600);
+  if (fd < 0) return;
+  const ssize_t n = ::write(fd, text.data(), text.size());
+  ::close(fd);
+  if (n != static_cast<ssize_t>(text.size())) fs::remove(path, ec);
+}
+
+// Reload disk under lock (shell may have appended trusted before connect).
+void ReloadWifiProfilesLocked(const fs::path& root) {
+  const auto p = WifiProfilesPath(root);
+  if (!fs::exists(p)) return;
+  try {
+    std::ifstream in(p);
+    auto j = nlohmann::json::parse(in);
+    if (j.contains("trusted") && j["trusted"].is_array()) {
+      g_wifi.trusted = j["trusted"].get<std::vector<nlohmann::json>>();
+    }
+  } catch (...) {
+  }
 }
 
 std::string LowerAscii(std::string s) {
@@ -888,7 +981,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
       resp.ok = true;
     } else if (req.method == "wifi_status") {
-      std::lock_guard lock(g_wifi.mu);
+      const bool nm = NmcliPresent();
       auto ifaces = plna::hal::ListNetworkInterfaces();
       std::string wlan_state = "absent";
       for (const auto& i : ifaces) {
@@ -897,20 +990,37 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           break;
         }
       }
+      std::string link;
+      std::string active;
+      size_t trusted_n = 0;
+      {
+        std::lock_guard lock(g_wifi.mu);
+        link = g_wifi.link;
+        active = g_wifi.active_ssid;
+        trusted_n = g_wifi.trusted.size();
+      }
       resp.ok = true;
       resp.body = {
-          {"mode", "hal+policy"},
-          {"link", g_wifi.link},
-          {"active_ssid", g_wifi.active_ssid},
-          {"trusted_count", g_wifi.trusted.size()},
+          {"mode", "hal+nmcli"},
+          {"link", link},
+          {"active_ssid", active},
+          {"trusted_count", trusted_n},
           {"wlan_operstate", wlan_state},
           {"ifaces", ifaces},
-          {"note", "trusted SSID policy stub; wpa_supplicant not driven yet"},
+          {"nmcli", nm},
       };
     } else if (req.method == "wifi_list_trusted") {
       std::lock_guard lock(g_wifi.mu);
+      ReloadWifiProfilesLocked(root);
+      // Never return PSK material to NETWORK callers (Landlock cells stay secret).
+      nlohmann::json redacted = nlohmann::json::array();
+      for (const auto& p : g_wifi.trusted) {
+        nlohmann::json row = p;
+        row.erase("psk");
+        redacted.push_back(std::move(row));
+      }
       resp.ok = true;
-      resp.body = {{"trusted", g_wifi.trusted}};
+      resp.body = {{"trusted", redacted}};
     } else if (req.method == "wifi_scan") {
       // Mediated scan (nmcli). Apps cannot dial netd.sock (Landlock app-ipc only),
       // but any package with NETWORK may reach this via ipcd — intentional for now;
@@ -985,29 +1095,70 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
                    {"source", networks.empty() ? "empty" : "nmcli"}};
     } else if (req.method == "wifi_connect_trusted") {
       const std::string ssid = req.body.at("ssid").get<std::string>();
-      std::lock_guard lock(g_wifi.mu);
-      bool found = false;
-      for (const auto& p : g_wifi.trusted) {
-        if (p.value("ssid", "") == ssid) {
-          found = true;
-          break;
-        }
-      }
-      if (!found) {
+      if (!SsidSafe(ssid)) {
         resp.ok = false;
-        resp.error = "ssid not in trusted profiles";
+        resp.error = "DENIED: invalid ssid";
+      } else if (req.body.contains("psk")) {
+        // NETWORK callers must not supply a PSK — only the trusted profile may.
+        resp.ok = false;
+        resp.error = "DENIED: psk from caller";
       } else {
-        g_wifi.active_ssid = ssid;
-        g_wifi.link = "stub-wifi";
-        SaveWifiProfiles(root);
-        resp.ok = true;
-        resp.body = {{"connected", true},
-                     {"ssid", ssid},
-                     {"link", g_wifi.link}};
+        std::string psk;
+        bool trusted = false;
+        {
+          std::lock_guard lock(g_wifi.mu);
+          ReloadWifiProfilesLocked(root);
+          for (const auto& p : g_wifi.trusted) {
+            if (p.value("ssid", "") != ssid) continue;
+            trusted = true;
+            if (p.contains("psk") && p["psk"].is_string()) {
+              psk = p["psk"].get<std::string>();
+            }
+            break;
+          }
+        }
+        if (!trusted) {
+          resp.ok = false;
+          resp.error = "ssid not in trusted profiles";
+        } else if (psk.size() > 63) {
+          resp.ok = false;
+          resp.error = "DENIED: invalid psk";
+        } else if (NmcliPresent()) {
+          // Associate outside the mutex — never fork while holding g_wifi.mu.
+          std::string detail;
+          if (!WifiAssociateNmcli(ssid, psk, &detail)) {
+            resp.ok = false;
+            resp.error = detail.empty() ? "nmcli connect failed" : detail;
+          } else {
+            std::lock_guard lock(g_wifi.mu);
+            g_wifi.active_ssid = ssid;
+            g_wifi.link = "wifi";
+            SaveWifiProfiles(root);
+            resp.ok = true;
+            resp.body = {{"connected", true},
+                         {"ssid", ssid},
+                         {"link", "wifi"},
+                         {"source", "nmcli"}};
+          }
+        } else if (DemoModeExact()) {
+          std::lock_guard lock(g_wifi.mu);
+          g_wifi.active_ssid = ssid;
+          g_wifi.link = "stub-wifi";
+          SaveWifiProfiles(root);
+          resp.ok = true;
+          resp.body = {{"connected", true},
+                       {"ssid", ssid},
+                       {"link", "stub-wifi"},
+                       {"source", "stub-demo"}};
+        } else {
+          resp.ok = false;
+          resp.error = "DENIED: nmcli unavailable";
+        }
+        explicit_bzero(psk.data(), psk.size());
       }
     } else if (req.method == "wifi_forget") {
-      // Clear in-memory + on-disk preferred association (not a real radio leave
-      // until wpa_supplicant is driven). One writer with wifi_status.
+      const bool had_nm = NmcliPresent();
+      if (had_nm) WifiDisconnectNmcliBestEffort();
       std::lock_guard lock(g_wifi.mu);
       g_wifi.active_ssid.clear();
       g_wifi.link = "offline";
@@ -1016,16 +1167,17 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       resp.body = {{"forgotten", true},
                    {"link", g_wifi.link},
                    {"active_ssid", g_wifi.active_ssid},
-                   {"radio", "stub"}};
+                   {"radio", had_nm ? "nmcli" : "offline"}};
     } else if (req.method == "wifi_failover") {
-      // Simulate loss of Wi-Fi → cellular backup.
+      // Policy mark only — cellular bring-up is board-specific (not fake radio).
       std::lock_guard lock(g_wifi.mu);
       g_wifi.link = "stub-cellular";
       SaveWifiProfiles(root);
       resp.ok = true;
       resp.body = {{"link", g_wifi.link},
                    {"active_ssid", g_wifi.active_ssid},
-                   {"failover", true}};
+                   {"failover", true},
+                   {"note", "policy flag; modem path not driven"}};
     } else {
       resp.ok = false;
       resp.error = "unknown method";
@@ -1055,7 +1207,8 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "netd: listening on " << sock << " (wifi profiles stub)"
+  std::cout << "netd: listening on " << sock
+            << (NmcliPresent() ? " (wifi=nmcli)" : " (wifi=no-nmcli)")
             << std::endl;
 
   while (!g_stop) {

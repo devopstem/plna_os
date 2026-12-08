@@ -46,18 +46,18 @@ std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root);
 // Mediated netd wifi_status → short UI line (fail closed: "netd offline").
 std::string WifiStatusViaNetd(const std::string& root);
 
-// Record preferred SSID without claiming a live association.
+// Append SSID to trusted allowlist + preferred fields (0600). Does not associate.
 bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
                           std::string* error);
 
-// Clear preferred/active SSID (Offline mode after a prior tap).
+// Clear preferred/active SSID via netd wifi_forget when up.
 bool ClearPreferredWifi(const std::string& root, std::string* error);
 
-// Record stub connect into wifi_profiles.json (netd-compatible shape).
+// Lab-only file write when netd is down (PLNA_OOBE_ALLOW_WIFI_STUB=1).
 bool StubConnectWifi(const std::string& root, const std::string& ssid,
                      std::string* error);
 
-// Prefer mediated netd wifi_connect_trusted; fall back to StubConnectWifi.
+// Mediated netd wifi_connect_trusted (nmcli, or stub-demo under PLNA_DEMO=1).
 bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
                         std::string* error);
 

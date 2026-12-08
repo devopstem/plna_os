@@ -753,13 +753,16 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
       }
       const auto& ssid = ui->wifi_scan[static_cast<size_t>(ui->wifi_index)].ssid;
       std::string err;
+      // Promote into trusted allowlist on disk, then mediated netd associate.
+      if (!PersistPreferredWifi(root, ssid, &err)) {
+        ui->status = err.empty() ? "DENIED: wifi profile" : err;
+        return true;
+      }
       if (!ConnectWifiViaNetd(root, ssid, &err)) {
         ui->status = err.empty() ? "DENIED: connect" : err;
         return true;
       }
-      PersistPreferredWifi(root, ssid, &err);
-      // netd sets stub-wifi until real wpa associate exists — do not overclaim.
-      ui->status = "Trusted select (stub-wifi) " + ssid;
+      ui->status = "Connected (netd) " + ssid;
       SetupUiRefresh(ui, root);
       return true;
     }
@@ -769,7 +772,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
         ui->status = err;
         return true;
       }
-      ui->status = "Preferred cleared via netd wifi_forget (radio still stub)";
+      ui->status = "Preferred cleared via netd wifi_forget";
       SetupUiRefresh(ui, root);
       return true;
     }

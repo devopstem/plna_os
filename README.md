@@ -36,10 +36,25 @@ Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / �
 |-------|------|
 | Blank image | Device does not know club / SCO / home until enroll |
 | Hub (PC / mini-PC) | Hub OOBE → glass Home; mint enroll QR; local `.plna` store (TLS **loopback by default**; LAN bind opt-in) |
-| Terminals | Language → Wi‑Fi / offline → scan QR → apps + kiosk (`wifi_connect_trusted` still a stub) |
+| Terminals | Language → Wi‑Fi / offline → scan QR → apps + kiosk (`netd` → `nmcli` connect; stub only with `PLNA_DEMO=1`) |
 | Brokers | Mediated Wi‑Fi, camera, mic, GPIO, MQTT — no raw sockets / `/dev` from `apps/` |
 
 IPC: capability tokens (HMAC-SHA-512+), audience checks, Landlock, **fail closed**.
+
+---
+
+## System requirements (like a game box — but for a venue)
+
+Full tables: **[docs/SYSTEM-REQUIREMENTS.md](docs/SYSTEM-REQUIREMENTS.md)**. Summary:
+
+| Role | Min RAM | Min storage | Recommended |
+|------|---------|-------------|-------------|
+| **Hub PC** (`generic-pc-hub`) | **4 GB** | **64 GB** SSD | **8 GB** / **256 GB** (local Store) |
+| **Phone / panel** | **2 GB** | **16 GB** | **4 GB** / **32 GB** |
+| **Club controller (Pi-class)** | **2 GB** | **16 GB** | **4 GB** / **32 GB** |
+| **Dev build host** | **8 GB** | **20 GB** free | Rust **1.88.0** + CMake/Ninja |
+
+CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi. Field flash is still BSP-stub until boards ship — these are **product targets**.
 
 ---
 
@@ -58,6 +73,8 @@ IPC: capability tokens (HMAC-SHA-512+), audience checks, Landlock, **fail closed
 | [ADR-012](docs/ADR-012-platform-command-surface.md) | `plna.cmd.*` / intents / roles |
 | [ADR-013](docs/ADR-013-plna-store.md) | PLNA Store — Hub / Terminal, TLS, `.plna` |
 | [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | CI + SonarCloud AI Code Assurance + CodeQL |
+| [Enduring checklist](docs/CHECKLIST-ENDURING.md) | Decade lens: boot → IPC → net → Store → UI → CI (tick with evidence) |
+| [System requirements](docs/SYSTEM-REQUIREMENTS.md) | Hub / terminal / build host min & recommended |
 | [SECURITY.md](SECURITY.md) | Supported versions, vuln reporting, scaffold honesty |
 
 **Installers (scaffold):** `mkimage` emits placeholder factory/OTA images — does **not** run `fastboot` or flash devices. Hub board profile: `boards/generic-pc-hub`.  
@@ -77,7 +94,7 @@ IPC: capability tokens (HMAC-SHA-512+), audience checks, Landlock, **fail closed
 - **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); `--no-landlock` / no-Landlock kernel requires `PLNA_DEMO=1`
 - **CI honesty** — `tests/` force `-UNDEBUG` under `RelWithDebInfo` so crypto/IPC/SQL/PIN asserts actually run
 - **Hub Settings / Home** — F2 Danger Zone: factory reset wipes enroll mints and returns to Hub OOBE; no fake reboot/shutdown buttons; power UI hides stub battery `%`
-- **Docs** — README / `rust/README` / `SECURITY.md` aligned with scaffold reality (loopback Store, Wi‑Fi stub, stub images)
+- **Docs** — README / site / `SECURITY.md` + [system requirements](docs/SYSTEM-REQUIREMENTS.md) (Hub 4 GB / 64 GB min, 256 GB Store recommended)
 
 ### v0.19.0
 
@@ -120,10 +137,11 @@ ctest --test-dir build --output-on-failure
 bash scripts/ci_static_gates.sh
 ```
 
-Rust store (optional; not yet in GitHub Actions CI):
+Rust Store (also in GA CI via `scripts/ci_rust_store.sh`, toolchain **1.88.0**):
 
 ```bash
-cd rust && cargo test --workspace && cargo build -p plna-stored
+bash scripts/ci_rust_store.sh
+# or: cd rust && cargo test --workspace --locked && cargo build -p plna-stored
 ```
 
 Dev keys: `keys/dev/` via demo (**gitignored**). Voice weights: `.cache/voice-models/` (**gitignored**).

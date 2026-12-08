@@ -1,0 +1,5 @@
+# Pin for CI + local (ADR-013 supply-chain). Bump intentionally with Cargo.lock.
+[toolchain]
+channel = "1.88.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

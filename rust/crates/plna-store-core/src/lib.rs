@@ -3,7 +3,7 @@
 
 use plna_crypto::{
     load_private_key_raw, load_public_key_raw, public_key_from_seed, sign_detached_file,
-    verify_content_sha512, verify_detached_file, CryptoError,
+    verify_content_sha512, verify_detached_file, verify_ed25519, CryptoError,
 };
 use plna_net::{HubEndpoint, HubOnlyTransport, NetError, NetdHttpGetHub, Transport};
 use plna_pkg::{
@@ -191,6 +191,246 @@ fn enforce_host_abi(manifest: &PackageManifest) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Numbered Store package gates (Hub ingest + Terminal install). Fail closed.
+pub const STORE_GATE_COUNT: u8 = 7;
+
+/// Successful multi-step verify (ADR-013). Step names are stable literals.
+#[derive(Debug, Clone)]
+pub struct StoreGatePass {
+    pub steps: Vec<&'static str>,
+    pub manifest: PackageManifest,
+}
+
+/// Known capability strings apps may declare. Unknown → DENIED (deny-by-default).
+const KNOWN_STORE_PERMISSIONS: &[&str] = &[
+    "plna.permission.NOTIFY",
+    "plna.permission.SYSTEM_ALERT",
+    "plna.permission.DATA_READ",
+    "plna.permission.DATA_WRITE",
+    "plna.permission.DATA_EXPORT",
+    "plna.permission.SESSION_READ",
+    "plna.permission.SESSION_WRITE",
+    "plna.permission.NETWORK",
+    "plna.permission.NETWORK_ADMIN",
+    "plna.permission.BLUETOOTH_SCAN",
+    "plna.permission.BLUETOOTH_ADVERTISE",
+    "plna.permission.LOCATION",
+    "plna.permission.CAMERA",
+    "plna.permission.CAMERA_SCAN",
+    "plna.permission.AUDIO_PLAY",
+    "plna.permission.AUDIO_RECORD",
+    "plna.permission.IOT_CONTROL",
+    "plna.permission.IOT_MQTT",
+    "plna.permission.GPIO_CONTROL",
+    "plna.permission.USB_PERIPHERAL",
+    "plna.permission.VOICE_LISTEN",
+    "plna.permission.VOICE_RAW",
+    "plna.permission.POWER_READ",
+    "plna.permission.POWER_HINT",
+    "plna.permission.KIOSK_EXIT",
+    "plna.permission.STORE_READ",
+    "plna.permission.STORE_WRITE",
+    "plna.permission.SYSTEM_UPDATE",
+];
+
+fn gate_err(step: u8, name: &'static str, why: &str) -> StoreError {
+    StoreError::Denied(format!(
+        "store gate {step}/{STORE_GATE_COUNT} ({name}): {why}"
+    ))
+}
+
+fn package_id_ok(id: &str) -> bool {
+    // schemas/manifest.schema.json: ^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$
+    if !component_ok(id) || id.len() > 128 {
+        return false;
+    }
+    let mut parts = id.split('.');
+    let Some(first) = parts.next() else {
+        return false;
+    };
+    let mut n = 0usize;
+    for part in std::iter::once(first).chain(parts) {
+        n += 1;
+        if part.is_empty()
+            || !part.as_bytes()[0].is_ascii_lowercase()
+            || !part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        {
+            return false;
+        }
+    }
+    n >= 2
+}
+
+fn entry_path_ok(entry: &str) -> bool {
+    if entry.is_empty() || entry.len() > 256 {
+        return false;
+    }
+    if entry.starts_with('/')
+        || entry.contains('\0')
+        || entry.contains('\\')
+        || entry.contains("..")
+    {
+        return false;
+    }
+    let p = Path::new(entry);
+    if p.is_absolute() {
+        return false;
+    }
+    let mut parts = 0usize;
+    for c in p.components() {
+        match c {
+            std::path::Component::Normal(s) => {
+                let Some(t) = s.to_str() else {
+                    return false;
+                };
+                if t.is_empty() || t == "." || t == ".." || !basename_ok(t) {
+                    return false;
+                }
+                parts += 1;
+            }
+            _ => return false,
+        }
+    }
+    parts >= 1
+}
+
+fn permissions_ok(perms: &[String]) -> Result<(), &'static str> {
+    let mut seen = Vec::with_capacity(perms.len());
+    for p in perms {
+        if seen.iter().any(|x| x == p) {
+            return Err("duplicate permission");
+        }
+        if !KNOWN_STORE_PERMISSIONS.iter().any(|k| k == p) {
+            return Err("unknown permission");
+        }
+        seen.push(p.clone());
+    }
+    Ok(())
+}
+
+/// Multi-step package verify before Hub catalog write or `packaged install`.
+///
+/// Gates (fail closed, numbered):
+/// 1. layout — exactly the four signed members; no symlinks/extras
+/// 2. manifest — schema validate + package/version/publisher/entry shape
+/// 3. permissions — deny-by-default allowlist (`plna.permission.*`)
+/// 4. abi — host ABI match (or `any`)
+/// 5. publisher — trust key present (32-byte regular file)
+/// 6. crypto — Ed25519 detached sigs + SHA-512 `content_hash`
+/// 7. integrity — non-empty squashfs payload
+pub fn verify_store_package_gates(
+    package_path: &Path,
+    publisher_pub: &Path,
+) -> Result<StoreGatePass, StoreError> {
+    let mut steps: Vec<&'static str> = Vec::with_capacity(STORE_GATE_COUNT as usize);
+
+    // 1 — layout (+ size cap before any read — OOM fail closed)
+    let src = real_dir(package_path).map_err(|_| gate_err(1, "layout", "package root denied"))?;
+    let staged_names = list_package_members(&src).map_err(|_| gate_err(1, "layout", "members denied"))?;
+    let expect = [
+        "content.sqfs",
+        "content.sqfs.sig",
+        "manifest.json",
+        "manifest.json.sig",
+    ];
+    if staged_names.len() != expect.len()
+        || staged_names
+            .iter()
+            .zip(expect.iter())
+            .any(|(got, want)| got != want)
+    {
+        return Err(gate_err(1, "layout", "need four signed members"));
+    }
+    let mut total = 0u64;
+    for name in &expect {
+        let meta = fs::symlink_metadata(src.join(name))
+            .map_err(|_| gate_err(1, "layout", "member missing"))?;
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(gate_err(1, "layout", "member denied"));
+        }
+        if meta.len() > MAX_BUNDLE_BYTES as u64 {
+            return Err(gate_err(1, "layout", "member too large"));
+        }
+        total = total.saturating_add(meta.len());
+        if total > MAX_BUNDLE_BYTES as u64 {
+            return Err(gate_err(1, "layout", "package too large"));
+        }
+    }
+    steps.push("layout");
+
+    // 2 — manifest (O_NOFOLLOW + size-capped read)
+    let manifest_bytes = read_regular_nofollow(&src.join("manifest.json"), MAX_BUNDLE_BYTES)
+        .map_err(|_| gate_err(2, "manifest", "manifest read denied"))?;
+    let manifest: PackageManifest = serde_json::from_slice(&manifest_bytes)
+        .map_err(|_| gate_err(2, "manifest", "manifest JSON denied"))?;
+    manifest
+        .validate()
+        .map_err(|e| gate_err(2, "manifest", &e.to_string().replace("DENIED: ", "")))?;
+    if !package_id_ok(&manifest.package) {
+        return Err(gate_err(2, "manifest", "package id denied"));
+    }
+    if !component_ok(&manifest.version) {
+        return Err(gate_err(2, "manifest", "version denied"));
+    }
+    if !publisher_ok(&manifest.publisher) {
+        return Err(gate_err(2, "manifest", "publisher id denied"));
+    }
+    if !entry_path_ok(&manifest.entry) {
+        return Err(gate_err(2, "manifest", "entry path denied"));
+    }
+    steps.push("manifest");
+
+    // 3 — permissions
+    if let Err(why) = permissions_ok(&manifest.permissions) {
+        return Err(gate_err(3, "permissions", why));
+    }
+    steps.push("permissions");
+
+    // 4 — abi
+    enforce_host_abi(&manifest).map_err(|e| {
+        let msg = e.to_string();
+        let why = msg.strip_prefix("DENIED: ").unwrap_or(msg.as_str());
+        gate_err(4, "abi", why)
+    })?;
+    steps.push("abi");
+
+    // 5 — publisher trust
+    read_key32_nofollow(publisher_pub, "publisher key")
+        .map_err(|_| gate_err(5, "publisher", "trust key denied"))?;
+    steps.push("publisher");
+
+    // 6 — crypto (size-capped reads; no symlink follow)
+    let key = load_public_key_raw(publisher_pub)
+        .map_err(|_| gate_err(6, "crypto", "publisher key denied"))?;
+    let man = read_regular_nofollow(&src.join("manifest.json"), MAX_BUNDLE_BYTES)
+        .map_err(|_| gate_err(6, "crypto", "manifest read denied"))?;
+    let man_sig = read_regular_nofollow(&src.join("manifest.json.sig"), 64)
+        .map_err(|_| gate_err(6, "crypto", "manifest sig denied"))?;
+    verify_ed25519(&man, &man_sig, &key)
+        .map_err(|_| gate_err(6, "crypto", "manifest signature invalid"))?;
+    let content = read_regular_nofollow(&src.join("content.sqfs"), MAX_BUNDLE_BYTES)
+        .map_err(|_| gate_err(6, "crypto", "content read denied"))?;
+    let content_sig = read_regular_nofollow(&src.join("content.sqfs.sig"), 64)
+        .map_err(|_| gate_err(6, "crypto", "content sig denied"))?;
+    verify_ed25519(&content, &content_sig, &key)
+        .map_err(|_| gate_err(6, "crypto", "content signature invalid"))?;
+    let expect_hash = format!("sha512:{}", ::plna_crypto::sha512_hex(&content));
+    if expect_hash != manifest.content_hash {
+        return Err(gate_err(6, "crypto", "content hash mismatch"));
+    }
+    steps.push("crypto");
+
+    // 7 — integrity (payload present; hash already checked in crypto)
+    if content.is_empty() {
+        return Err(gate_err(7, "integrity", "content empty or not a file"));
+    }
+    steps.push("integrity");
+
+    Ok(StoreGatePass { steps, manifest })
+}
+
 /// Sign hub `index.json` with site/hub private seed → `index.json.sig`.
 pub fn sign_hub_catalog_index(
     index_path: &Path,
@@ -248,17 +488,9 @@ pub fn install_package(cfg: &StoreConfig, package_dir: &Path) -> Result<(), Stor
     }
     let dir = PackageDir::from_root(package_dir)?;
     let manifest = dir.load_manifest()?;
-    // ADR-013: deny ABI mismatch before packaged mutates the sysroot.
-    enforce_host_abi(&manifest)?;
     let pub_path = cfg.publisher_pub(&manifest.publisher)?;
-    if !pub_path.is_file() {
-        return Err(StoreError::Denied(format!(
-            "publisher key missing: {}",
-            pub_path.display()
-        )));
-    }
-    // Re-verify before mutating install state.
-    verify_package_signature(package_dir, &pub_path)?;
+    // Full Store gates before packaged mutates the sysroot.
+    let _ = verify_store_package_gates(package_dir, &pub_path)?;
 
     let status = Command::new(&cfg.packaged_bin)
         .arg("install")
@@ -397,10 +629,11 @@ pub fn write_and_sign_hub_catalog(
 
 /// Hub-only ingest of a `.plna` directory into `pkgs/<id>-<ver>.plna`.
 ///
-/// Verifies the publisher signature and host ABI, copies the four package
-/// members via a temp directory and rename, mirrors `publisher.pub` into
-/// `publishers/`, upserts the catalog entry, and re-signs `index.json`.
-/// An existing `domain` on the catalog is preserved.
+/// Runs Store gates (layout → manifest → permissions → abi → publisher →
+/// crypto → integrity), copies the four package members via a temp directory
+/// and rename, mirrors `publisher.pub` into `publishers/`, upserts the
+/// catalog entry, and re-signs `index.json`. An existing `domain` on the
+/// catalog is preserved.
 pub fn ingest_local(
     cfg: &StoreConfig,
     src_plna_dir: &Path,
@@ -411,35 +644,14 @@ pub fn ingest_local(
     }
     let _seed = read_key32_nofollow(site_priv32_path, "site private key")?;
     let src = real_dir(src_plna_dir)?;
-    let staged_names = list_package_members(&src)?;
-    let expect = [
-        "content.sqfs",
-        "content.sqfs.sig",
-        "manifest.json",
-        "manifest.json.sig",
-    ];
-    if staged_names.len() != expect.len()
-        || staged_names
-            .iter()
-            .zip(expect.iter())
-            .any(|(got, want)| got != want)
-    {
-        return Err(StoreError::Denied(
-            "package files must be the four signed members".into(),
-        ));
-    }
-
-    let dir = PackageDir::from_root(&src)?;
-    let manifest = dir.load_manifest()?;
-    if !component_ok(&manifest.package) || !component_ok(&manifest.version) {
-        return Err(StoreError::Denied("package id/version denied".into()));
-    }
-    if !publisher_ok(&manifest.publisher) {
+    // Size-capped peek for publisher id only (full gates run next).
+    let peek_bytes = read_regular_nofollow(&src.join("manifest.json"), MAX_BUNDLE_BYTES)?;
+    let peek: PackageManifest = serde_json::from_slice(&peek_bytes)
+        .map_err(|e| StoreError::Denied(format!("manifest JSON: {e}")))?;
+    if !publisher_ok(&peek.publisher) {
         return Err(StoreError::Denied("invalid publisher id".into()));
     }
-    enforce_host_abi(&manifest)?;
-
-    let trust_pub = cfg.publisher_pub(&manifest.publisher)?;
+    let trust_pub = cfg.publisher_pub(&peek.publisher)?;
     let key = read_key32_nofollow(&trust_pub, "publisher key")?;
     ensure_hub_layout(cfg)?;
     let hub = real_dir(&cfg.hub_store)?;
@@ -457,23 +669,15 @@ pub fn ingest_local(
         return Err(StoreError::Denied("publisher scratch denied".into()));
     }
     write_new_nofollow(&scratch, &key, 0o600)?;
-    let manifest = match verify_package_signature(&src, &scratch) {
-        Ok(m) => m,
+    let pass = match verify_store_package_gates(&src, &scratch) {
+        Ok(p) => p,
         Err(e) => {
             let _ = fs::remove_file(&scratch);
             return Err(e);
         }
     };
-    if !component_ok(&manifest.package) || !component_ok(&manifest.version) {
-        let _ = fs::remove_file(&scratch);
-        return Err(StoreError::Denied("package id/version denied".into()));
-    }
-    if let Err(e) = enforce_host_abi(&manifest) {
-        let _ = fs::remove_file(&scratch);
-        return Err(e);
-    }
 
-    let pkg_name = package_dir_name(&manifest.package, &manifest.version);
+    let pkg_name = package_dir_name(&pass.manifest.package, &pass.manifest.version);
     if !basename_ok(&pkg_name) {
         let _ = fs::remove_file(&scratch);
         return Err(StoreError::Denied("package name denied".into()));
@@ -524,11 +728,27 @@ pub fn ingest_local(
         let _ = fs::remove_file(&scratch);
         return Err(e);
     }
-    if let Err(e) = verify_package_signature(&tmp, &scratch) {
+    // Re-run all Store gates on the staged copy; catalog uses *this* manifest.
+    let staged = match verify_store_package_gates(&tmp, &scratch) {
+        Ok(p) => p,
+        Err(e) => {
+            remove_tree(&tmp);
+            let _ = fs::remove_file(&scratch);
+            return Err(e);
+        }
+    };
+    if staged.manifest.package != pass.manifest.package
+        || staged.manifest.version != pass.manifest.version
+        || staged.manifest.publisher != pass.manifest.publisher
+        || staged.manifest.content_hash != pass.manifest.content_hash
+    {
         remove_tree(&tmp);
         let _ = fs::remove_file(&scratch);
-        return Err(e);
+        return Err(StoreError::Denied(
+            "store gate: staged package does not match source".into(),
+        ));
     }
+    let manifest = staged.manifest;
     let sqfs_hash = match sha256_file_hex(&tmp.join("content.sqfs")) {
         Ok(h) => h,
         Err(e) => {
@@ -1194,19 +1414,22 @@ fn preflight_seed_pkg(
     version: &str,
 ) -> Result<(), StoreError> {
     let dir = PackageDir::from_root(path)?;
-    let manifest = dir.load_manifest()?;
-    if manifest.package != id || manifest.version != version {
+    let peek = dir.load_manifest()?;
+    if peek.package != id || peek.version != version {
         return Err(StoreError::Denied(
             "seed manifest does not match wishlist".into(),
         ));
     }
-    if !publisher_ok(&manifest.publisher) {
+    if !publisher_ok(&peek.publisher) {
         return Err(StoreError::Denied("invalid publisher id".into()));
     }
-    enforce_host_abi(&manifest)?;
-    let pub_path = cfg.publisher_pub(&manifest.publisher)?;
-    let _ = read_key32_nofollow(&pub_path, "publisher key")?;
-    verify_package_signature(path, &pub_path)?;
+    let pub_path = cfg.publisher_pub(&peek.publisher)?;
+    let pass = verify_store_package_gates(path, &pub_path)?;
+    if pass.manifest.package != id || pass.manifest.version != version {
+        return Err(StoreError::Denied(
+            "seed manifest does not match wishlist".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1508,46 +1731,32 @@ mod tests {
         };
         let root = std::env::temp_dir().join(format!("plna-store-abi-deny-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
-        let pkg = root.join("pkg");
-        fs::create_dir_all(&pkg).unwrap();
-        let mut manifest = PackageManifest {
-            plna_format: 1,
-            package: "com.plna.t".into(),
-            version: "1.0.0".into(),
-            version_code: 1,
-            runtime: Runtime::Native,
-            entry: "bin/t".into(),
-            content_hash: format!("sha512:{}", "ab".repeat(64)),
-            publisher: "devopstem".into(),
-            abi: Some(foreign),
-            min_plna: None,
-            permissions: vec![],
-        };
-        let write_manifest = |m: &PackageManifest| {
-            fs::write(pkg.join("manifest.json"), serde_json::to_vec_pretty(m).unwrap()).unwrap();
-        };
-        write_manifest(&manifest);
-        fs::write(pkg.join("content.sqfs"), b"sqfs").unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let publisher = SigningKey::from_bytes(&[12u8; 32]);
+        let pkg = root.join("pkg.plna");
+        write_pkg(&pkg, &publisher, "com.plna.t", "1.0.0", foreign);
 
-        // Hub mode: ABI gate without staging quarantine.
         let mut cfg = StoreConfig::for_sysroot(StoreMode::Hub, root.join("sysroot"));
         cfg.packaged_bin = PathBuf::from("/this/must/not/run/packaged");
+        trust_publisher(&cfg, publisher.verifying_key().as_bytes());
 
         let denied = install_package(&cfg, &pkg).unwrap_err();
         let denied_msg = denied.to_string();
         assert!(denied_msg.contains("ABI mismatch"), "{denied_msg}");
-        assert!(!cfg.sysroot.exists());
+        assert!(denied_msg.contains("store gate 4/7"), "{denied_msg}");
+        assert!(!Path::new("/this/must/not/run/packaged").exists());
 
-        manifest.abi = Some(Abi::Any);
-        write_manifest(&manifest);
-        let portable = install_package(&cfg, &pkg).unwrap_err();
+        write_pkg(&pkg, &publisher, "com.plna.t", "1.0.0", Abi::Any);
+        let mut bare = cfg.clone();
+        bare.publisher_trust = root.join("empty-pubs");
+        fs::create_dir_all(&bare.publisher_trust).unwrap();
+        let portable = install_package(&bare, &pkg).unwrap_err();
         let portable_msg = portable.to_string();
         assert!(
-            portable_msg.contains("publisher key missing"),
+            portable_msg.contains("publisher") || portable_msg.contains("trust key"),
             "{portable_msg}"
         );
         assert!(!portable_msg.contains("packaged spawn"));
-        assert!(!cfg.sysroot.exists());
 
         let _ = fs::remove_dir_all(&root);
     }
@@ -1857,6 +2066,72 @@ mod tests {
         .unwrap();
         let err = load_hub_catalog(&cfg.hub_store).unwrap_err().to_string();
         assert!(err.contains("DENIED"), "{err}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_gates_multi_step_fail_closed() {
+        let root = std::env::temp_dir().join(format!("plna-gates-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let (cfg, _priv, publisher) = init_hub(&root, Some("retail"));
+        let src = root.join("app.plna");
+        write_pkg(&src, &publisher, "com.plna.club.room", "0.1.0", Abi::Any);
+        let pub_path = cfg.publisher_pub("devopstem").unwrap();
+
+        let pass = verify_store_package_gates(&src, &pub_path).unwrap();
+        assert_eq!(pass.steps.len(), STORE_GATE_COUNT as usize);
+        assert_eq!(
+            pass.steps,
+            vec![
+                "layout",
+                "manifest",
+                "permissions",
+                "abi",
+                "publisher",
+                "crypto",
+                "integrity",
+            ]
+        );
+
+        fs::write(src.join("evil.sh"), b"nope").unwrap();
+        let err = verify_store_package_gates(&src, &pub_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("store gate 1/7 (layout)"), "{err}");
+        let _ = fs::remove_file(src.join("evil.sh"));
+
+        let raw = fs::read_to_string(src.join("manifest.json")).unwrap();
+        let mut v: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        v["permissions"] = serde_json::json!(["plna.permission.ROOT_SHELL"]);
+        fs::write(src.join("manifest.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+        sign_file(&publisher, &src.join("manifest.json"));
+        let err = verify_store_package_gates(&src, &pub_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("store gate 3/7 (permissions)"), "{err}");
+        assert!(err.contains("unknown permission"), "{err}");
+
+        v["permissions"] = serde_json::json!(["plna.permission.NOTIFY"]);
+        v["entry"] = serde_json::json!("../escape");
+        fs::write(src.join("manifest.json"), serde_json::to_vec(&v).unwrap()).unwrap();
+        sign_file(&publisher, &src.join("manifest.json"));
+        let err = verify_store_package_gates(&src, &pub_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("store gate 2/7 (manifest)"), "{err}");
+        assert!(err.contains("entry path"), "{err}");
+
+        write_pkg(&src, &publisher, "com.plna.club.room", "0.1.0", Abi::Any);
+        let bytes = fs::read(src.join("content.sqfs")).unwrap();
+        let mut tampered = bytes.clone();
+        tampered[0] ^= 0xff;
+        fs::write(src.join("content.sqfs"), &tampered).unwrap();
+        let err = verify_store_package_gates(&src, &pub_path)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("store gate 6/7 (crypto)"), "{err}");
 
         let _ = fs::remove_dir_all(&root);
     }

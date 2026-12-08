@@ -7,7 +7,7 @@ Agent / AI-assisted changes must pass the same (or stricter) gate as human commi
 
 | Workflow | What it enforces |
 |----------|------------------|
-| `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, `scripts/ci_static_gates.sh`, SonarCloud Quality Gate (`qualitygate.wait=true`) |
+| `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, Rust Store (`scripts/ci_rust_store.sh` / `plna-stored`), `scripts/ci_static_gates.sh`, SonarCloud Quality Gate (`qualitygate.wait=true`) |
 | `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` **+** `security-extended` on every PR/push + weekly cron. Job success = analysis finished; **findings do not fail the workflow** — enforce via GitHub code-scanning / branch protection |
 | `.github/dependabot.yml` | Weekly GitHub Actions dependency bumps |
 

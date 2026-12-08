@@ -44,18 +44,19 @@ Full rules: [`.cursor/rules/plna-zero-trust-ci.mdc`](.cursor/rules/plna-zero-tru
 Documented so operators are not misled:
 
 - Hub Store TLS defaults to **loopback**; LAN bind is opt-in (`--listen-addr`).
-- `wifi_connect_trusted` / preferred SSID select is a **stub** until `wpa_supplicant` is driven; scan via `netd` can be live (`nmcli`).
+- `wifi_connect_trusted` is mediated via `netd` → `nmcli` (fork/exec, trusted SSID allowlist; **PSK only from profile**, never from caller body; list IPC redacts `psk`). Without NetworkManager: **DENIED** unless `PLNA_DEMO=1` (stub-demo). Scan remains `nmcli` list.
 - `powerd` methods: `status` / `battery` / `set_saver` / `hints` only — **no reboot/shutdown API**.
 - `updated` / `mkimage` factory+OTA paths are **host stubs** until a BSP exists.
 - TPM path may report a software seal stub — not a hardware quote.
 - Hub Home **Devices** is a mint list, not a live fleet / terminal inventory.
 - CodeQL workflow success means analysis **ran**; severity gating is via GitHub code-scanning / branch protection (see CI docs).
 - Hub mint of enroll profiles from the sandboxed Store app still needs a shell-mediated path for `site-hub.seed` (Landlock does not grant broker/key trees to apps).
+- Hardware **min / recommended** figures are product targets — see [docs/SYSTEM-REQUIREMENTS.md](docs/SYSTEM-REQUIREMENTS.md); do not claim a shipping ROM until BSP flash is real.
 
 ## Security-related tests / CI
 
 - Unit tests under `tests/` keep asserts live even for `RelWithDebInfo` (`-UNDEBUG` in `tests/CMakeLists.txt`).
-- `scripts/ci_static_gates.sh` + SonarCloud Quality Gate (`sonar.qualitygate.wait=true`) + gitleaks are part of the TCB review surface.
+- `scripts/ci_static_gates.sh` + Rust Store (`scripts/ci_rust_store.sh`) + SonarCloud Quality Gate (`sonar.qualitygate.wait=true`) + gitleaks are part of the TCB review surface.
 
 ## Attribution
 

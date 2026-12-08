@@ -732,7 +732,14 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         ui->wifi_index = idx;
         ui->wifi_ssid = ui->wifi_scan[static_cast<size_t>(idx)].ssid;
         std::string err;
-        PersistPreferredWifi(root, ui->wifi_ssid, &err);
+        if (!PersistPreferredWifi(root, ui->wifi_ssid, &err)) {
+          ui->status = err.empty() ? "DENIED: wifi profile" : err;
+          return true;
+        }
+        if (!ConnectWifiViaNetd(root, ui->wifi_ssid, &err)) {
+          ui->status = err.empty() ? "DENIED: wifi connect" : err;
+          return true;
+        }
         ui->step = HubOobeStep::Sphere;
         SyncStatus(ui);
         return true;

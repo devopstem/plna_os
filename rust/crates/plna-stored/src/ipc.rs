@@ -9,10 +9,10 @@ use crate::peer::accept_broker_peer;
 use plna_net::{
     ipc_secret_or_default, read_frame, verify_backend_gateway, write_frame, MAX_FRAME,
 };
-use plna_pkg::package_dir_name;
+use plna_pkg::{package_dir_name, PackageDir};
 use plna_store_core::{
     fetch_from_hub, hub_local_package, ingest_local, install_package, load_hub_catalog,
-    verify_hub_catalog_index, StoreConfig, StoreError, StoreMode,
+    verify_hub_catalog_index, verify_store_package_gates, StoreConfig, StoreError, StoreMode,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -180,6 +180,7 @@ fn handle(cfg: &StoreConfig, method: &str, body: &Value) -> Result<Value, String
     match (cfg.mode, method) {
         (_, "status") => status(cfg),
         (_, "catalog_list") => catalog_list(cfg),
+        (_, "verify_local") => verify_local_method(cfg, body),
         (StoreMode::Hub, "ingest_local" | "publish") => ingest_method(cfg, body),
         (StoreMode::Hub, "install") => install_hub(cfg, body),
         (StoreMode::Terminal, "fetch_hub") => fetch_hub(cfg, body),
@@ -297,6 +298,68 @@ fn verify_terminal_sig(cfg: &StoreConfig) -> Result<(), String> {
         }
     }
     Err("DENIED: site catalog key missing".into())
+}
+
+fn verify_local_method(cfg: &StoreConfig, body: &Value) -> Result<Value, String> {
+    let path = body
+        .get("path")
+        .and_then(|x| x.as_str())
+        .ok_or("DENIED: verify path")?;
+    let src = absolute_plna_dir(path)?;
+    // Jail: hub pkgs, seed tree, or Terminal staging only (no arbitrary /tmp).
+    if !verify_path_allowed(cfg, &src) {
+        return Err("DENIED: verify path".into());
+    }
+    let pass = verify_jailed_package(cfg, &src)?;
+    Ok(json!({
+        "ok": true,
+        "gates": pass.steps,
+        "gate_count": pass.steps.len(),
+        "package": pass.manifest.package,
+        "version": pass.manifest.version,
+        "publisher": pass.manifest.publisher,
+        "abi": pass.manifest.abi,
+    }))
+}
+
+fn verify_path_allowed(cfg: &StoreConfig, src: &Path) -> bool {
+    let roots = [
+        cfg.hub_store.join("pkgs"),
+        cfg.sysroot.join("plna").join("seed-packages"),
+        cfg.staging_dir(),
+    ];
+    for root in &roots {
+        let Ok(meta) = fs::symlink_metadata(root) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            continue;
+        }
+        let Ok(canon_root) = fs::canonicalize(root) else {
+            continue;
+        };
+        if src.starts_with(&canon_root) {
+            return true;
+        }
+    }
+    false
+}
+
+fn verify_jailed_package(
+    cfg: &StoreConfig,
+    src: &Path,
+) -> Result<plna_store_core::StoreGatePass, String> {
+    // Peek publisher with PackageDir only after jail; gates enforce size + nofollow.
+    let dir = PackageDir::from_root(src).map_err(|e| as_denied(e.to_string()))?;
+    // Cap peek: reject oversized manifest before load_manifest.
+    let meta = fs::symlink_metadata(&dir.manifest_path)
+        .map_err(|_| "DENIED: verify path".to_string())?;
+    if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 512 * 1024 {
+        return Err("DENIED: verify path".into());
+    }
+    let peek = dir.load_manifest().map_err(|e| as_denied(e.to_string()))?;
+    let pub_path = cfg.publisher_pub(&peek.publisher).map_err(store_err)?;
+    verify_store_package_gates(src, &pub_path).map_err(store_err)
 }
 
 fn ingest_method(cfg: &StoreConfig, body: &Value) -> Result<Value, String> {

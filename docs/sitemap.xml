@@ -6,6 +6,11 @@
     <priority>1.0</priority>
   </url>
   <url>
+    <loc>https://devopstem.github.io/plna_os/#requirements</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.85</priority>
+  </url>
+  <url>
     <loc>https://github.com/devopstem/plna_os</loc>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>

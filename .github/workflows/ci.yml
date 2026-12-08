@@ -70,6 +70,24 @@ jobs:
         # compile out <cassert> security suites (crypto/IPC/SQL/PIN/…).
         run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
 
+      - name: Rust toolchain (Store / plna-stored)
+        uses: dtolnay/rust-toolchain@1.88.0
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: ${{ runner.os }}-cargo-store-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-store-
+
+      - name: Rust Store workspace tests
+        # ADR-013: Hub/Terminal Store is TCB; must run in GA CI, not only locally.
+        run: bash scripts/ci_rust_store.sh
+
       - name: Zero Trust static gates
         run: bash scripts/ci_static_gates.sh
 
