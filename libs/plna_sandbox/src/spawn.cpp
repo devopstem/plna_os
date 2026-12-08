@@ -44,6 +44,13 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
            path.rfind(prefix, 0) == 0;
   };
   const fs::path broker_ipc = root_abs / "run" / "plna-ipc";
+  // ADR-009 platform cells — never grant via package filesystem_rules.
+  const fs::path banned[] = {
+      root_abs / "run" / "plna-ipc",
+      root_abs / "data" / "system",
+      root_abs / "data" / "hub" / "keys",
+      root_abs / "data" / "hub-store",
+  };
   for (const auto& r : req.manifest.filesystem_rules) {
     if (r.access == "none") continue;
     std::string path = r.path;
@@ -70,12 +77,22 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
                 << "\n";
       continue;
     }
-    // Absolute ban: apps never get broker sock tree (run/plna-ipc).
-    if (under_prefix(can_s, broker_ipc.string())) {
+    bool denied = false;
+    for (const auto& ban : banned) {
+      if (under_prefix(can_s, ban.string())) {
+        std::cerr << "plna-spawn: DENIED filesystem_rules under platform cell "
+                  << ban.filename().string() << ": " << can_s << "\n";
+        denied = true;
+        break;
+      }
+    }
+    // Also catch run/plna-ipc via broker_ipc (same as banned[0]; keep message).
+    if (!denied && under_prefix(can_s, broker_ipc.string())) {
       std::cerr << "plna-spawn: DENIED filesystem_rules under run/plna-ipc: "
                 << can_s << "\n";
-      continue;
+      denied = true;
     }
+    if (denied) continue;
     rules.push_back({can_s, r.access});
   }
   return rules;

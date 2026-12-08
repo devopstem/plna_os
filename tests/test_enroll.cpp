@@ -61,12 +61,16 @@ int main() {
                 .ok);
     assert(!plna::catalog::EnforceEnrollScope(bind, "", 2'000'000'001, &eff).ok);
 
-    assert(plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);  // empty caps
+    assert(!plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);  // empty caps
     bind.caps = {"iot.room.vip-12"};
     assert(plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);
     assert(!plna::catalog::EnforceEnrollIotCap(bind, "other").ok);
     bind.caps = {"net.wifi"};
     assert(!plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);
+    bind.present = false;
+    bind.caps = {"iot.room.vip-12"};
+    assert(!plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);  // !enroll
+    bind.present = true;
 
     bind.caps.clear();
     assert(!plna::catalog::EnforceEnrollSessionCap(bind, "vip-12").ok);  // empty

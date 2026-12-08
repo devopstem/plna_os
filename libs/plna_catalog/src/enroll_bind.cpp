@@ -85,9 +85,15 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
 
 EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
                                     std::string_view scope) {
+  // Same bar as session: no enroll / empty caps → DENIED (door/relay must not
+  // fail-open on blank or legacy mint without iot.* caps).
   EnrollValidation v;
-  if (!bind.present || bind.caps.empty()) {
-    v.ok = true;
+  if (!bind.present) {
+    v.error = "DENIED: enroll required for iot";
+    return v;
+  }
+  if (bind.caps.empty()) {
+    v.error = "DENIED: missing iot cap for scope";
     return v;
   }
   const std::string need_room = "iot.room." + std::string(scope);

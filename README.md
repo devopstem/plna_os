@@ -74,7 +74,7 @@ IPC: capability tokens (HMAC-SHA-512+), audience checks, Landlock, **fail closed
 ## v0.19.1 highlights
 
 - **Broker plane harden** — `AcceptBrokerPeer` on C++ brokers; scaffold IPC secret `plna-dev-secret` **DENIED** unless `PLNA_DEMO=1` or `PLNA_IPC_SECRET` (ipcd + brokers + `plna-stored`)
-- **Landlock** — reject `filesystem_rules` under `run/plna-ipc`; `--no-landlock` / no-Landlock kernel requires `PLNA_DEMO=1`
+- **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); `--no-landlock` / no-Landlock kernel requires `PLNA_DEMO=1`
 - **CI honesty** — `tests/` force `-UNDEBUG` under `RelWithDebInfo` so crypto/IPC/SQL/PIN asserts actually run
 - **Hub Settings / Home** — F2 Danger Zone: factory reset wipes enroll mints and returns to Hub OOBE; no fake reboot/shutdown buttons; power UI hides stub battery `%`
 - **Docs** — README / `rust/README` / `SECURITY.md` aligned with scaffold reality (loopback Store, Wi‑Fi stub, stub images)

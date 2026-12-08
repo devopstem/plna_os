@@ -1,5 +1,6 @@
 #include "hub_home_wl.hpp"
 
+#include "hub_claim.hpp"
 #include "hub_oobe_wl.hpp"
 #include "scancode_text.hpp"
 
@@ -413,12 +414,17 @@ void HubHomeUiInit(HubHomeUi* ui, const std::string& root) {
   *ui = HubHomeUi{};
   ui->active = true;
   ui->active_app_title = "PLNA OS";
-  // Fail closed: Owner PIN configured → start locked (Store/Launchpad gated).
-  if (plna::harden::OwnerPinConfigured(root)) {
+  // Fail closed: claimed Hub always starts locked. Missing owner_pin.json after
+  // claim must not leave Store/Launchpad/Devices open (PIN wipe ≠ unlock).
+  const bool claimed_hub = IsHubPcBoard(root) && !NeedsHubClaim(root);
+  if (claimed_hub || plna::harden::OwnerPinConfigured(root)) {
     ui->locked = true;
     ui->panel = HubHomePanel::Lock;
   }
   HubHomeUiRefresh(ui, root);
+  if (claimed_hub && !plna::harden::OwnerPinConfigured(root)) {
+    ui->status = "DENIED: owner PIN missing — recovery or factory reset";
+  }
 }
 
 bool HubHomeUiTick(HubHomeUi* ui) {

@@ -34,8 +34,8 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
                                     std::int64_t now_unix,
                                     std::string* effective_scope);
 
-// When caps[] non-empty: require iot.room.<scope> or iot.<scope>.
-// Empty caps + enrolled: scope bind only (legacy mint).
+// Fail closed: enroll must be present and caps must include
+// iot.room.<scope> or iot.<scope>. Empty caps / !present → DENIED.
 EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
                                     std::string_view scope);
 
