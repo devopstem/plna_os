@@ -35,6 +35,10 @@ using json = nlohmann::json;
 namespace plna::shell {
 namespace {
 
+// Defined later — PersistPreferredWifi / ClearPreferredWifi use the jailed writer.
+bool WriteTextNoFollow(const fs::path& path, std::string_view jail,
+                       const std::string& text, std::string* error);
+
 int RunCmd(std::vector<std::string> argv) {
   if (argv.empty()) return 127;
   const pid_t pid = ::fork();
@@ -197,15 +201,38 @@ std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
 bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
                           std::string* error) {
   if (ssid.empty() || ssid.size() > 32 ||
-      ssid.find('\n') != std::string::npos) {
+      ssid.find('\n') != std::string::npos ||
+      ssid.find('/') != std::string::npos ||
+      ssid.find('\\') != std::string::npos ||
+      ssid.find("..") != std::string::npos) {
     if (error) *error = "DENIED: invalid ssid";
     return false;
   }
-  const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
+  for (unsigned char ch : ssid) {
+    if (ch < 32 || ch > 126) {
+      if (error) *error = "DENIED: invalid ssid";
+      return false;
+    }
+  }
+  fs::path cell;
+  fs::path profiles;
+  if (!JoinUnderSysroot(root, fs::path("data") / "system", &cell) ||
+      !JoinUnderSysroot(root, fs::path("data") / "system" / "wifi_profiles.json",
+                        &profiles)) {
+    if (error) *error = "DENIED: wifi_profiles path";
+    return false;
+  }
+  std::error_code ec;
+  fs::create_directories(cell, ec);
+  if (ec || !PathUnderSysroot(root, cell)) {
+    if (error) *error = "DENIED: wifi_profiles path";
+    return false;
+  }
+
   json j = json::object();
-  if (fs::exists(p)) {
+  if (fs::is_regular_file(profiles, ec) && !fs::is_symlink(profiles, ec)) {
     try {
-      std::ifstream in(p);
+      std::ifstream in(profiles);
       j = json::parse(in);
     } catch (...) {
       j = json::object();
@@ -233,32 +260,16 @@ bool PersistPreferredWifi(const std::string& root, const std::string& ssid,
   if (!j.contains("link") || j.value("link", "") == "selected-pending") {
     j["link"] = "offline";
   }
-  std::error_code ec;
-  fs::create_directories(p.parent_path(), ec);
-  if (fs::is_symlink(p, ec)) fs::remove(p, ec);
-  else if (fs::exists(p)) fs::remove(p, ec);
-  const std::string text = j.dump(2) + "\n";
-  const int fd =
-      ::open(p.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-             0600);
-  if (fd < 0) {
-    if (error) *error = "DENIED: cannot write wifi_profiles";
-    return false;
-  }
-  const ssize_t n = ::write(fd, text.data(), text.size());
-  ::close(fd);
-  if (n != static_cast<ssize_t>(text.size())) {
-    fs::remove(p, ec);
-    if (error) *error = "DENIED: cannot write wifi_profiles";
-    return false;
-  }
-  return true;
+  // Jailed writer (S2083): path built only via JoinUnderSysroot.
+  return WriteTextNoFollow(profiles, root, j.dump(2) + "\n", error);
 }
 
 bool ClearPreferredWifi(const std::string& root, std::string* error) {
   // Prefer mediated netd wifi_forget so in-memory status matches the file.
-  const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
-  if (fs::exists(sock)) {
+  fs::path sock;
+  if (JoinUnderSysroot(root, fs::path("run") / "plna-ipc" / "netd.sock",
+                       &sock) &&
+      fs::exists(sock)) {
     const int fd = plna::ipc::ConnectUnix(sock.string());
     if (fd >= 0) {
       plna::ipc::BackendRequest req;
@@ -286,12 +297,21 @@ bool ClearPreferredWifi(const std::string& root, std::string* error) {
       plna::ipc::CloseFd(fd);
     }
   }
-  // netd offline — clear file only (fail closed on write).
-  const fs::path p = fs::path(root) / "data" / "system" / "wifi_profiles.json";
+  // netd offline — clear file only (fail closed on write via jail).
+  fs::path cell;
+  fs::path profiles;
+  if (!JoinUnderSysroot(root, fs::path("data") / "system", &cell) ||
+      !JoinUnderSysroot(root, fs::path("data") / "system" / "wifi_profiles.json",
+                        &profiles)) {
+    if (error) *error = "DENIED: wifi_profiles path";
+    return false;
+  }
+  std::error_code ec;
+  fs::create_directories(cell, ec);
   json j = json::object();
-  if (fs::exists(p)) {
+  if (fs::is_regular_file(profiles, ec) && !fs::is_symlink(profiles, ec)) {
     try {
-      std::ifstream in(p);
+      std::ifstream in(profiles);
       j = json::parse(in);
     } catch (...) {
       j = json::object();
@@ -303,15 +323,7 @@ bool ClearPreferredWifi(const std::string& root, std::string* error) {
   j["preferred_ssid"] = "";
   j["active_ssid"] = "";
   j["link"] = "offline";
-  std::error_code ec;
-  fs::create_directories(p.parent_path(), ec);
-  std::ofstream o(p);
-  if (!o) {
-    if (error) *error = "DENIED: cannot write wifi_profiles";
-    return false;
-  }
-  o << j.dump(2) << "\n";
-  return true;
+  return WriteTextNoFollow(profiles, root, j.dump(2) + "\n", error);
 }
 
 bool ConnectWifiViaNetd(const std::string& root, const std::string& ssid,
