@@ -10,6 +10,7 @@ struct wl_display;
 namespace plna::shell {
 
 struct NestedSurfaceView {
+  uintptr_t id = 0;  // stable Surface* key for chrome actions
   int x = 80;
   int y = 120;
   int width = 0;
@@ -19,6 +20,8 @@ struct NestedSurfaceView {
   std::vector<uint8_t> pixels;
   std::string title;
   bool has_content = false;
+  bool minimized = false;
+  bool maximized = false;
 };
 
 class NestedCompositor {
@@ -41,6 +44,12 @@ class NestedCompositor {
 
   // Snapshot of app surfaces for host compositor paint.
   std::vector<NestedSurfaceView> SnapshotViews() const;
+
+  // Window chrome actions (fail closed if id unknown).
+  bool MinimizeView(uintptr_t id);
+  bool RestoreView(uintptr_t id);   // unminimize + unmaximize
+  bool ToggleMaximizeView(uintptr_t id, int shell_w, int shell_h);
+  bool CloseView(uintptr_t id);
 
  private:
   struct Impl;

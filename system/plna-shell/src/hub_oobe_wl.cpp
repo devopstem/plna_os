@@ -112,19 +112,19 @@ void SyncStatus(HubOobeUi* ui) {
       ui->status = ru ? "Имя сайта" : "Site name";
       break;
     case HubOobeStep::Password:
-      ui->status = ui->password_first
-                       ? (ru ? "Создайте пароль" : "Create password")
-                       : (ru ? "Подтвердите пароль" : "Confirm password");
+      ui->status = ru ? "Пароль владельца + подтверждение"
+                      : "Owner password + confirmation";
       break;
     case HubOobeStep::Keys:
       ui->status = ru ? "Создание ключей…" : "Creating keys…";
       break;
     case HubOobeStep::Recovery:
-      ui->status = ru ? "Сохраните код восстановления" : "Save recovery code";
+      ui->status = ru ? "Сохраните 5 кусков (3 из 5)"
+                      : "Save 5 shares (3-of-5)";
       break;
     case HubOobeStep::Login:
       ui->status = ui->recovery_entry
-                       ? (ru ? "Восстановление" : "Recovery")
+                       ? (ru ? "Восстановление (3 куска)" : "Recovery (3 shares)")
                        : (ru ? "Вход" : "Sign in");
       break;
     case HubOobeStep::Splash:
@@ -138,11 +138,20 @@ void SyncStatus(HubOobeUi* ui) {
 std::string* ActiveField(HubOobeUi* ui) {
   if (!ui) return nullptr;
   if (ui->step == HubOobeStep::Password) {
-    return ui->password_first ? &ui->password : &ui->password_confirm;
+    return ui->password_focus == 0 ? &ui->password : &ui->password_confirm;
   }
   if (ui->step == HubOobeStep::Login) {
     if (ui->recovery_entry) {
-      if (ui->recovery_phase == 0) return &ui->recovery_input;
+      if (ui->recovery_phase == 0) {
+        if (ui->recovery_share_inputs.size() < 3) {
+          ui->recovery_share_inputs.resize(3);
+        }
+        if (ui->recovery_share_slot < 0 || ui->recovery_share_slot > 2) {
+          ui->recovery_share_slot = 0;
+        }
+        return &ui->recovery_share_inputs[static_cast<size_t>(
+            ui->recovery_share_slot)];
+      }
       if (ui->recovery_phase == 1) return &ui->recovery_new_pin;
       return &ui->recovery_new_confirm;
     }
@@ -200,15 +209,17 @@ bool GoBack(HubOobeUi* ui, const std::string& root) {
       ui->step = HubOobeStep::Role;
       break;
     case HubOobeStep::Password:
-      if (!ui->password_first) {
-        ui->password_first = true;
+      if (ui->password_focus == 1 || !ui->password_confirm.empty()) {
         Scrub(&ui->password_confirm);
+        ui->password_focus = 0;
+        ui->password_first = true;
         ui->osk_shift = false;
         SyncStatus(ui);
         return true;
       }
       Scrub(&ui->password);
       Scrub(&ui->password_confirm);
+      ui->password_focus = 0;
       ui->osk_shift = false;
       ui->step = HubOobeStep::SiteName;
       break;
@@ -233,14 +244,20 @@ bool FinishKeys(HubOobeUi* ui, const std::string& root) {
   in.seed_packages_dir = ui->seed_packages_dir;
   in.packaged_bin = ui->packaged_bin;
   std::string err;
-  std::string recovery;
-  if (!CompleteHubClaim(root, in, &err, &recovery)) {
+  std::vector<std::string> shares;
+  if (!CompleteHubClaim(root, in, &err, &shares)) {
     Scrub(&ui->password);
     Scrub(&ui->password_confirm);
-    Scrub(&recovery);
-    ui->field_error = err;
-    ui->status = err;
+    for (auto& s : shares) Scrub(&s);
+    // Not a typing/mismatch error — claim/setup failed after passwords matched.
+    const bool ru = ui->lang == "ru";
+    ui->field_error =
+        err.empty()
+            ? (ru ? "Ошибка настройки хаба" : "Hub setup failed")
+            : err;
+    ui->status = ui->field_error;
     ui->step = HubOobeStep::Password;
+    ui->password_focus = 0;
     ui->password_first = true;
     ui->login_shake = 1.0;
     return true;
@@ -249,8 +266,11 @@ bool FinishKeys(HubOobeUi* ui, const std::string& root) {
   Scrub(&ui->password_confirm);
   ui->login_password.clear();
   ui->field_error.clear();
-  Scrub(&ui->recovery_secret);
-  ui->recovery_secret = std::move(recovery);
+  for (auto& s : ui->recovery_shares) Scrub(&s);
+  ui->recovery_shares = std::move(shares);
+  ui->recovery_view_index = 0;
+  ui->recovery_seen_mask = 0;
+  if (!ui->recovery_shares.empty()) ui->recovery_seen_mask = 1u;
   ui->step = HubOobeStep::Recovery;
   SyncStatus(ui);
   return true;
@@ -266,7 +286,7 @@ bool AppendKey(std::string* field, HubOobeUi* ui, uint32_t linux_code,
   size_t lim = kHubPasswordMax;
   if (ui && ui->step == HubOobeStep::Login && ui->recovery_entry &&
       ui->recovery_phase == 0) {
-    lim = 40;
+    lim = 72;
   }
   if (!field || field->size() >= lim) return false;
   char ch = 0;
@@ -443,6 +463,13 @@ std::string FormatRecoveryDisplay(std::string_view secret) {
   return out;
 }
 
+std::string FormatEncodedRecoveryShare(std::string_view encoded) {
+  if (encoded.size() < 2) return {};
+  const uint8_t idx = static_cast<uint8_t>(encoded[0] - '0');
+  if (idx < 1 || idx > 5) return FormatRecoveryDisplay(encoded);
+  return plna::harden::FormatRecoveryShareDisplay(idx, encoded.substr(1));
+}
+
 HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
   HubOobeLayout L;
   if (width < 640) width = 960;
@@ -463,28 +490,30 @@ HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
   L.profile_x = L.cx - L.profile_w / 2.0;
 
   if (step == HubOobeStep::Password || step == HubOobeStep::Login) {
-    L.title_y = 168;
-    L.field_y = 198;
+    L.title_y = 156;
+    L.field_y = 178;
+    L.confirm_y = L.field_y + L.field_h + 14;
     L.login_y = L.field_y;
-    L.toggle_y = 250;
+    L.toggle_y = L.confirm_y + L.field_h + 10;
     L.clear_y = L.toggle_y;
-    L.osk_y0 = 298;
+    L.osk_y0 = L.toggle_y + L.toggle_h + 10;
     L.osk_key_w = 34;
-    L.osk_key_h = 30;
+    L.osk_key_h = 28;
     L.osk_gap = 4;
-    L.osk_row_h = 34;
+    L.osk_row_h = 32;
     const double osk_bottom =
         L.osk_y0 + static_cast<double>(kHubOskRowCount) * L.osk_row_h;
-    PlaceNav(&L, osk_bottom + 10);
+    PlaceNav(&L, osk_bottom + 8);
     L.login_btn_y = L.next_y;
     return L;
   }
 
   if (step == HubOobeStep::Recovery) {
-    L.title_y = 160;
-    PlaceNav(&L, 420);
+    L.title_y = 150;
+    PlaceNav(&L, 455);
     L.next_x = L.cx - L.next_w / 2.0;
-    L.back_x = L.next_x;  // unused — no back after claim
+    L.back_x = L.cx - L.next_w - L.back_w / 2.0 - 8;
+    L.back_y = L.next_y;  // Prev share
     return L;
   }
 
@@ -584,15 +613,14 @@ const char* HubOobeTitle(const HubOobeUi& ui) {
     case HubOobeStep::SiteName:
       return ru ? "Имя сайта" : "Site name";
     case HubOobeStep::Password:
-      return ui.password_first ? (ru ? "Создайте пароль" : "Create password")
-                              : (ru ? "Подтвердите пароль" : "Confirm password");
+      return ru ? "Пароль владельца" : "Owner password";
     case HubOobeStep::Keys:
       return ru ? "Ключи безопасности" : "Security keys";
     case HubOobeStep::Recovery:
-      return ru ? "Код восстановления" : "Recovery code";
+      return ru ? "Куски восстановления (3 из 5)" : "Recovery shares (3-of-5)";
     case HubOobeStep::Login:
       return ui.recovery_entry ? (ru ? "Восстановление" : "Account recovery")
-                              : (ru ? "Вход" : "Sign in");
+                               : (ru ? "Вход" : "Sign in");
     case HubOobeStep::Splash:
       return ru ? "Добро пожаловать в PLNA OS" : "Welcome to PLNA OS";
     case HubOobeStep::Done:
@@ -640,10 +668,15 @@ bool HubOobeUiAppendChar(HubOobeUi* ui, char ch) {
 
 bool HubOobeUiTick(HubOobeUi* ui) {
   if (!ui || !ui->open || ui->done) return false;
+  bool dirty = false;
+  if (ui->password_confirm_gate > 0) {
+    --ui->password_confirm_gate;
+    dirty = true;
+  }
   if (ui->login_shake > 0) {
     ui->login_shake -= 0.15;
     if (ui->login_shake < 0) ui->login_shake = 0;
-    return true;
+    dirty = true;
   }
   if (ui->step == HubOobeStep::Splash) {
     if (std::chrono::steady_clock::now() >= ui->splash_until) {
@@ -657,7 +690,7 @@ bool HubOobeUiTick(HubOobeUi* ui) {
     }
     return true;
   }
-  return false;
+  return dirty;
 }
 
 bool HubOobeUiScroll(HubOobeUi* ui, int discrete_steps) {
@@ -807,6 +840,7 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
         ui->name_index = i;
         ui->hub_name = names[static_cast<size_t>(i)];
         ui->step = HubOobeStep::Password;
+        ui->password_focus = 0;
         ui->password_first = true;
         ui->show_password = true;
         ui->osk_shift = false;
@@ -821,46 +855,66 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
   }
 
   if (ui->step == HubOobeStep::Password) {
+    if (Hit(x, y, L.field_x, L.field_y, L.field_w, L.field_h)) {
+      ui->password_focus = 0;
+      ui->password_first = true;
+      ui->field_error.clear();
+      return true;
+    }
+    if (Hit(x, y, L.field_x, L.confirm_y, L.field_w, L.field_h)) {
+      ui->password_focus = 1;
+      ui->password_first = false;
+      ui->field_error.clear();
+      return true;
+    }
     if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
       ui->show_password = !ui->show_password;
       return true;
     }
     if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
-      if (ui->password_first) Scrub(&ui->password);
+      if (ui->password_focus == 0) Scrub(&ui->password);
       else Scrub(&ui->password_confirm);
       ui->field_error.clear();
       return true;
     }
     if (HitOsk(ui, L, x, y)) return true;
     if (Hit(x, y, L.next_x, L.next_y, L.next_w, L.next_h)) {
-      if (ui->password_first) {
-        const std::string why = PasswordRejectReason(ui->password, ru);
-        if (!why.empty()) {
-          ui->field_error = why;
-          ui->status = why;
-          ui->login_shake = 1.0;
-          return true;
-        }
+      if (ui->password_confirm_gate > 0) return true;
+      const std::string why = PasswordRejectReason(ui->password, ru);
+      if (!why.empty()) {
+        ui->password_focus = 0;
+        ui->password_first = true;
+        ui->field_error = why;
+        ui->status = why;
+        ui->login_shake = 1.0;
+        return true;
+      }
+      if (ui->password_confirm.empty()) {
+        ui->password_focus = 1;
         ui->password_first = false;
-        ui->field_error.clear();
-        Scrub(&ui->password_confirm);
-        ui->osk_shift = false;  // confirm must start unshifted
-        SyncStatus(ui);
+        ui->field_error =
+            ru ? "Подтвердите пароль во втором поле"
+               : "Confirm the password in the second field";
+        ui->status = ui->field_error;
+        ui->login_shake = 1.0;
         return true;
       }
       if (ui->password != ui->password_confirm) {
         ui->field_error =
-            ru ? "Пароли не совпали — начните снова" : "Mismatch — start over";
+            ru ? "Пароли не совпали — исправьте подтверждение"
+               : "Passwords do not match — fix confirmation";
         ui->status = ui->field_error;
-        // Scrub BOTH — do not leave first password for accidental append.
-        Scrub(&ui->password);
         Scrub(&ui->password_confirm);
-        ui->password_first = true;
+        ui->password_focus = 1;
+        ui->password_first = false;
         ui->osk_shift = false;
+        ui->password_confirm_gate = 8;
         ui->login_shake = 1.0;
+        SyncStatus(ui);
         return true;
       }
       ui->field_error.clear();
+      ui->password_confirm_gate = 0;
       ui->step = HubOobeStep::Keys;
       return FinishKeys(ui, root);
     }
@@ -868,8 +922,42 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
   }
 
   if (ui->step == HubOobeStep::Recovery) {
+    const int n = static_cast<int>(ui->recovery_shares.size());
+    // Prev share (Back chip).
+    if (Hit(x, y, L.back_x, L.back_y, L.back_w, L.back_h) && n > 0) {
+      if (ui->recovery_view_index > 0) {
+        --ui->recovery_view_index;
+        ui->recovery_seen_mask |=
+            static_cast<uint8_t>(1u << ui->recovery_view_index);
+      }
+      return true;
+    }
     if (Hit(x, y, L.next_x, L.next_y, L.next_w, L.next_h)) {
-      Scrub(&ui->recovery_secret);
+      if (n <= 0) {
+        ui->step = HubOobeStep::Login;
+        SyncStatus(ui);
+        return true;
+      }
+      // Advance through shares 1..5; Continue only after all viewed.
+      if (ui->recovery_view_index + 1 < n) {
+        ++ui->recovery_view_index;
+        ui->recovery_seen_mask |=
+            static_cast<uint8_t>(1u << ui->recovery_view_index);
+        return true;
+      }
+      const uint8_t need =
+          static_cast<uint8_t>((1u << n) - 1u);  // n<=5 → low bits
+      if ((ui->recovery_seen_mask & need) != need) {
+        ui->field_error =
+            ru ? "Пролистайте все 5 кусков" : "View all 5 shares first";
+        ui->login_shake = 1.0;
+        return true;
+      }
+      for (auto& s : ui->recovery_shares) Scrub(&s);
+      ui->recovery_shares.clear();
+      ui->recovery_view_index = 0;
+      ui->recovery_seen_mask = 0;
+      ui->field_error.clear();
       ui->step = HubOobeStep::Login;
       SyncStatus(ui);
       return true;
@@ -879,6 +967,9 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
 
   if (ui->step == HubOobeStep::Login) {
     if (ui->recovery_entry) {
+      if (ui->recovery_share_inputs.size() < 3) {
+        ui->recovery_share_inputs.resize(3);
+      }
       if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
         if (auto* f = ActiveField(ui)) Scrub(f);
         ui->field_error.clear();
@@ -887,10 +978,36 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
       if (HitOsk(ui, L, x, y)) return true;
       if (Hit(x, y, L.next_x, L.login_btn_y, L.next_w, L.next_h)) {
         if (ui->recovery_phase == 0) {
-          if (ui->recovery_input.size() < 16) {
+          auto& cur = ui->recovery_share_inputs[static_cast<size_t>(
+              ui->recovery_share_slot)];
+          uint8_t idx = 0;
+          std::string body;
+          auto pr = plna::harden::ParseRecoveryShare(cur, &idx, &body);
+          Scrub(&body);
+          if (!pr.ok) {
             ui->field_error =
-                ru ? "Введите код восстановления" : "Enter recovery code";
+                ru ? "Кусок неверный" : (pr.error.empty() ? "Bad share" : pr.error);
             ui->login_shake = 1.0;
+            return true;
+          }
+          // Reject duplicate indices among already-entered slots.
+          for (int i = 0; i < ui->recovery_share_slot; ++i) {
+            uint8_t oidx = 0;
+            std::string obody;
+            auto op = plna::harden::ParseRecoveryShare(
+                ui->recovery_share_inputs[static_cast<size_t>(i)], &oidx, &obody);
+            Scrub(&obody);
+            if (op.ok && oidx == idx) {
+              ui->field_error =
+                  ru ? "Куски с одним номером" : "Duplicate share index";
+              ui->login_shake = 1.0;
+              return true;
+            }
+          }
+          if (ui->recovery_share_slot < 2) {
+            ++ui->recovery_share_slot;
+            ui->field_error.clear();
+            SyncStatus(ui);
             return true;
           }
           ui->recovery_phase = 1;
@@ -921,41 +1038,61 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
           ui->recovery_phase = 1;
           return true;
         }
-        // Strip dashes/spaces from typed recovery code.
-        std::string code;
-        code.reserve(ui->recovery_input.size());
-        for (char c : ui->recovery_input) {
-          if (c == '-' || c == ' ') continue;
-          code.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-        }
-        auto r = plna::harden::RecoverOwnerPin(root, code, ui->recovery_new_pin);
-        Scrub(&code);
+        auto r = plna::harden::RecoverOwnerPinFromShares(
+            root, ui->recovery_share_inputs, ui->recovery_new_pin);
         if (!r.ok) {
           ui->field_error =
-              ru ? "Код не принят" : (r.error.empty() ? "Recovery failed" : r.error);
+              ru ? "Куски не приняты"
+                 : (r.error.empty() ? "Recovery failed" : r.error);
           ui->login_shake = 1.0;
-          Scrub(&ui->recovery_input);
+          for (auto& s : ui->recovery_share_inputs) Scrub(&s);
           Scrub(&ui->recovery_new_pin);
           Scrub(&ui->recovery_new_confirm);
+          ui->recovery_share_slot = 0;
           ui->recovery_phase = 0;
           return true;
         }
-        Scrub(&ui->recovery_input);
+        for (auto& s : ui->recovery_share_inputs) Scrub(&s);
         Scrub(&ui->recovery_new_pin);
         Scrub(&ui->recovery_new_confirm);
+        // One-shot burn: remint new 3-of-5 and force custody again.
+        std::vector<std::string> fresh;
+        auto mint = plna::harden::MintRecoveryShares(root, &fresh);
         ui->recovery_entry = false;
         ui->recovery_phase = 0;
+        ui->recovery_share_slot = 0;
         ui->f2_streak = 0;
         ui->field_error.clear();
-        ui->status = ru ? "Пароль сброшен — войдите" : "PIN reset — sign in";
+        if (mint.ok &&
+            fresh.size() ==
+                static_cast<size_t>(plna::harden::kRecoveryShareCount)) {
+          for (auto& s : ui->recovery_shares) Scrub(&s);
+          ui->recovery_shares = std::move(fresh);
+          ui->recovery_view_index = 0;
+          ui->recovery_seen_mask = 1u;
+          ui->step = HubOobeStep::Recovery;
+          ui->status =
+              ru ? "Новые куски — сохраните снова" : "New shares — save again";
+        } else {
+          for (auto& s : fresh) Scrub(&s);
+          ui->status =
+              ru ? "Пароль сброшен — войдите" : "PIN reset — sign in";
+        }
+        SyncStatus(ui);
         return true;
       }
       if (Hit(x, y, L.back_x, L.back_y, L.back_w, L.back_h)) {
-        Scrub(&ui->recovery_input);
+        if (ui->recovery_phase == 0 && ui->recovery_share_slot > 0) {
+          --ui->recovery_share_slot;
+          ui->field_error.clear();
+          return true;
+        }
+        for (auto& s : ui->recovery_share_inputs) Scrub(&s);
         Scrub(&ui->recovery_new_pin);
         Scrub(&ui->recovery_new_confirm);
         ui->recovery_entry = false;
         ui->recovery_phase = 0;
+        ui->recovery_share_slot = 0;
         ui->f2_streak = 0;
         ui->field_error.clear();
         SyncStatus(ui);
@@ -1028,8 +1165,9 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
       }
       ui->recovery_entry = true;
       ui->recovery_phase = 0;
+      ui->recovery_share_slot = 0;
       Scrub(&ui->login_password);
-      Scrub(&ui->recovery_input);
+      ui->recovery_share_inputs.assign(3, {});
       Scrub(&ui->recovery_new_pin);
       Scrub(&ui->recovery_new_confirm);
       ui->field_error.clear();
@@ -1041,21 +1179,60 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
 
   if (linux_code == 1) {  // Esc → Back
     if (ui->step == HubOobeStep::Login && ui->recovery_entry) {
-      Scrub(&ui->recovery_input);
+      for (auto& s : ui->recovery_share_inputs) Scrub(&s);
       Scrub(&ui->recovery_new_pin);
       Scrub(&ui->recovery_new_confirm);
       ui->recovery_entry = false;
       ui->recovery_phase = 0;
+      ui->recovery_share_slot = 0;
       SyncStatus(ui);
       return true;
     }
-    if (ui->step == HubOobeStep::Recovery) return true;  // no back after claim
+    if (ui->step == HubOobeStep::Recovery) {
+      // Prev share only (no abandon after claim).
+      if (ui->recovery_view_index > 0) {
+        --ui->recovery_view_index;
+        ui->recovery_seen_mask |=
+            static_cast<uint8_t>(1u << ui->recovery_view_index);
+        return true;
+      }
+      return true;
+    }
     return GoBack(ui, root);
   }
+  if (linux_code == 15) {  // Tab — move between password / confirm
+    if (ui->step == HubOobeStep::Password) {
+      ui->password_focus = ui->password_focus == 0 ? 1 : 0;
+      ui->password_first = ui->password_focus == 0;
+      ui->field_error.clear();
+      return true;
+    }
+  }
+
   if (linux_code == 28) {  // Enter
     if (ui->step == HubOobeStep::Language) {
       ui->step = HubOobeStep::Network;
       HubOobeUiRefreshScan(ui, root);
+      SyncStatus(ui);
+      return true;
+    }
+    if (ui->step == HubOobeStep::Password && ui->password_confirm_gate > 0) {
+      return true;
+    }
+    // Enter in create field with valid password → jump to confirm (not claim).
+    if (ui->step == HubOobeStep::Password && ui->password_focus == 0) {
+      const bool ru = ui->lang == "ru";
+      const std::string why = PasswordRejectReason(ui->password, ru);
+      if (!why.empty()) {
+        ui->field_error = why;
+        ui->status = why;
+        ui->login_shake = 1.0;
+        return true;
+      }
+      ui->password_focus = 1;
+      ui->password_first = false;
+      ui->password_confirm_gate = 10;
+      ui->field_error.clear();
       SyncStatus(ui);
       return true;
     }
@@ -1069,7 +1246,7 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
   if (linux_code == 14 || linux_code == 111) {
     if (ui->step == HubOobeStep::Password) {
       std::string* f =
-          ui->password_first ? &ui->password : &ui->password_confirm;
+          ui->password_focus == 0 ? &ui->password : &ui->password_confirm;
       if (!f->empty()) f->pop_back();
       ui->field_error.clear();
       return true;
@@ -1085,7 +1262,8 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
   }
 
   if (ui->step == HubOobeStep::Password) {
-    std::string* f = ui->password_first ? &ui->password : &ui->password_confirm;
+    std::string* f =
+        ui->password_focus == 0 ? &ui->password : &ui->password_confirm;
     if (!text.empty() &&
         AppendUtf8Field(f, text, kHubPasswordMax, true)) {
       ui->field_error.clear();
@@ -1098,7 +1276,7 @@ bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
       size_t lim = kHubPasswordMax;
       bool ascii = true;
       if (ui->recovery_entry && ui->recovery_phase == 0) {
-        lim = 40;
+        lim = 72;
         ascii = false;
       }
       if (!text.empty() && AppendUtf8Field(f, text, lim, ascii)) {

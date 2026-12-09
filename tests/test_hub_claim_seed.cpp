@@ -6,6 +6,7 @@
 #include <sstream>
 #include <string>
 #include <sys/wait.h>
+#include <vector>
 
 #include "hub_claim.hpp"
 #include "hub_home_wl.hpp"
@@ -142,10 +143,10 @@ int main() {
 
   in.packaged_bin = packaged_bin;
   in.owner_pin = "Secure9!";
-  std::string recovery;
+  std::vector<std::string> recovery;
   Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
           err.c_str());
-  Require(!recovery.empty(), "recovery");
+  Require(recovery.size() == 5, "recovery shares");
   Require(fs::is_regular_file(seed / room_name / "manifest.json"),
           "wishlist club.room staged");
   Require(fs::is_regular_file(root / "data" / "hub-store" / "pkgs" / room_name /

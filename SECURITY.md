@@ -38,6 +38,7 @@ Full rules: [`.cursor/rules/plna-zero-trust-ci.mdc`](.cursor/rules/plna-zero-tru
 5. **Landlock** — apps get `run/plna-app-ipc` only; `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`) are rejected; `--no-landlock` / `--no-seccomp` / `--no-namespaces` / `--no-pid-ns` / `--no-net-ns` and Landlock-unavailable hosts require `PLNA_DEMO=1`. **Field images** (`device_mode` / `--require-boot-ok` / `PLNA_REQUIRE_BOOT_OK`): sandbox strips and spawn-override are **DENIED** even with `PLNA_DEMO=1`; missing Landlock → exit 125.
 6. **Secrets** — never commit `keys/`, `.env`, private `.pem`, publisher private keys, or voice weight blobs (`*.gguf`, …).
 7. **Demo overrides** (`PLNA_DEMO`, `PLNA_ALLOW_SPAWN_OVERRIDE`, `PLNA_ALLOW_BROKER_DIRECT`, `--seed-hub-home`, …) are **never** default-on in production paths.
+8. **Owner recovery** — Shamir **3-of-5** shares (not TOTP). Disk keeps HMAC of the master only; any 3 distinct shares may reset owner PIN; success burns the set and remints. Custody: [docs/RECOVERY-SHARES-CUSTODY.md](docs/RECOVERY-SHARES-CUSTODY.md).
 
 ## Honest scaffold limits (do not overclaim)
 

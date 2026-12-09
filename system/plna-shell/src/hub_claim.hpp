@@ -2,6 +2,7 @@
 
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace plna::shell {
 
@@ -34,10 +35,11 @@ bool ValidHubPassword(std::string_view pw, std::string* error);
 
 // Persist locale, optional Wi-Fi, Owner PIN, Ed25519 under data/hub/keys/,
 // self-signed site.hub enroll + desktop kiosk.json. Fail closed.
-// If recovery_plaintext_out != nullptr, fills one-time recovery secret (scrub after show).
+// If recovery_shares_out != nullptr, fills Shamir 3-of-5 share strings
+// (scrub after custody handoff). Master secret never leaves harden.
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
                       std::string* error,
-                      std::string* recovery_plaintext_out = nullptr);
+                      std::vector<std::string>* recovery_shares_out = nullptr);
 
 // Danger Zone: verify owner PIN then wipe site secrets (Hub or terminal).
 // Fail closed: returns false if critical paths still exist after wipe.

@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>PLNA OS — Zero Trust kiosk OS by devopstem</title>
   <meta name="google-site-verification" content="jfovoP9jqhUyP51kfgH4TSVFMm_dXRPC77jMk_YoEMU" />
-  <meta name="description" content="PLNA OS is a hardened userspace OS for Game Club, retail self-checkout, and smart-home panels. Hub PC: min 4 GB RAM / 64 GB SSD (256 GB recommended). Blank until QR enroll. Apps never own raw hardware. Security by devopstem." />
+  <meta name="description" content="PLNA OS is a hardened userspace OS for Game Club, retail self-checkout, and smart-home panels. Hub PC: min 4 GB RAM / 64 GB SSD (256 GB recommended). Blank until QR enroll. Shamir 3-of-5 recovery shares. Apps never own raw hardware. Security by devopstem." />
   <meta name="author" content="devopstem" />
-  <meta name="keywords" content="PLNA OS, Zero Trust, kiosk OS, Game Club, retail, self-checkout, smart home, Wayland, .plna, Hub enroll, devopstem" />
+  <meta name="keywords" content="PLNA OS, Zero Trust, kiosk OS, Game Club, retail, self-checkout, smart home, Wayland, .plna, Hub enroll, Shamir recovery, devopstem" />
   <link rel="canonical" href="https://devopstem.github.io/plna_os/" />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="PLNA OS — Zero Trust kiosk OS" />
@@ -26,11 +26,11 @@
     "name": "PLNA OS",
     "applicationCategory": "OperatingSystem",
     "operatingSystem": "Linux userspace (PLNA)",
-    "softwareVersion": "0.19.1",
+    "softwareVersion": "0.19.2",
     "license": "https://www.gnu.org/licenses/gpl-3.0.html",
     "url": "https://devopstem.github.io/plna_os/",
     "codeRepository": "https://github.com/devopstem/plna_os",
-    "description": "Hardened Zero Trust userspace OS for Game Club, retail (including self-checkout), and smart-home panels. Blank until Hub QR enroll. Apps use brokers only — never raw sockets or device nodes. Security by devopstem.",
+    "description": "Hardened Zero Trust userspace OS for Game Club, retail (including self-checkout), and smart-home panels. Blank until Hub QR enroll. Shamir 3-of-5 owner recovery. Apps use brokers only — never raw sockets or device nodes. Security by devopstem.",
     "author": {
       "@type": "Organization",
       "name": "devopstem",
@@ -279,7 +279,7 @@
 <body>
   <header class="hero">
     <div class="wrap">
-      <p class="meta">v0.19.1 · GPL-3.0 · Security by <strong style="color:var(--ink)">devopstem</strong></p>
+      <p class="meta">v0.19.2 · GPL-3.0 · Security by <strong style="color:var(--ink)">devopstem</strong></p>
       <h1 class="brand">PLNA OS</h1>
       <p class="lede">
         Hardened <strong>userspace</strong> for Game Club, retail (incl. self-checkout), and smart-home panels.
@@ -345,7 +345,7 @@
           <tr><td>Image ships a full app suite “just in case”</td><td><strong>Blank</strong> until enroll</td></tr>
           <tr><td>Role baked at build or a 20+ screen wizard</td><td><strong>Short path</strong>: language → network → QR</td></tr>
           <tr><td>Apps from Play / apt / USB sticks</td><td>Apps only from the <strong>site hub</strong> (signed <code>.plna</code>)</td></tr>
-          <tr><td>Admin password printed in the box</td><td>No factory club password — owner PIN at claim; recovery QR for reset only</td></tr>
+          <tr><td>Admin password printed in the box</td><td>No factory club password — owner PIN at claim; <strong>Shamir 3-of-5</strong> recovery shares for reset only</td></tr>
           <tr><td>App talks GPIO / MQTT / camera directly</td><td><strong>Brokers only</strong> (<code>gpiod</code>, <code>mqttd</code>, <code>camerad</code>, …)</td></tr>
           <tr><td>One “smart” tablet runs the venue</td><td><strong>Hub + many thin</strong> room / lane / handset terminals</td></tr>
           <tr><td>Business logic forked into the OS</td><td>Business UI in <code>.plna</code>; OS stays the platform</td></tr>
@@ -365,7 +365,7 @@
         </div>
         <div class="cell">
           <h3>Hub PC</h3>
-          <p>OOBE → glass Home → mint enroll QR → local <code>.plna</code> store (TLS loopback by default).</p>
+          <p>OOBE → owner PIN → <strong>5 recovery shares</strong> (3-of-5) → glass Home → mint enroll QR → local <code>.plna</code> store (TLS loopback by default).</p>
         </div>
         <div class="cell">
           <h3>Terminals</h3>
@@ -384,13 +384,15 @@
       <h2>Scaffold honesty</h2>
       <p class="sub">We do not sell vapor with a fake TPM sticker. Read this before you cite PLNA as “shipping ROM.”</p>
       <div class="honest">
-        <h3>What is real vs stub (v0.19.1)</h3>
+        <h3>What is real vs stub (v0.19.2)</h3>
         <ul>
           <li>Host userspace, brokers, Hub OOBE / Home, enroll path, CI + Sonar + CodeQL + Rust Store gates — in tree.</li>
+          <li><strong>Shamir 3-of-5</strong> owner recovery shares (HMAC on disk; any 3 reset PIN; burn+remint) — custody runbook in repo.</li>
           <li><code>mkimage</code> factory/OTA outputs are <strong>placeholder images</strong> — they do not flash devices.</li>
           <li><code>wifi_connect_trusted</code> → <code>netd</code>/<code>nmcli</code> on trusted SSIDs (PSK from profile only); stub only with <code>PLNA_DEMO=1</code> if nmcli missing. Store TLS LAN bind is opt-in (loopback default).</li>
           <li>No asm cosplay, no fake attestation theatre. Demo flags never default-on in production paths.</li>
-          <li>Full bans and reporting: <a href="https://github.com/devopstem/plna_os/blob/main/SECURITY.md">SECURITY.md</a>.</li>
+          <li>Full bans and reporting: <a href="https://github.com/devopstem/plna_os/blob/main/SECURITY.md">SECURITY.md</a>.
+            Recovery custody: <a href="https://github.com/devopstem/plna_os/blob/main/docs/RECOVERY-SHARES-CUSTODY.md">RECOVERY-SHARES-CUSTODY.md</a>.</li>
         </ul>
       </div>
     </div>

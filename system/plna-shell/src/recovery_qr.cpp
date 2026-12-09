@@ -3,14 +3,15 @@
 #include "qrcodegen.hpp"
 
 namespace plna::shell {
+namespace {
 
-RecoveryQrMatrix EncodeRecoveryQr(std::string_view secret) {
+RecoveryQrMatrix EncodePayload(std::string_view payload) {
   RecoveryQrMatrix out;
-  if (secret.empty() || secret.size() > 128) return out;
+  if (payload.empty() || payload.size() > 256) return out;
   try {
-    const auto payload = RecoveryQrPayload(secret);
+    const std::string text(payload);
     const auto qr = qrcodegen::QrCode::encodeText(
-        payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+        text.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
     out.size = qr.getSize();
     out.modules.assign(static_cast<size_t>(out.size * out.size), 0);
     for (int y = 0; y < out.size; ++y) {
@@ -24,6 +25,17 @@ RecoveryQrMatrix EncodeRecoveryQr(std::string_view secret) {
     out = {};
   }
   return out;
+}
+
+}  // namespace
+
+RecoveryQrMatrix EncodeRecoveryQr(std::string_view secret) {
+  if (secret.empty() || secret.size() > 128) return {};
+  return EncodePayload(RecoveryQrPayload(secret));
+}
+
+RecoveryQrMatrix EncodeRecoveryQrPayload(std::string_view payload) {
+  return EncodePayload(payload);
 }
 
 }  // namespace plna::shell

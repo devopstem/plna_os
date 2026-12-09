@@ -123,6 +123,10 @@ add_executable(test_owner_pin test_owner_pin.cpp)
 target_link_libraries(test_owner_pin PRIVATE plna_harden)
 add_test(NAME test_owner_pin COMMAND test_owner_pin)
 
+add_executable(test_shamir test_shamir.cpp)
+target_link_libraries(test_shamir PRIVATE plna_harden)
+add_test(NAME test_shamir COMMAND test_shamir)
+
 add_executable(test_setup_prefs
   test_setup_prefs.cpp
   ${CMAKE_SOURCE_DIR}/system/plna-shell/src/setup.cpp)

@@ -1,5 +1,5 @@
-// E2E (headless): Hub claim → mint recovery → owner PIN works →
-// RecoverOwnerPin with code → old PIN denied, new PIN ok, recovery burned.
+// E2E (headless): Hub claim → mint 3-of-5 shares → RecoverOwnerPinFromShares
+// → old PIN denied, new PIN ok, recovery burned.
 #include <cassert>
 #include <filesystem>
 #include <fstream>
@@ -29,39 +29,42 @@ int main() {
   in.hub_name = "E2E Hub";
   in.owner_pin = "Secure9!";
   std::string err;
-  std::string recovery;
-  assert(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery));
-  assert(recovery.size() >= 16);
+  std::vector<std::string> shares;
+  assert(plna::shell::CompleteHubClaim(root.string(), in, &err, &shares));
+  assert(shares.size() ==
+         static_cast<size_t>(plna::harden::kRecoveryShareCount));
   assert(plna::harden::OwnerPinConfigured(root.string()));
   assert(plna::harden::RecoverySecretConfigured(root.string()));
   assert(plna::harden::CheckOwnerPin(root.string(), "Secure9!").ok);
 
-  // QR encodes the same secret the UI would show / F2 recovery accepts.
-  auto qr = plna::shell::EncodeRecoveryQr(recovery);
+  // QR encodes one share; typed display with dashes still parses.
+  auto payload = plna::shell::RecoveryShareQrPayload(shares[2]);
+  assert(payload.rfind("PLNA-RSHARE:1:", 0) == 0);
+  auto qr = plna::shell::EncodeRecoveryQrPayload(payload);
   assert(qr.size >= 21);
-  const auto payload = plna::shell::RecoveryQrPayload(recovery);
-  assert(payload.find(recovery) != std::string::npos);
 
-  // Simulate typed code with dashes (lock / Login recovery UI).
-  std::string typed;
-  for (size_t i = 0; i < recovery.size(); ++i) {
-    if (i && (i % 4) == 0) typed.push_back('-');
-    typed.push_back(recovery[i]);
-  }
-  std::string normalized;
-  for (char c : typed) {
-    if (c == '-' || c == ' ') continue;
-    normalized.push_back(c);
-  }
-  assert(normalized == recovery);
+  uint8_t idx = 0;
+  std::string body;
+  const auto shown =
+      plna::harden::FormatRecoveryShareDisplay(3, shares[2].substr(1));
+  assert(plna::harden::ParseRecoveryShare(shown, &idx, &body).ok);
+  assert(idx == 3);
 
-  assert(plna::harden::RecoverOwnerPin(root.string(), normalized, "NewClub8!")
+  // Need three distinct shares — with dashes/spaces OK.
+  std::vector<std::string> typed = {
+      shown,
+      shares[0],
+      std::string("2:") + shares[1].substr(1),
+  };
+  assert(plna::harden::RecoverOwnerPinFromShares(root.string(), typed,
+                                                 "NewClub8!")
              .ok);
   assert(!plna::harden::CheckOwnerPin(root.string(), "Secure9!").ok);
   assert(plna::harden::CheckOwnerPin(root.string(), "NewClub8!").ok);
   assert(!plna::harden::RecoverySecretConfigured(root.string()));
-  // Second use of same code must fail closed.
-  assert(!plna::harden::RecoverOwnerPin(root.string(), normalized, "Other9!")
+  // Second use of same shares must fail closed.
+  assert(!plna::harden::RecoverOwnerPinFromShares(root.string(), typed,
+                                                  "Other9!")
               .ok);
   std::cout << "test_hub_recovery_e2e OK\n";
   return 0;

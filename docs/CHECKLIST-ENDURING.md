@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Status** | Living — Security by **devopstem** |
-| **Date** | 2026-12-08 |
+| **Date** | 2026-12-09 |
 | **Purpose** | Items that stay valuable in **5–10 years** on any board (phone, SCO, Hub PC, panel). Not sprint tickets. |
 | **Rule** | Prefer **fail closed**. No security theatre. Cite ADR / code when ticking. |
 
@@ -39,7 +39,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 
 - [x] Hub claim: owner PIN (HMAC-SHA-512+), no factory club password ([ADR-011](ADR-011-hub-enroll-blank-device.md))
 - [x] Re-claim denied once enroll present
-- [x] Recovery secret / QR path for PIN reset only (not daily login)
+- [x] Recovery **Shamir 3-of-5** shares / QR for PIN reset only (not daily login); strict combine+HMAC; burn+remint ([RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md))
 - [x] Claimed Hub Home **starts locked**; missing `owner_pin.json` after claim ≠ unlock
 - [x] Guests/cashiers never get owner PIN surface
 - [ ] Hardware-backed key store for site-hub seed on production Hub boards
@@ -116,6 +116,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Short path: language → network → QR / Hub claim ([ADR-011](ADR-011-hub-enroll-blank-device.md), [ADR-004](ADR-004-ui-stack-glass-wayland.md))
 - [x] Power / battery UI: no fake reboot buttons; stub battery not sold as truth
 - [x] Hub Home: lock gates Store / Launchpad / Devices
+- [x] Hub Home chrome: hub_name hero + dock hover/labels + Launchpad/Devices polish (no fake fleet)
 - [ ] Network UX: only show actions that brokers can actually perform (no dead “Connect” lies once stub removed)
 - [ ] Accessibility: large type / contrast for SCO and club floor (policy, not theme chrome)
 - [ ] EN/RU (and future locales) without embedding business copy in the OS

@@ -9,6 +9,7 @@
 #include <wayland-server-protocol.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -49,6 +50,11 @@ struct Surface {
   std::string title = "app";
   int x = 80;
   int y = 140;
+  int rest_x = 80;
+  int rest_y = 140;
+  bool minimized = false;
+  bool maximized = false;
+  wl_resource* toplevel_res = nullptr;
   ClientState* owner = nullptr;
 };
 
@@ -306,11 +312,35 @@ void XdgToplevelResize(wl_client*, wl_resource*, wl_resource*, uint32_t,
                        uint32_t) {}
 void XdgToplevelSetMaxSize(wl_client*, wl_resource*, int32_t, int32_t) {}
 void XdgToplevelSetMinSize(wl_client*, wl_resource*, int32_t, int32_t) {}
-void XdgToplevelSetMaximized(wl_client*, wl_resource*) {}
-void XdgToplevelUnsetMaximized(wl_client*, wl_resource*) {}
+void XdgToplevelSetMaximized(wl_client*, wl_resource* resource) {
+  auto* top = static_cast<XdgToplevel*>(wl_resource_get_user_data(resource));
+  if (top && top->xdg && top->xdg->surface) {
+    auto* s = top->xdg->surface;
+    if (!s->maximized) {
+      s->rest_x = s->x;
+      s->rest_y = s->y;
+      s->maximized = true;
+      s->minimized = false;
+    }
+  }
+}
+void XdgToplevelUnsetMaximized(wl_client*, wl_resource* resource) {
+  auto* top = static_cast<XdgToplevel*>(wl_resource_get_user_data(resource));
+  if (top && top->xdg && top->xdg->surface) {
+    auto* s = top->xdg->surface;
+    s->maximized = false;
+    s->x = s->rest_x;
+    s->y = s->rest_y;
+  }
+}
 void XdgToplevelSetFullscreen(wl_client*, wl_resource*, wl_resource*) {}
 void XdgToplevelUnsetFullscreen(wl_client*, wl_resource*) {}
-void XdgToplevelSetMinimized(wl_client*, wl_resource*) {}
+void XdgToplevelSetMinimized(wl_client*, wl_resource* resource) {
+  auto* top = static_cast<XdgToplevel*>(wl_resource_get_user_data(resource));
+  if (top && top->xdg && top->xdg->surface) {
+    top->xdg->surface->minimized = true;
+  }
+}
 
 const struct xdg_toplevel_interface kXdgToplevelImpl = {
     XdgToplevelDestroy,     XdgToplevelSetParent,     XdgToplevelSetTitle,
@@ -333,6 +363,7 @@ void XdgSurfaceGetToplevel(wl_client* client, wl_resource* resource,
       wl_resource_create(client, &xdg_toplevel_interface, 1, id);
   wl_resource_set_implementation(top->resource, &kXdgToplevelImpl, top.get(),
                                  nullptr);
+  if (xdg && xdg->surface) xdg->surface->toplevel_res = top->resource;
   // Send configure so client can attach first buffer.
   wl_array states;
   wl_array_init(&states);
@@ -505,12 +536,21 @@ std::vector<NestedSurfaceView> NestedCompositor::SnapshotViews() const {
     Buffer* b = s->current;
     if (b->width <= 0 || b->height <= 0 || b->stride <= 0) continue;
     NestedSurfaceView v;
+    v.id = reinterpret_cast<uintptr_t>(s);
     v.x = s->x;
     v.y = s->y;
     v.width = b->width;
     v.height = b->height;
     v.stride = b->stride;
     v.title = s->title;
+    v.minimized = s->minimized;
+    v.maximized = s->maximized;
+    if (s->minimized) {
+      // Title-bar chip only — no pixel blit while minimized.
+      v.has_content = false;
+      out.push_back(std::move(v));
+      continue;
+    }
     const size_t bytes =
         static_cast<size_t>(b->stride) * static_cast<size_t>(b->height);
     if (static_cast<size_t>(b->offset) + bytes > b->pool->size) continue;
@@ -520,6 +560,81 @@ std::vector<NestedSurfaceView> NestedCompositor::SnapshotViews() const {
     out.push_back(std::move(v));
   }
   return out;
+}
+
+namespace {
+
+Surface* FindSurfaceLocked(uintptr_t id) {
+  if (!g || id == 0) return nullptr;
+  auto* s = reinterpret_cast<Surface*>(id);
+  for (Surface* live : g->live_surfaces) {
+    if (live == s) return s;
+  }
+  return nullptr;
+}
+
+}  // namespace
+
+bool NestedCompositor::MinimizeView(uintptr_t id) {
+  if (!g) return false;
+  std::lock_guard lock(g->mu);
+  Surface* s = FindSurfaceLocked(id);
+  if (!s) return false;
+  s->minimized = true;
+  return true;
+}
+
+bool NestedCompositor::RestoreView(uintptr_t id) {
+  if (!g) return false;
+  std::lock_guard lock(g->mu);
+  Surface* s = FindSurfaceLocked(id);
+  if (!s) return false;
+  s->minimized = false;
+  if (s->maximized) {
+    s->maximized = false;
+    s->x = s->rest_x;
+    s->y = s->rest_y;
+  }
+  return true;
+}
+
+bool NestedCompositor::ToggleMaximizeView(uintptr_t id, int shell_w,
+                                         int shell_h) {
+  if (!g) return false;
+  std::lock_guard lock(g->mu);
+  Surface* s = FindSurfaceLocked(id);
+  if (!s) return false;
+  s->minimized = false;
+  if (s->maximized) {
+    s->maximized = false;
+    s->x = s->rest_x;
+    s->y = s->rest_y;
+  } else {
+    s->rest_x = s->x;
+    s->rest_y = s->y;
+    s->maximized = true;
+    s->x = 24;
+    s->y = 48;
+    (void)shell_w;
+    (void)shell_h;
+  }
+  return true;
+}
+
+bool NestedCompositor::CloseView(uintptr_t id) {
+  if (!g) return false;
+  wl_resource* top = nullptr;
+  {
+    std::lock_guard lock(g->mu);
+    Surface* s = FindSurfaceLocked(id);
+    if (!s) return false;
+    top = s->toplevel_res;
+  }
+  if (top) {
+    xdg_toplevel_send_close(top);
+    return true;
+  }
+  return false;
 }
 
 }

@@ -57,6 +57,30 @@ int main() {
   Require(plna::shell::FontScaleOk("small"), "small ok");
   Require(plna::shell::FontScaleOk("medium"), "medium ok");
   Require(!plna::shell::FontScaleOk("xl"), "xl deny");
+  Require(plna::shell::FontScaleMul("large") > 1.0, "large mul");
+  Require(plna::shell::FontScaleMul("small") < 1.0, "small mul");
+
+  // Scaffold without themes/ stamp: builtin glass_neon must still Save.
+  {
+    plna::test::PrivateTmpDir bare("plna-setup-bare");
+    fs::create_directories(bare.path / "data" / "system");
+    plna::shell::UiPrefs bp;
+    bp.lang = "en";
+    bp.theme = "glass_neon";
+    bp.brightness = 90;
+    bp.font_scale = "medium";
+    std::string berr;
+    Require(plna::shell::SaveUiPrefs(bare.path.string(), bp, &berr),
+            berr.c_str());
+    Require(fs::is_regular_file(bare.path / "data" / "system" / "ui_prefs.json"),
+            "ui_prefs written without themes dir");
+    Require(fs::is_regular_file(bare.path / "data" / "system" / "locale.json"),
+            "locale written");
+    bp.theme = "graphite";
+    Require(!plna::shell::SaveUiPrefs(bare.path.string(), bp, &berr),
+            "non-builtin missing theme deny");
+  }
+
   std::cout << "test_setup_prefs OK\n";
   return 0;
 }

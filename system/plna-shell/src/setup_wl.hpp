@@ -60,6 +60,11 @@ struct SetupUi {
   std::string reset_pin;
   // Set after successful FactoryResetHub — shell must re-enter Hub OOBE.
   bool reclaim_hub = false;
+
+  // One-shot toast request for shell overlay (Save / DENIED).
+  bool toast_pending = false;
+  bool toast_error = false;
+  std::string toast_text;
 };
 
 void SetupUiOpen(SetupUi* ui, const std::string& root, bool require_pin,

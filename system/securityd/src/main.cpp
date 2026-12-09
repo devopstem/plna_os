@@ -99,7 +99,7 @@ int CmdSetRecovery(const std::vector<std::string>& args) {
     std::cerr << r.error << "\n";
     return 1;
   }
-  std::cout << "recovery secret set (store offline — not enroll QR)\n";
+  std::cout << "recovery secret set (prefer Shamir 3-of-5 shares offline — not enroll QR)\n";
   return 0;
 }
 

@@ -342,8 +342,8 @@ bool FactoryResetHub(const std::string& root, std::string_view owner_pin,
 
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
                       std::string* error,
-                      std::string* recovery_plaintext_out) {
-  if (recovery_plaintext_out) recovery_plaintext_out->clear();
+                      std::vector<std::string>* recovery_shares_out) {
+  if (recovery_shares_out) recovery_shares_out->clear();
   if (!IsHubPcBoard(root)) {
     if (error) *error = "DENIED: hub claim only on PC site.hub board";
     return false;
@@ -398,10 +398,20 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   }
   progressed = true;
 
-  std::string recovery_plain;
-  auto rec = plna::harden::MintRecoverySecret(root, &recovery_plain);
+  std::vector<std::string> recovery_shares;
+  auto rec = plna::harden::MintRecoveryShares(root, &recovery_shares);
   if (!rec.ok) {
     return fail(rec.error.empty() ? "DENIED: recovery mint" : rec.error);
+  }
+  if (recovery_shares.size() !=
+      static_cast<size_t>(plna::harden::kRecoveryShareCount)) {
+    for (auto& s : recovery_shares) {
+      if (!s.empty()) {
+        explicit_bzero(s.data(), s.size());
+        s.clear();
+      }
+    }
+    return fail("DENIED: recovery share count");
   }
 
   plna::crypto::Ed25519KeyPair kp;
@@ -561,12 +571,14 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   }
   ScrubKeyBytes(&kp.private_key);
   ScrubKeyBytes(&kp.public_key);
-  if (recovery_plaintext_out) {
-    *recovery_plaintext_out = std::move(recovery_plain);
+  if (recovery_shares_out) {
+    *recovery_shares_out = std::move(recovery_shares);
   } else {
-    if (!recovery_plain.empty()) {
-      explicit_bzero(recovery_plain.data(), recovery_plain.size());
-      recovery_plain.clear();
+    for (auto& s : recovery_shares) {
+      if (!s.empty()) {
+        explicit_bzero(s.data(), s.size());
+        s.clear();
+      }
     }
   }
   return true;

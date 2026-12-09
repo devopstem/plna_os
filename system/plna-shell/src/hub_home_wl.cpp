@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -38,19 +39,15 @@ bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift,
 
 std::string* ActiveRecoveryField(HubHomeUi* ui) {
   if (!ui || !ui->recovery_mode) return nullptr;
-  if (ui->recovery_phase == 0) return &ui->recovery_input;
+  if (ui->recovery_phase == 0) {
+    if (ui->recovery_share_inputs.size() < 3) ui->recovery_share_inputs.resize(3);
+    if (ui->recovery_share_slot < 0 || ui->recovery_share_slot > 2) {
+      ui->recovery_share_slot = 0;
+    }
+    return &ui->recovery_share_inputs[static_cast<size_t>(ui->recovery_share_slot)];
+  }
   if (ui->recovery_phase == 1) return &ui->recovery_new_pin;
   return &ui->recovery_new_confirm;
-}
-
-std::string NormalizeRecoveryCode(std::string_view in) {
-  std::string code;
-  code.reserve(in.size());
-  for (unsigned char c : in) {
-    if (c == '-' || c == ' ') continue;
-    code.push_back(static_cast<char>(std::toupper(c)));
-  }
-  return code;
 }
 
 bool TryUnlock(HubHomeUi* ui, const std::string& root) {
@@ -71,16 +68,44 @@ bool TryUnlock(HubHomeUi* ui, const std::string& root) {
   ui->lock_error.clear();
   ui->locked = false;
   ui->panel = HubHomePanel::None;
+  ui->panel_closing = false;
+  ui->panel_alpha = 0.0;
   ui->f2_streak = 0;
   return true;
 }
 
 bool AdvanceRecovery(HubHomeUi* ui, const std::string& root) {
   const bool ru = ui->lang == "ru";
+  if (ui->recovery_share_inputs.size() < 3) ui->recovery_share_inputs.resize(3);
   if (ui->recovery_phase == 0) {
-    if (ui->recovery_input.size() < 16) {
-      ui->lock_error = ru ? "Введите код восстановления" : "Enter recovery code";
+    auto& cur = ui->recovery_share_inputs[static_cast<size_t>(
+        ui->recovery_share_slot)];
+    uint8_t idx = 0;
+    std::string body;
+    auto pr = plna::harden::ParseRecoveryShare(cur, &idx, &body);
+    Scrub(&body);
+    if (!pr.ok) {
+      ui->lock_error =
+          ru ? "Кусок неверный" : (pr.error.empty() ? "Bad share" : pr.error);
       ui->shake = 1.0;
+      return true;
+    }
+    for (int i = 0; i < ui->recovery_share_slot; ++i) {
+      uint8_t oidx = 0;
+      std::string obody;
+      auto op = plna::harden::ParseRecoveryShare(
+          ui->recovery_share_inputs[static_cast<size_t>(i)], &oidx, &obody);
+      Scrub(&obody);
+      if (op.ok && oidx == idx) {
+        ui->lock_error =
+            ru ? "Куски с одним номером" : "Duplicate share index";
+        ui->shake = 1.0;
+        return true;
+      }
+    }
+    if (ui->recovery_share_slot < 2) {
+      ++ui->recovery_share_slot;
+      ui->lock_error.clear();
       return true;
     }
     ui->recovery_phase = 1;
@@ -108,30 +133,44 @@ bool AdvanceRecovery(HubHomeUi* ui, const std::string& root) {
     ui->recovery_phase = 1;
     return true;
   }
-  auto code = NormalizeRecoveryCode(ui->recovery_input);
-  auto r = plna::harden::RecoverOwnerPin(root, code, ui->recovery_new_pin);
-  Scrub(&code);
+  auto r = plna::harden::RecoverOwnerPinFromShares(
+      root, ui->recovery_share_inputs, ui->recovery_new_pin);
   if (!r.ok) {
     ui->lock_error =
-        ru ? "Код не принят" : (r.error.empty() ? "Recovery failed" : r.error);
+        ru ? "Куски не приняты" : (r.error.empty() ? "Recovery failed" : r.error);
     ui->shake = 1.0;
-    Scrub(&ui->recovery_input);
+    for (auto& s : ui->recovery_share_inputs) Scrub(&s);
     Scrub(&ui->recovery_new_pin);
     Scrub(&ui->recovery_new_confirm);
+    ui->recovery_share_slot = 0;
     ui->recovery_phase = 0;
     return true;
   }
-  Scrub(&ui->recovery_input);
+  for (auto& s : ui->recovery_share_inputs) Scrub(&s);
   Scrub(&ui->recovery_new_pin);
   Scrub(&ui->recovery_new_confirm);
   Scrub(&ui->lock_password);
+  std::vector<std::string> fresh;
+  auto mint = plna::harden::MintRecoveryShares(root, &fresh);
   ui->recovery_mode = false;
   ui->recovery_phase = 0;
+  ui->recovery_share_slot = 0;
   ui->f2_streak = 0;
   ui->lock_error.clear();
-  ui->locked = false;
-  ui->panel = HubHomePanel::None;
-  ui->status = ru ? "Пароль сброшен" : "Password reset";
+  if (mint.ok &&
+      fresh.size() == static_cast<size_t>(plna::harden::kRecoveryShareCount)) {
+    for (auto& s : ui->recovery_shares) Scrub(&s);
+    ui->recovery_shares = std::move(fresh);
+    ui->recovery_view_index = 0;
+    ui->recovery_seen_mask = 1u;
+    ui->recovery_reissue = true;
+    ui->status = ru ? "Новые куски — сохраните" : "Save new recovery shares";
+  } else {
+    for (auto& s : fresh) Scrub(&s);
+    ui->locked = false;
+    ui->panel = HubHomePanel::None;
+    ui->status = ru ? "Пароль сброшен" : "Password reset";
+  }
   return true;
 }
 
@@ -143,12 +182,48 @@ double HubHomeDockX(const HubHomeLayout& L, int index) {
 }
 
 double HubHomeDockScale(const HubHomeUi& ui, int index) {
-  if (ui.hover_dock < 0) return 1.0;
-  const int d = std::abs(ui.hover_dock - index);
-  if (d == 0) return 1.28;
-  if (d == 1) return 1.12;
-  if (d == 2) return 1.04;
-  return 1.0;
+  if (ui.hover_dock_f < -0.5) return 1.0;
+  const double d =
+      std::abs(ui.hover_dock_f - static_cast<double>(index));
+  if (d >= 2.6) return 1.0;
+  const double t = std::max(0.0, 1.0 - d / 2.6);
+  return 1.0 + 0.28 * t * t;
+}
+
+const char* HubHomeDockLabel(HubHomeDock kind, bool ru) {
+  switch (kind) {
+    case HubHomeDock::Launchpad:
+      return ru ? "Программы" : "Launchpad";
+    case HubHomeDock::Store:
+      return ru ? "Магазин" : "Store";
+    case HubHomeDock::Devices:
+      return ru ? "Устройства" : "Devices";
+    case HubHomeDock::Network:
+      return ru ? "Сеть" : "Network";
+    case HubHomeDock::Settings:
+      return ru ? "Настройки" : "Settings";
+    case HubHomeDock::Lock:
+      return ru ? "Блок" : "Lock";
+    default:
+      return "";
+  }
+}
+
+void HubHomeRequestPanel(HubHomeUi* ui, HubHomePanel panel) {
+  if (!ui) return;
+  if (panel == HubHomePanel::None) {
+    if (ui->panel == HubHomePanel::None || ui->panel == HubHomePanel::Lock) {
+      ui->panel = HubHomePanel::None;
+      ui->panel_closing = false;
+      ui->panel_alpha = 0.0;
+      return;
+    }
+    ui->panel_closing = true;
+    return;
+  }
+  ui->panel = panel;
+  ui->panel_closing = false;
+  if (ui->panel_alpha < 0.05) ui->panel_alpha = 0.05;
 }
 
 HubHomeLayout HubHomeMakeLayout(int width, int height) {
@@ -157,8 +232,9 @@ HubHomeLayout HubHomeMakeLayout(int width, int height) {
   if (height < 480) height = 640;
   L.cx = width / 2.0;
   L.top_bar_h = 36;
-  L.clock_y = height * 0.42;
-  L.name_y = L.clock_y + 56;
+  L.clock_y = height * 0.36;
+  L.name_y = L.clock_y + 58;
+  L.sub_y = L.name_y + 34;
   L.dock_icon = 52;
   L.dock_gap = 22;
   L.dock_pad = 18;
@@ -179,10 +255,57 @@ HubHomeLayout HubHomeMakeLayout(int width, int height) {
   return L;
 }
 
+namespace {
+
+std::string ShortPackageLabel(const std::string& pkg) {
+  if (pkg == kHubStorePackage) return "Store";
+  const auto pos = pkg.rfind('.');
+  if (pos != std::string::npos && pos + 1 < pkg.size()) {
+    return pkg.substr(pos + 1);
+  }
+  return pkg;
+}
+
+std::string InitialsFromLabel(const std::string& label) {
+  std::string out;
+  bool word = true;
+  for (unsigned char c : label) {
+    if (c == ' ' || c == '-' || c == '_' || c == '.') {
+      word = true;
+      continue;
+    }
+    if (word && std::isalnum(c)) {
+      out.push_back(static_cast<char>(std::toupper(c)));
+      word = false;
+      if (out.size() >= 2) break;
+    }
+  }
+  if (out.empty() && !label.empty()) {
+    out.push_back(static_cast<char>(
+        std::toupper(static_cast<unsigned char>(label[0]))));
+  }
+  return out.empty() ? "?" : out;
+}
+
+std::string FriendlyPackageLabel(const json& j, const std::string& pkg) {
+  for (const char* key : {"title", "name", "display_name"}) {
+    if (!j.contains(key) || !j[key].is_string()) continue;
+    const auto v = j[key].get<std::string>();
+    if (v.empty() || v == pkg) continue;
+    if (v.size() > 48) return v.substr(0, 46) + "…";
+    return v;
+  }
+  if (pkg == kHubStorePackage) return "Store";
+  return ShortPackageLabel(pkg);
+}
+
+}  // namespace
+
 void HubHomeUiRefresh(HubHomeUi* ui, const std::string& root) {
   if (!ui) return;
   ui->apps.clear();
   ui->installed_packages.clear();
+  ui->launch_items.clear();
   const fs::path id = fs::path(root) / "data" / "system" / "hub_identity.json";
   if (fs::is_regular_file(id)) {
     try {
@@ -226,19 +349,27 @@ void HubHomeUiRefresh(HubHomeUi* ui, const std::string& root) {
       if (fs::is_symlink(e.path(), sec)) continue;
       if (!e.is_regular_file()) continue;
       std::string pkg;
+      std::string label;
       try {
         std::ifstream in(e.path());
         auto j = json::parse(in);
         pkg = j.value("package", e.path().stem().string());
+        label = FriendlyPackageLabel(j, pkg);
         const auto ver = j.value("version", "");
         ui->apps.push_back(ver.empty() ? pkg : pkg + "  v" + ver);
       } catch (...) {
         pkg = e.path().stem().string();
+        label = ShortPackageLabel(pkg);
         ui->apps.push_back(pkg);
       }
       if (!pkg.empty()) {
         installed_ids.insert(pkg);
         ui->installed_packages.push_back(pkg);
+        HubHomeLaunchItem item;
+        item.package = pkg;
+        item.label = label.empty() ? ShortPackageLabel(pkg) : label;
+        item.initials = InitialsFromLabel(item.label);
+        ui->launch_items.push_back(std::move(item));
       }
       if (ui->apps.size() >= 24) break;
     }
@@ -429,12 +560,42 @@ void HubHomeUiInit(HubHomeUi* ui, const std::string& root) {
 
 bool HubHomeUiTick(HubHomeUi* ui) {
   if (!ui || !ui->active) return false;
+  bool dirty = false;
   if (ui->shake > 0) {
     ui->shake -= 0.15;
     if (ui->shake < 0) ui->shake = 0;
-    return true;
+    dirty = true;
   }
-  return false;
+
+  const double hover_target =
+      (ui->locked || ui->hover_dock < 0) ? -1.0
+                                        : static_cast<double>(ui->hover_dock);
+  const double hover_prev = ui->hover_dock_f;
+  ui->hover_dock_f += (hover_target - ui->hover_dock_f) * 0.28;
+  if (std::abs(ui->hover_dock_f - hover_target) < 0.02) {
+    ui->hover_dock_f = hover_target;
+  }
+  if (std::abs(ui->hover_dock_f - hover_prev) > 0.001) dirty = true;
+
+  const double alpha_target =
+      (ui->panel != HubHomePanel::None && ui->panel != HubHomePanel::Lock &&
+       !ui->panel_closing)
+          ? 1.0
+          : 0.0;
+  const double alpha_prev = ui->panel_alpha;
+  ui->panel_alpha += (alpha_target - ui->panel_alpha) * 0.22;
+  if (std::abs(ui->panel_alpha - alpha_target) < 0.02) {
+    ui->panel_alpha = alpha_target;
+  }
+  if (ui->panel_closing && ui->panel_alpha <= 0.02) {
+    ui->panel = HubHomePanel::None;
+    ui->panel_closing = false;
+    ui->panel_alpha = 0.0;
+    dirty = true;
+  } else if (std::abs(ui->panel_alpha - alpha_prev) > 0.001) {
+    dirty = true;
+  }
+  return dirty;
 }
 
 bool HubHomeUiMotion(HubHomeUi* ui, double x, double y, int width, int height) {
@@ -468,17 +629,57 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
   const bool ru = ui->lang == "ru";
 
   if (ui->locked || ui->panel == HubHomePanel::Lock) {
+    if (ui->recovery_reissue) {
+      const int n = static_cast<int>(ui->recovery_shares.size());
+      // Prev
+      if (Hit(x, y, L.cx - 170, L.lock_btn_y, 140, 40) && n > 0) {
+        if (ui->recovery_view_index > 0) {
+          --ui->recovery_view_index;
+          ui->recovery_seen_mask |=
+              static_cast<uint8_t>(1u << ui->recovery_view_index);
+        }
+        return true;
+      }
+      // Next / Saved all
+      if (Hit(x, y, L.cx + 30, L.lock_btn_y, 160, 40) && n > 0) {
+        if (ui->recovery_view_index + 1 < n) {
+          ++ui->recovery_view_index;
+          ui->recovery_seen_mask |=
+              static_cast<uint8_t>(1u << ui->recovery_view_index);
+          return true;
+        }
+        const uint8_t need = static_cast<uint8_t>((1u << n) - 1u);
+        if ((ui->recovery_seen_mask & need) != need) {
+          ui->lock_error =
+              ru ? "Пролистайте все 5 кусков" : "View all 5 shares first";
+          ui->shake = 1.0;
+          return true;
+        }
+        for (auto& s : ui->recovery_shares) Scrub(&s);
+        ui->recovery_shares.clear();
+        ui->recovery_reissue = false;
+        ui->recovery_view_index = 0;
+        ui->recovery_seen_mask = 0;
+        ui->locked = false;
+        ui->panel = HubHomePanel::None;
+        ui->lock_error.clear();
+        ui->status = ru ? "Пароль сброшен" : "Password reset";
+        return true;
+      }
+      return true;
+    }
     if (Hit(x, y, L.cx - 80, L.lock_btn_y, 160, 44)) {
       if (ui->recovery_mode) return AdvanceRecovery(ui, root);
       return TryUnlock(ui, root);
     }
     if (ui->recovery_mode &&
         Hit(x, y, L.cx - 80, L.lock_btn_y + 52, 160, 36)) {
-      Scrub(&ui->recovery_input);
+      for (auto& s : ui->recovery_share_inputs) Scrub(&s);
       Scrub(&ui->recovery_new_pin);
       Scrub(&ui->recovery_new_confirm);
       ui->recovery_mode = false;
       ui->recovery_phase = 0;
+      ui->recovery_share_slot = 0;
       ui->f2_streak = 0;
       ui->lock_error.clear();
       return true;
@@ -487,13 +688,20 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
   }
 
   // Launchpad grid: tap an installed package → spawn.
-  if (ui->panel == HubHomePanel::Launchpad) {
+  if (ui->panel == HubHomePanel::Launchpad && !ui->panel_closing) {
+    const double close_x = L.panel_x + L.panel_w - 108;
+    const double close_y = L.panel_y + 12;
+    if (Hit(x, y, close_x, close_y, 88, 32)) {
+      HubHomeRequestPanel(ui, HubHomePanel::None);
+      return true;
+    }
     const int cols = 4;
     const double cell = 110;
     const double grid_w = cols * cell;
     const double gx0 = L.cx - grid_w / 2.0;
     const double gy0 = L.panel_y + 56;
-    for (size_t i = 0; i < ui->installed_packages.size() && i < 16; ++i) {
+    const size_t n = std::min(ui->launch_items.size(), size_t{16});
+    for (size_t i = 0; i < n; ++i) {
       const int col = static_cast<int>(i) % cols;
       const int row = static_cast<int>(i) / cols;
       const double ix = gx0 + col * cell;
@@ -501,19 +709,25 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
       if (Hit(x, y, ix, iy, cell - 16, cell - 24)) {
         if (action) {
           action->kind = HubHomeActionKind::LaunchPackage;
-          action->package = ui->installed_packages[i];
+          action->package = ui->launch_items[i].package;
         }
-        ui->panel = HubHomePanel::None;
-        ui->status = ui->installed_packages[i];
+        HubHomeRequestPanel(ui, HubHomePanel::None);
+        ui->status = ui->launch_items[i].label;
         return true;
       }
     }
     if (!Hit(x, y, L.panel_x, L.panel_y, L.panel_w, L.panel_h) &&
         y < L.dock_y - 8) {
-      ui->panel = HubHomePanel::None;
+      HubHomeRequestPanel(ui, HubHomePanel::None);
       return true;
     }
-  } else if (ui->panel == HubHomePanel::Devices) {
+  } else if (ui->panel == HubHomePanel::Devices && !ui->panel_closing) {
+    const double close_x = L.panel_x + L.panel_w - 108;
+    const double close_y = L.panel_y + 12;
+    if (Hit(x, y, close_x, close_y, 88, 32)) {
+      HubHomeRequestPanel(ui, HubHomePanel::None);
+      return true;
+    }
     const double btn_y = L.panel_y + L.panel_h - 56;
     if (Hit(x, y, L.panel_x + 28, btn_y, 220, 40)) {
       if (std::find(ui->installed_packages.begin(), ui->installed_packages.end(),
@@ -532,27 +746,29 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
     }
     if (!Hit(x, y, L.panel_x, L.panel_y, L.panel_w, L.panel_h) &&
         y < L.dock_y - 8) {
-      ui->panel = HubHomePanel::None;
+      HubHomeRequestPanel(ui, HubHomePanel::None);
       return true;
     }
   }
 
   for (int i = 0; i < static_cast<int>(HubHomeDock::Count); ++i) {
-    const double sc = HubHomeDockScale(*ui, i);
-    const double s = L.dock_icon * sc;
-    const double dx = HubHomeDockX(L, i) + (L.dock_icon - s) / 2.0;
-    const double dy = L.dock_y + (L.dock_icon - s) / 2.0 - (sc - 1.0) * 10.0;
-    if (!Hit(x, y, dx, dy, s, s)) continue;
+    // Unscaled slots — same as motion (no magnification chase).
+    if (!Hit(x, y, HubHomeDockX(L, i), L.dock_y - 12, L.dock_icon,
+             L.dock_icon + 24)) {
+      continue;
+    }
     switch (static_cast<HubHomeDock>(i)) {
       case HubHomeDock::Launchpad:
         HubHomeUiRefresh(ui, root);
-        ui->panel = (ui->panel == HubHomePanel::Launchpad)
-                        ? HubHomePanel::None
-                        : HubHomePanel::Launchpad;
-        ui->status = "Launchpad";
+        if (ui->panel == HubHomePanel::Launchpad && !ui->panel_closing) {
+          HubHomeRequestPanel(ui, HubHomePanel::None);
+        } else {
+          HubHomeRequestPanel(ui, HubHomePanel::Launchpad);
+        }
+        ui->status = HubHomeDockLabel(HubHomeDock::Launchpad, ru);
         return true;
       case HubHomeDock::Store:
-        ui->panel = HubHomePanel::None;
+        HubHomeRequestPanel(ui, HubHomePanel::None);
         if (std::find(ui->installed_packages.begin(),
                       ui->installed_packages.end(),
                       kHubStorePackage) == ui->installed_packages.end()) {
@@ -569,21 +785,28 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
         return true;
       case HubHomeDock::Devices:
         HubHomeUiRefresh(ui, root);
-        ui->panel = HubHomePanel::Devices;
-        ui->status = ru ? "Устройства" : "Devices";
+        if (ui->panel == HubHomePanel::Devices && !ui->panel_closing) {
+          HubHomeRequestPanel(ui, HubHomePanel::None);
+        } else {
+          HubHomeRequestPanel(ui, HubHomePanel::Devices);
+        }
+        ui->status = HubHomeDockLabel(HubHomeDock::Devices, ru);
         return true;
       case HubHomeDock::Network:
-        ui->panel = HubHomePanel::None;
+        HubHomeRequestPanel(ui, HubHomePanel::None);
         if (action) action->kind = HubHomeActionKind::OpenNetworkSettings;
         return true;
       case HubHomeDock::Settings:
-        ui->panel = HubHomePanel::None;
+        HubHomeRequestPanel(ui, HubHomePanel::None);
         if (action) action->kind = HubHomeActionKind::OpenSettings;
         return true;
       case HubHomeDock::Lock:
         ui->locked = true;
         ui->panel = HubHomePanel::Lock;
+        ui->panel_closing = false;
+        ui->panel_alpha = 0.0;
         ui->hover_dock = -1;
+        ui->hover_dock_f = -1.0;
         Scrub(&ui->lock_password);
         ui->lock_error.clear();
         ui->recovery_mode = false;
@@ -594,7 +817,6 @@ bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
         break;
     }
   }
-  (void)ru;
   return false;
 }
 
@@ -606,8 +828,9 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
     return true;
   }
   if (!(ui->locked || ui->panel == HubHomePanel::Lock)) {
-    if (linux_code == 1 && ui->panel != HubHomePanel::None) {  // Esc
-      ui->panel = HubHomePanel::None;
+    if (linux_code == 1 && ui->panel != HubHomePanel::None &&
+        !ui->panel_closing) {  // Esc
+      HubHomeRequestPanel(ui, HubHomePanel::None);
       ui->status.clear();
       return true;
     }
@@ -627,8 +850,9 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
       }
       ui->recovery_mode = true;
       ui->recovery_phase = 0;
+      ui->recovery_share_slot = 0;
       Scrub(&ui->lock_password);
-      Scrub(&ui->recovery_input);
+      ui->recovery_share_inputs.assign(3, {});
       Scrub(&ui->recovery_new_pin);
       Scrub(&ui->recovery_new_confirm);
       ui->lock_error.clear();
@@ -638,12 +862,14 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
   if (linux_code != 60) ui->f2_streak = 0;
 
   if (linux_code == 1) {  // Esc
+    if (ui->recovery_reissue) return true;  // must save new shares
     if (ui->recovery_mode) {
-      Scrub(&ui->recovery_input);
+      for (auto& s : ui->recovery_share_inputs) Scrub(&s);
       Scrub(&ui->recovery_new_pin);
       Scrub(&ui->recovery_new_confirm);
       ui->recovery_mode = false;
       ui->recovery_phase = 0;
+      ui->recovery_share_slot = 0;
       ui->lock_error.clear();
       return true;
     }
@@ -651,6 +877,35 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
   }
 
   if (linux_code == 28) {  // Enter
+    if (ui->recovery_reissue) {
+      // Same as Next / Saved all click.
+      const int n = static_cast<int>(ui->recovery_shares.size());
+      const bool ru = ui->lang == "ru";
+      if (n <= 0) return true;
+      if (ui->recovery_view_index + 1 < n) {
+        ++ui->recovery_view_index;
+        ui->recovery_seen_mask |=
+            static_cast<uint8_t>(1u << ui->recovery_view_index);
+        return true;
+      }
+      const uint8_t need = static_cast<uint8_t>((1u << n) - 1u);
+      if ((ui->recovery_seen_mask & need) != need) {
+        ui->lock_error =
+            ru ? "Пролистайте все 5 кусков" : "View all 5 shares first";
+        ui->shake = 1.0;
+        return true;
+      }
+      for (auto& s : ui->recovery_shares) Scrub(&s);
+      ui->recovery_shares.clear();
+      ui->recovery_reissue = false;
+      ui->recovery_view_index = 0;
+      ui->recovery_seen_mask = 0;
+      ui->locked = false;
+      ui->panel = HubHomePanel::None;
+      ui->lock_error.clear();
+      ui->status = ru ? "Пароль сброшен" : "Password reset";
+      return true;
+    }
     if (ui->recovery_mode) return AdvanceRecovery(ui, root);
     return TryUnlock(ui, root);
   }
@@ -667,7 +922,7 @@ bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
   }
   if (ui->recovery_mode) {
     auto* f = ActiveRecoveryField(ui);
-    const size_t lim = (ui->recovery_phase == 0) ? 40 : kHubPasswordMax;
+    const size_t lim = (ui->recovery_phase == 0) ? 72 : kHubPasswordMax;
     const bool ascii = ui->recovery_phase != 0;
     if (f && !text.empty() && AppendUtf8Field(f, text, lim, ascii)) {
       ui->lock_error.clear();

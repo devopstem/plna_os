@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Status** | Accepted (Product Contract) |
-| **Date** | 2026-12-03 |
+| **Date** | 2026-12-03 (recovery 3-of-5: 2026-12-09) |
 | **Author** | Security by **devopstem** |
 | **Depends on** | [ADR-001](ADR-001-plna-os-architecture.md), [ADR-003](ADR-003-verified-boot-ab-images.md), [ADR-007](ADR-007-ecosystem-capabilities.md), [ADR-008](ADR-008-hard-core-security.md), [ADR-009](ADR-009-immutable-root-and-cells.md) |
 
@@ -65,8 +65,12 @@ Hub may be installed from a factory/ISO-style PLNA image (same rules as tablets:
 
 ### Recovery (owner only)
 
-- A **random recovery QR** (or sealed one-time code) is held by the club/store owner — **PIN reset only**, not daily enroll, not guest access.
-- Not printed as a standing password on the device bezel.
+- **Shamir 3-of-5** recovery shares (not Google Authenticator / TOTP). Master secret is 160-bit urandom; disk keeps only HMAC-SHA-512 of the master — never share material.
+- At claim (and again after a successful PIN reset) the Hub shows **five** share QR/codes (`PLNA-RSHARE:1:i/5:…`). Owner must view all five before continue; each share is custody offline (print / password manager / sealed note) in **separate** places.
+- **Any 3 distinct shares** reconstruct the master and reset owner PIN; 1–2 shares are useless. Duplicate indices / malformed bodies / HMAC mismatch → **fail closed** (recovery verifier stays).
+- After successful reset the old shares are **burned**; Hub mints a **new** 3-of-5 set that must be saved again before unlock continues.
+- PIN reset only — not daily enroll, not guest access. Not printed as a standing password on the device bezel.
+- Operator runbook: [docs/RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md).
 
 ### Guests / cashiers / players
 
@@ -224,7 +228,7 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 ## Security non-negotiables (this ADR)
 
 - Fail closed: bad signature / wrong audience / expired enroll → no role, no apps.
-- Enroll QR ≠ recovery QR.
+- Enroll QR ≠ recovery share QR (`PLNA-RSHARE` ≠ enroll payload).
 - Caps after enroll are **scoped** (`iot.room.vip-12`, not whole-site GPIO by default).
 - Guest cannot reach hub store URLs except through the already-approved package list applied at enroll/update.
 - Custom store apps still require publisher signature + hub listing ([ADR-001](ADR-001-plna-os-architecture.md) Ed25519 install path).
@@ -244,7 +248,7 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 **Costs / follow-ups**
 
 - Hub package store + QR mint UX must be built as product `.plna` + `packaged`/`securityd` APIs.
-- Site key ceremony and recovery QR custody need operator runbooks.
+- Site key ceremony and **3-of-5 recovery share** custody: [RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md).
 - Board enablement remains per panel/SoC; enroll does not remove HAL work.
 - Enroll claim schema + command/role catalogs: **Done** — [`schemas/enroll.schema.json`](../schemas/enroll.schema.json), [ADR-012](ADR-012-platform-command-surface.md).
 

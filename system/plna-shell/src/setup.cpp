@@ -37,6 +37,12 @@ bool FontScaleOk(std::string_view scale) {
   return scale == "small" || scale == "medium" || scale == "large";
 }
 
+double FontScaleMul(std::string_view scale) {
+  if (scale == "small") return 0.90;
+  if (scale == "large") return 1.18;
+  return 1.0;
+}
+
 UiPrefs LoadUiPrefs(const std::string& root) {
   UiPrefs p;
   const fs::path locale = fs::path(root) / "data" / "system" / "locale.json";
@@ -126,8 +132,13 @@ bool ThemeExists(const std::string& root, const std::string& theme) {
       theme.find('/') != std::string::npos) {
     return false;
   }
-  return fs::is_regular_file(fs::path(root) / "plna" / "themes" /
-                             (theme + ".json"));
+  if (fs::is_regular_file(fs::path(root) / "plna" / "themes" /
+                          (theme + ".json"))) {
+    return true;
+  }
+  // Match ListThemeIds fallback: scaffold sysroots may omit themes/ stamp.
+  // Builtin default must still Save — otherwise Settings Save always DENIED.
+  return theme == "glass_neon";
 }
 
 }

@@ -44,7 +44,12 @@ struct HubOobeUi {
   int name_index = 0;
   std::string password;
   std::string password_confirm;
+  // Dual-field password step: 0 = create, 1 = confirm (both visible).
+  int password_focus = 0;
+  // Legacy name kept for title/status; true while confirm still empty/unfocused.
   bool password_first = true;
+  // Swallow Enter/Next briefly after focus changes (key-repeat).
+  int password_confirm_gate = 0;
   bool show_password = true;  // default visible so typing is readable
   bool osk_shift = false;
   bool caps_lock = false;
@@ -53,13 +58,18 @@ struct HubOobeUi {
   bool login_error = false;
   double login_shake = 0;
   std::string field_error;  // shown under password / login field
-  std::string recovery_secret;  // plaintext once; scrub after Continue
-  int f2_streak = 0;            // F2×5 on Login → recovery entry
-  bool recovery_entry = false;  // Login: enter recovery code path
-  std::string recovery_input;
+  // Shamir 3-of-5 shares (plaintext once). Scrub after custody Continue.
+  std::vector<std::string> recovery_shares;
+  int recovery_view_index = 0;     // 0..4 while showing shares
+  uint8_t recovery_seen_mask = 0;  // bit i set after viewing share i
+  int f2_streak = 0;               // F2×5 on Login → recovery entry
+  bool recovery_entry = false;     // Login: enter recovery shares path
+  // Collect exactly 3 shares, then new PIN + confirm.
+  std::vector<std::string> recovery_share_inputs;  // size 3
+  int recovery_share_slot = 0;                    // 0..2 while phase==0
   std::string recovery_new_pin;
   std::string recovery_new_confirm;
-  int recovery_phase = 0;  // 0=code 1=new pin 2=confirm
+  int recovery_phase = 0;  // 0=shares 1=new pin 2=confirm
   std::string status = "Select language";
   // Passed through to Hub claim. Empty seed dir uses {root}/plna/seed-packages.
   std::string seed_packages_dir;
@@ -70,8 +80,10 @@ struct HubOobeUi {
   std::chrono::steady_clock::time_point splash_until{};
 };
 
-// Group base32 for display: XXXX-XXXX-...
+// Group base32 for display: XXXX-XXXX-... (legacy / share body).
 std::string FormatRecoveryDisplay(std::string_view secret);
+// Encoded share "1BODY..." → "1: XXXX-XXXX-...".
+std::string FormatEncodedRecoveryShare(std::string_view encoded);
 
 struct HubOobeLayout {
   double cx = 480;
@@ -113,6 +125,7 @@ struct HubOobeLayout {
   double field_w = 340;
   double field_h = 44;
   double field_x = 0;
+  double confirm_y = 262;  // second password field (Password step)
   double toggle_y = 262;
   double toggle_w = 110;
   double toggle_h = 36;

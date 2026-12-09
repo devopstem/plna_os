@@ -35,6 +35,23 @@ constexpr int kContentX0 = 348;
 constexpr int kSearchX = 64;
 constexpr int kSearchY = 168;
 constexpr int kSearchH = 34;
+constexpr double kCardW = 520;
+constexpr double kRowH = 46;
+
+// Content hit Y — keep paint + click in sync (OS settings cards).
+constexpr double kSysCardY = 228;
+constexpr double kSysBtnY = 428;
+constexpr double kNetStatusY = 228;
+constexpr double kNetBtnY = 318;
+constexpr double kNetListY = 372;
+constexpr double kAppLangY = 228;
+constexpr double kAppThemeY = 300;
+constexpr double kAppFontY = 372;
+constexpr double kAppBrightY = 444;
+constexpr double kSecBtnY = 228;
+constexpr double kSecCardY = 288;
+constexpr double kDangerWarnY = 228;
+constexpr double kDangerBtnY = 318;
 
 void Scrub(std::string* s) {
   if (!s || s->empty()) return;
@@ -197,18 +214,104 @@ bool TryUnlock(SetupUi* ui, const std::string& root) {
   return true;
 }
 
+void RoundRect(cairo_t* cr, double x, double y, double w, double h, double r) {
+  if (r < 1.0) {
+    cairo_rectangle(cr, x, y, w, h);
+    return;
+  }
+  cairo_new_path(cr);
+  cairo_move_to(cr, x + r, y);
+  cairo_arc(cr, x + w - r, y + r, r, -1.5708, 0);
+  cairo_arc(cr, x + w - r, y + h - r, r, 0, 1.5708);
+  cairo_arc(cr, x + r, y + h - r, r, 1.5708, 3.1416);
+  cairo_arc(cr, x + r, y + r, r, 3.1416, 4.7124);
+  cairo_close_path(cr);
+}
+
 void DrawBtn(cairo_t* cr, double x, double y, double w, double h, const char* lab,
              bool on, double ar, double ag, double ab) {
-  cairo_rectangle(cr, x, y, w, h);
-  cairo_set_source_rgba(cr, ar, ag, ab, on ? 0.55 : 0.22);
-  cairo_fill(cr);
-  cairo_set_source_rgb(cr, 0.92, 0.96, 0.92);
+  RoundRect(cr, x, y, w, h, 10);
+  cairo_set_source_rgba(cr, ar, ag, ab, on ? 0.50 : 0.18);
+  cairo_fill_preserve(cr);
+  cairo_set_source_rgba(cr, ar, ag, ab, on ? 0.85 : 0.35);
+  cairo_set_line_width(cr, 1.1);
+  cairo_stroke(cr);
+  cairo_set_source_rgb(cr, 0.94, 0.97, 0.95);
   cairo_set_font_size(cr, 13);
-  cairo_move_to(cr, x + 12, y + h * 0.65);
+  cairo_text_extents_t te{};
+  cairo_text_extents(cr, lab, &te);
+  cairo_move_to(cr, x + (w - te.width) / 2.0 - te.x_bearing,
+                y + (h + te.height) / 2.0);
   cairo_show_text(cr, lab);
 }
 
+void DrawCard(cairo_t* cr, double x, double y, double w, double h, double ar,
+              double ag, double ab) {
+  RoundRect(cr, x, y, w, h, 14);
+  cairo_set_source_rgba(cr, 0.15, 0.17, 0.19, 0.96);
+  cairo_fill_preserve(cr);
+  cairo_set_source_rgba(cr, ar, ag, ab, 0.20);
+  cairo_set_line_width(cr, 1.0);
+  cairo_stroke(cr);
+}
+
+void DrawSectionCaption(cairo_t* cr, double x, double y, const char* text,
+                        double ar, double ag, double ab) {
+  cairo_set_source_rgba(cr, ar, ag, ab, 0.75);
+  cairo_set_font_size(cr, 11);
+  cairo_move_to(cr, x, y);
+  cairo_show_text(cr, text);
+}
+
+// OS settings row: caption left, value right (not a prose paragraph).
+void DrawInfoRow(cairo_t* cr, double x, double y, double w, double h,
+                 const char* label, const std::string& value, bool divider) {
+  cairo_set_source_rgba(cr, 0.58, 0.64, 0.62, 1.0);
+  cairo_set_font_size(cr, 12);
+  cairo_move_to(cr, x + 18, y + 18);
+  cairo_show_text(cr, label);
+  std::string shown = value;
+  if (shown.size() > 42) shown = shown.substr(0, 40) + "…";
+  cairo_set_source_rgb(cr, 0.93, 0.96, 0.94);
+  cairo_set_font_size(cr, 14);
+  cairo_text_extents_t te{};
+  cairo_text_extents(cr, shown.c_str(), &te);
+  double vx = x + w - 18 - te.width;
+  if (vx < x + 150) vx = x + 150;
+  cairo_move_to(cr, vx, y + h * 0.62);
+  cairo_show_text(cr, shown.c_str());
+  if (divider) {
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.07);
+    cairo_set_line_width(cr, 1.0);
+    cairo_move_to(cr, x + 16, y + h);
+    cairo_line_to(cr, x + w - 16, y + h);
+    cairo_stroke(cr);
+  }
+}
+
 bool Ru(const SetupUi& ui) { return ui.prefs.lang == "ru"; }
+
+void QueueSetupToast(SetupUi* ui, const std::string& text, bool error) {
+  if (!ui) return;
+  ui->toast_pending = true;
+  ui->toast_error = error;
+  ui->toast_text = text;
+}
+
+// Persist ui_prefs + locale; status + toast show DENIED on fail (never silent).
+bool PersistSetupPrefs(SetupUi* ui, const std::string& root,
+                       const char* ok_en, const char* ok_ru) {
+  if (!ui) return false;
+  std::string err;
+  if (!SaveUiPrefs(root, ui->prefs, &err)) {
+    ui->status = err.empty() ? "DENIED: save prefs" : err;
+    QueueSetupToast(ui, ui->status, true);
+    return false;
+  }
+  ui->status = Ru(*ui) ? ok_ru : ok_en;
+  QueueSetupToast(ui, ui->status, false);
+  return true;
+}
 
 const char* PanelLabel(SetupPanel p, bool ru) {
   switch (p) {
@@ -314,11 +417,11 @@ void DrawSideItem(cairo_t* cr, int index, SetupPanel p, bool on, bool ru,
   const double y = NavY(index);
   const double w = kSideW - 16;
   if (on) {
-    cairo_rectangle(cr, x, y, w, kNavH);
+    RoundRect(cr, x, y, w, kNavH, 10);
     cairo_set_source_rgb(cr, 0.16, 0.17, 0.19);
     cairo_fill(cr);
-    cairo_rectangle(cr, x, y + 6, 3, kNavH - 12);
-    cairo_set_source_rgb(cr, ar, ag, ab);
+    RoundRect(cr, x, y + 6, 3, kNavH - 12, 1.5);
+    cairo_set_source_rgba(cr, ar, ag, ab, 0.95);
     cairo_fill(cr);
   }
   DrawNavIcon(cr, p, x + 28, y + kNavH / 2.0);
@@ -386,27 +489,30 @@ void SetupUiClose(SetupUi* ui) {
 void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
                   double ar, double ag, double ab) {
   const bool ru = Ru(ui);
-  // Win11-like chrome: dark nav rail + content pane.
-  cairo_rectangle(cr, 48, 120, kSideW + 24, height - 180);
-  cairo_set_source_rgb(cr, 0.10, 0.11, 0.12);
+  const double pane_h = height - 180.0;
+  const double content_w =
+      std::max(280.0, static_cast<double>(width) - 96.0 - (kSideW + 24));
+  const double card_w = std::min(kCardW, content_w - 28.0);
+
+  // Glass chrome: nav rail + content pane (rounded, not flat book pages).
+  RoundRect(cr, 48, 120, kSideW + 24, pane_h, 16);
+  cairo_set_source_rgb(cr, 0.09, 0.10, 0.11);
   cairo_fill(cr);
-  cairo_rectangle(cr, 48 + kSideW + 24, 120, width - 96 - (kSideW + 24),
-                  height - 180);
-  cairo_set_source_rgb(cr, 0.13, 0.14, 0.15);
+  RoundRect(cr, 48 + kSideW + 24, 120, content_w, pane_h, 16);
+  cairo_set_source_rgb(cr, 0.12, 0.13, 0.14);
   cairo_fill(cr);
 
-  cairo_set_source_rgb(cr, 0.92, 0.94, 0.95);
+  cairo_set_source_rgb(cr, 0.94, 0.96, 0.95);
   cairo_set_font_size(cr, 20);
   cairo_move_to(cr, 64, 152);
   cairo_show_text(cr, ru ? "Параметры" : "Settings");
-  cairo_set_source_rgb(cr, 0.65, 0.70, 0.68);
+  cairo_set_source_rgb(cr, 0.58, 0.64, 0.62);
   cairo_set_font_size(cr, 12);
   cairo_move_to(cr, 64, height - 28);
   cairo_show_text(cr, ui.status.c_str());
   if (ui.reboot_hint) {
     cairo_set_source_rgb(cr, 0.91, 0.72, 0.29);
     cairo_move_to(cr, kContentX0, height - 28);
-    // powerd has no reboot API — preference hint only.
     cairo_show_text(cr, ru ? "Язык сохранён (reboot API нет)"
                            : "Language saved (no reboot API)");
   }
@@ -414,68 +520,77 @@ void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
   if (ui.step == SetupStep::Pin || ui.step == SetupStep::ConfirmReset) {
     const bool reset = ui.step == SetupStep::ConfirmReset;
     const std::string& field = reset ? ui.reset_pin : ui.pin;
-    cairo_set_source_rgb(cr, 0.92, 0.95, 0.93);
+    DrawCard(cr, 72, 188, 400, 220, ar, ag, ab);
+    cairo_set_source_rgb(cr, 0.94, 0.97, 0.95);
     cairo_set_font_size(cr, 18);
-    cairo_move_to(cr, 72, 210);
+    cairo_move_to(cr, 92, 222);
     cairo_show_text(cr, reset ? (ru ? "Подтвердите пароль владельца"
                                     : "Confirm owner password")
                               : (ru ? "Пароль владельца"
                                     : "Owner password"));
     cairo_set_font_size(cr, 12);
-    cairo_set_source_rgb(cr, 0.65, 0.72, 0.68);
-    cairo_move_to(cr, 72, 232);
+    cairo_set_source_rgb(cr, 0.60, 0.66, 0.64);
+    cairo_move_to(cr, 92, 246);
     cairo_show_text(
-        cr, ru ? "Клавиатура EN/RU (Alt+Shift) · Backspace · Enter"
-               : "Keyboard EN/RU (Alt+Shift) · Backspace · Enter");
+        cr, ru ? "Клавиатура · Backspace · Enter"
+               : "Keyboard · Backspace · Enter");
     const std::string shown =
         field.empty() ? (ru ? "введите пароль…" : "type password…")
                       : std::string(field.size(), '*');
-    cairo_rectangle(cr, 72, 250, 360, 44);
+    RoundRect(cr, 92, 264, 360, 44, 10);
     cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.75);
-    cairo_fill(cr);
+    cairo_fill_preserve(cr);
+    cairo_set_source_rgba(cr, ar, ag, ab, 0.45);
+    cairo_stroke(cr);
     cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
     cairo_set_font_size(cr, 16);
-    cairo_move_to(cr, 88, 278);
+    cairo_move_to(cr, 108, 292);
     cairo_show_text(cr, shown.c_str());
-    DrawBtn(cr, 72, 320, 140, 44,
+    DrawBtn(cr, 92, 328, 140, 44,
             reset ? (ru ? "Сбросить" : "Reset") : (ru ? "Войти" : "Unlock"),
             true, ar, ag, ab);
-    DrawBtn(cr, 230, 320, 120, 44, ru ? "Отмена" : "Cancel", false, ar, ag, ab);
+    DrawBtn(cr, 250, 328, 120, 44, ru ? "Отмена" : "Cancel", false, ar, ag, ab);
     return;
   }
 
   if (ui.step == SetupStep::ChangePin) {
-    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-    cairo_set_font_size(cr, 14);
-    cairo_move_to(cr, 72, 230);
-    cairo_show_text(cr, ru ? "Смена пароля владельца (Tab · Enter)"
-                           : "Change owner password (Tab · Enter)");
+    DrawCard(cr, 72, 188, 420, 300, ar, ag, ab);
+    cairo_set_source_rgb(cr, 0.94, 0.97, 0.95);
+    cairo_set_font_size(cr, 15);
+    cairo_move_to(cr, 92, 220);
+    cairo_show_text(cr, ru ? "Смена пароля (Tab · Enter)"
+                           : "Change password (Tab · Enter)");
     const char* labs[3] = {ru ? "Текущий" : "Current", ru ? "Новый" : "New",
                            ru ? "Ещё раз" : "Confirm"};
     const std::string* fields[3] = {&ui.pin_cur, &ui.pin_new, &ui.pin_confirm};
     for (int i = 0; i < 3; ++i) {
-      const double y = 250 + i * 56;
-      cairo_set_source_rgb(cr, 0.7, 0.8, 0.75);
-      cairo_move_to(cr, 72, y);
+      const double y = 240 + i * 56;
+      cairo_set_source_rgb(cr, 0.62, 0.68, 0.66);
+      cairo_set_font_size(cr, 12);
+      cairo_move_to(cr, 92, y);
       cairo_show_text(cr, labs[i]);
-      cairo_rectangle(cr, 72, y + 8, 360, 36);
-      cairo_set_source_rgba(cr, ar, ag, ab, ui.pin_field == i ? 0.35 : 0.18);
-      cairo_fill(cr);
+      RoundRect(cr, 92, y + 6, 360, 36, 8);
+      cairo_set_source_rgba(cr, ar, ag, ab, ui.pin_field == i ? 0.35 : 0.14);
+      cairo_fill_preserve(cr);
+      cairo_set_source_rgba(cr, ar, ag, ab, ui.pin_field == i ? 0.7 : 0.25);
+      cairo_stroke(cr);
       cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
       const std::string shown =
           fields[i]->empty() ? "" : std::string(fields[i]->size(), '*');
-      cairo_move_to(cr, 88, y + 32);
+      cairo_move_to(cr, 108, y + 30);
       cairo_show_text(cr, shown.c_str());
     }
-    DrawBtn(cr, 72, 430, 140, 44, "Submit", true, ar, ag, ab);
-    DrawBtn(cr, 230, 430, 120, 44, "Cancel", false, ar, ag, ab);
+    DrawBtn(cr, 92, 420, 140, 44, ru ? "Сохранить" : "Submit", true, ar, ag, ab);
+    DrawBtn(cr, 250, 420, 120, 44, ru ? "Отмена" : "Cancel", false, ar, ag, ab);
     return;
   }
 
-  // Search (Win11-like "Find a setting")
-  cairo_rectangle(cr, kSearchX, kSearchY, kSideW - 16, kSearchH);
+  // Search
+  RoundRect(cr, kSearchX, kSearchY, kSideW - 16, kSearchH, 8);
   cairo_set_source_rgb(cr, ui.search_focus ? 0.18 : 0.12, 0.14, 0.16);
-  cairo_fill(cr);
+  cairo_fill_preserve(cr);
+  cairo_set_source_rgba(cr, ar, ag, ab, ui.search_focus ? 0.45 : 0.18);
+  cairo_stroke(cr);
   cairo_set_source_rgb(cr, 0.55, 0.60, 0.58);
   cairo_set_font_size(cr, 12);
   cairo_move_to(cr, kSearchX + 12, kSearchY + 22);
@@ -485,7 +600,6 @@ void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
           : ui.search;
   cairo_show_text(cr, search_ph.c_str());
 
-  // Sidebar nav with icons + accent rail
   int shown = 0;
   for (int i = 0; i < 5; ++i) {
     const auto p = static_cast<SetupPanel>(i);
@@ -499,120 +613,164 @@ void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
           ru ? "Выход" : "Exit", false, ar, ag, ab);
 
   const double cx = kContentX0;
-  cairo_set_source_rgb(cr, 0.95, 0.96, 0.97);
+  cairo_set_source_rgb(cr, 0.96, 0.97, 0.97);
   cairo_set_font_size(cr, 22);
-  cairo_move_to(cr, cx, 200);
+  cairo_move_to(cr, cx, 168);
   cairo_show_text(cr, PanelLabel(ui.panel, ru));
+  cairo_set_source_rgba(cr, 0.58, 0.64, 0.62, 1.0);
+  cairo_set_font_size(cr, 12);
+  cairo_move_to(cr, cx, 188);
+  const char* sub = "";
+  switch (ui.panel) {
+    case SetupPanel::System:
+      sub = ru ? "Об этом хабе" : "About this Hub";
+      break;
+    case SetupPanel::Network:
+      sub = ru ? "Wi‑Fi через netd" : "Wi‑Fi via netd";
+      break;
+    case SetupPanel::Appearance:
+      sub = ru ? "Язык, тема, текст" : "Language, theme, text";
+      break;
+    case SetupPanel::Security:
+      sub = ru ? "Пароль и ключи сайта" : "Password and site keys";
+      break;
+    case SetupPanel::Danger:
+      sub = ru ? "Необратимые действия" : "Irreversible actions";
+      break;
+  }
+  cairo_show_text(cr, sub);
 
   if (ui.panel == SetupPanel::Network) {
-    cairo_set_font_size(cr, 13);
-    cairo_set_source_rgb(cr, 0.70, 0.76, 0.74);
-    cairo_move_to(cr, cx, 230);
-    cairo_show_text(cr, ru ? "Wi‑Fi и состояние сети (через netd)"
-                           : "Wi‑Fi and link status (via netd)");
-    cairo_move_to(cr, cx, 252);
-    cairo_show_text(cr, ui.wifi_line.c_str());
-    cairo_move_to(cr, cx, 274);
-    cairo_show_text(cr, ru ? "Ethernet / прокси: нет API (не рисуем фейк)"
-                           : "Ethernet / proxy: no API yet (no fake UI)");
-    DrawBtn(cr, cx, 292, 120, 36, ru ? "Обновить" : "Scan", true, ar, ag, ab);
-    DrawBtn(cr, cx + 140, 292, 140, 36, ru ? "Выбрать (stub)" : "Select (stub)",
-            true, ar,
-           ag, ab);
-    DrawBtn(cr, cx + 300, 292, 140, 36,
-            ru ? "Забыть (stub)" : "Forget (stub)", true, ar, ag, ab);
-    const int max_rows = 6;
+    DrawCard(cr, cx, kNetStatusY, card_w, 72, ar, ag, ab);
+    DrawInfoRow(cr, cx, kNetStatusY, card_w, 36,
+                ru ? "Состояние" : "Status", ui.wifi_line, true);
+    DrawInfoRow(cr, cx, kNetStatusY + 36, card_w, 36,
+                ru ? "Ethernet / прокси" : "Ethernet / proxy",
+                ru ? "нет API" : "no API yet", false);
+    DrawBtn(cr, cx, kNetBtnY, 110, 36, ru ? "Обновить" : "Scan", true, ar, ag,
+            ab);
+    DrawBtn(cr, cx + 122, kNetBtnY, 120, 36, ru ? "Подключить" : "Connect", true,
+            ar, ag, ab);
+    DrawBtn(cr, cx + 254, kNetBtnY, 110, 36, ru ? "Забыть" : "Forget", true, ar,
+            ag, ab);
+
+    const int max_rows = 5;
+    const double list_h = 12.0 + max_rows * 36.0;
+    DrawCard(cr, cx, kNetListY, card_w, list_h, ar, ag, ab);
+    DrawSectionCaption(cr, cx + 18, kNetListY + 16,
+                       ru ? "ДОСТУПНЫЕ СЕТИ" : "AVAILABLE NETWORKS", ar, ag, ab);
+    if (ui.wifi_scan.empty()) {
+      cairo_set_source_rgba(cr, 0.62, 0.68, 0.66, 1.0);
+      cairo_set_font_size(cr, 13);
+      cairo_move_to(cr, cx + 18, kNetListY + 48);
+      cairo_show_text(cr, ru ? "Пусто — нажмите Обновить"
+                             : "Empty — tap Scan");
+    }
     for (int row = 0; row < max_rows; ++row) {
       const int idx = ui.wifi_scroll + row;
       if (idx < 0 || idx >= static_cast<int>(ui.wifi_scan.size())) break;
       const auto& e = ui.wifi_scan[static_cast<size_t>(idx)];
-      const double y = 348 + row * 32;
+      const double y = kNetListY + 24 + row * 36;
       if (idx == ui.wifi_index) {
-        cairo_rectangle(cr, cx, y - 18, 420, 28);
-        cairo_set_source_rgba(cr, ar, ag, ab, 0.25);
+        RoundRect(cr, cx + 8, y, card_w - 16, 32, 8);
+        cairo_set_source_rgba(cr, ar, ag, ab, 0.22);
         cairo_fill(cr);
       }
-      cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-      cairo_move_to(cr, cx + 8, y);
+      cairo_set_source_rgb(cr, 0.92, 0.96, 0.93);
+      cairo_set_font_size(cr, 13);
+      cairo_move_to(cr, cx + 18, y + 21);
       const std::string line =
-          e.ssid + "  " + std::to_string(e.signal) + "dB  " + e.security;
-      cairo_show_text(cr, line.substr(0, 56).c_str());
+          e.ssid + "  ·  " + std::to_string(e.signal) + " dB  ·  " + e.security;
+      cairo_show_text(cr, line.substr(0, 54).c_str());
     }
   } else if (ui.panel == SetupPanel::Appearance) {
-    cairo_set_source_rgb(cr, 0.70, 0.76, 0.74);
-    cairo_set_font_size(cr, 13);
-    cairo_move_to(cr, cx, 230);
-    cairo_show_text(cr, ru ? "Язык, тема и размер текста"
-                           : "Language, theme, and text size");
-    DrawBtn(cr, cx, 250, 80, 40, "EN", ui.prefs.lang == "en", ar, ag, ab);
-    DrawBtn(cr, cx + 100, 250, 80, 40, "RU", ui.prefs.lang == "ru", ar, ag, ab);
-    DrawBtn(cr, cx, 310, 80, 40, "<", false, ar, ag, ab);
-    DrawBtn(cr, cx + 100, 310, 220, 40, ui.prefs.theme.c_str(), true, ar, ag, ab);
-    DrawBtn(cr, cx, 370, 100, 40, ru ? "Мелкий" : "Small",
-           ui.prefs.font_scale == "small", ar, ag, ab);
-    DrawBtn(cr, cx + 120, 370, 110, 40, ru ? "Средний" : "Medium",
-           ui.prefs.font_scale == "medium", ar, ag, ab);
-    DrawBtn(cr, cx + 250, 370, 100, 40, ru ? "Крупный" : "Large",
-           ui.prefs.font_scale == "large", ar, ag, ab);
-    DrawBtn(cr, cx, 430, 80, 40, "-", false, ar, ag, ab);
-    DrawBtn(cr, cx + 100, 430, 80, 40, "+", false, ar, ag, ab);
-    cairo_set_source_rgb(cr, 0.85, 0.9, 0.85);
-    cairo_move_to(cr, cx + 200, 456);
-    const std::string br =
-        (ru ? "Яркость " : "Brightness ") + std::to_string(ui.prefs.brightness) +
-        "%";
+    DrawCard(cr, cx, kAppLangY, card_w, 56, ar, ag, ab);
+    DrawSectionCaption(cr, cx + 18, kAppLangY + 16,
+                       ru ? "ЯЗЫК" : "LANGUAGE", ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 196, kAppLangY + 10, 80, 36, "EN",
+            ui.prefs.lang == "en", ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 106, kAppLangY + 10, 80, 36, "RU",
+            ui.prefs.lang == "ru", ar, ag, ab);
+
+    DrawCard(cr, cx, kAppThemeY, card_w, 56, ar, ag, ab);
+    DrawSectionCaption(cr, cx + 18, kAppThemeY + 16, ru ? "ТЕМА" : "THEME", ar,
+                       ag, ab);
+    DrawBtn(cr, cx + card_w - 286, kAppThemeY + 10, 44, 36, "<", false, ar, ag,
+            ab);
+    DrawBtn(cr, cx + card_w - 232, kAppThemeY + 10, 160, 36,
+            ui.prefs.theme.c_str(), true, ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 62, kAppThemeY + 10, 44, 36, ">", false, ar, ag,
+            ab);
+
+    DrawCard(cr, cx, kAppFontY, card_w, 56, ar, ag, ab);
+    DrawSectionCaption(cr, cx + 18, kAppFontY + 16, ru ? "ТЕКСТ" : "TEXT SIZE",
+                       ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 316, kAppFontY + 10, 90, 36,
+            ru ? "Мелкий" : "Small", ui.prefs.font_scale == "small", ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 216, kAppFontY + 10, 100, 36,
+            ru ? "Средний" : "Medium", ui.prefs.font_scale == "medium", ar, ag,
+            ab);
+    DrawBtn(cr, cx + card_w - 106, kAppFontY + 10, 90, 36,
+            ru ? "Крупный" : "Large", ui.prefs.font_scale == "large", ar, ag,
+            ab);
+
+    DrawCard(cr, cx, kAppBrightY, card_w, 56, ar, ag, ab);
+    const std::string br = std::to_string(ui.prefs.brightness) + "%";
+    DrawSectionCaption(cr, cx + 18, kAppBrightY + 16,
+                       ru ? "ЯРКОСТЬ" : "BRIGHTNESS", ar, ag, ab);
+    DrawBtn(cr, cx + card_w - 196, kAppBrightY + 10, 44, 36, "−", false, ar, ag,
+            ab);
+    cairo_set_source_rgb(cr, 0.92, 0.96, 0.93);
+    cairo_set_font_size(cr, 14);
+    cairo_text_extents_t be{};
+    cairo_text_extents(cr, br.c_str(), &be);
+    cairo_move_to(cr, cx + card_w - 140 - be.width / 2.0, kAppBrightY + 34);
     cairo_show_text(cr, br.c_str());
+    DrawBtn(cr, cx + card_w - 106, kAppBrightY + 10, 44, 36, "+", false, ar, ag,
+            ab);
   } else if (ui.panel == SetupPanel::Security) {
-    DrawBtn(cr, cx, 250, 240, 40,
+    DrawBtn(cr, cx, kSecBtnY, 260, 40,
             ru ? "Сменить пароль владельца" : "Change owner password", true, ar,
             ag, ab);
-    cairo_set_font_size(cr, 13);
-    cairo_set_source_rgb(cr, 0.7, 0.8, 0.75);
-    cairo_move_to(cr, cx, 320);
-    cairo_show_text(cr, ru ? "Публичный ключ хаба (отпечаток):"
-                           : "Hub public key (fingerprint):");
-    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-    cairo_move_to(cr, cx, 344);
-    cairo_show_text(cr, ui.hub_pubkey_fp.c_str());
-    cairo_set_source_rgb(cr, 0.55, 0.65, 0.58);
-    cairo_move_to(cr, cx, 380);
-    cairo_show_text(cr, ru ? "Журнал аудита: пока нет"
-                           : "Audit log: not configured yet");
+    DrawCard(cr, cx, kSecCardY, card_w, kRowH * 2 + 8, ar, ag, ab);
+    DrawInfoRow(cr, cx, kSecCardY + 4, card_w, kRowH,
+                ru ? "Ключ хаба" : "Hub public key", ui.hub_pubkey_fp, true);
+    DrawInfoRow(cr, cx, kSecCardY + 4 + kRowH, card_w, kRowH,
+                ru ? "Аудит" : "Audit log",
+                ru ? "ещё не настроен" : "not configured yet", false);
   } else if (ui.panel == SetupPanel::System) {
-    cairo_set_font_size(cr, 14);
-    cairo_set_source_rgb(cr, 0.70, 0.76, 0.74);
-    cairo_move_to(cr, cx, 230);
-    cairo_show_text(cr, ru ? "Об этом хабе и обновлениях ОС"
-                           : "About this Hub and OS updates");
-    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-    cairo_move_to(cr, cx, 260);
-    cairo_show_text(cr, ((ru ? "Имя: " : "Name: ") + ui.hub_name).c_str());
-    cairo_move_to(cr, cx, 290);
-    cairo_show_text(cr, ui.about_line.c_str());
-    cairo_move_to(cr, cx, 320);
-    cairo_show_text(cr, ((ru ? "Обновления: " : "Updates: ") + ui.ota_line).c_str());
-    cairo_move_to(cr, cx, 350);
-    cairo_show_text(cr, ((ru ? "Питание: " : "Power: ") + ui.power_line).c_str());
-    DrawBtn(cr, cx, 380, 220, 40,
+    DrawCard(cr, cx, kSysCardY, card_w, kRowH * 4 + 8, ar, ag, ab);
+    DrawInfoRow(cr, cx, kSysCardY + 4, card_w, kRowH,
+                ru ? "Имя хаба" : "Hub name", ui.hub_name, true);
+    DrawInfoRow(cr, cx, kSysCardY + 4 + kRowH, card_w, kRowH,
+                ru ? "О системе" : "About", ui.about_line, true);
+    DrawInfoRow(cr, cx, kSysCardY + 4 + kRowH * 2, card_w, kRowH,
+                ru ? "Обновления" : "Updates", ui.ota_line, true);
+    DrawInfoRow(cr, cx, kSysCardY + 4 + kRowH * 3, card_w, kRowH,
+                ru ? "Питание" : "Power", ui.power_line, false);
+    DrawBtn(cr, cx, kSysBtnY, 240, 40,
             ru ? "Проверить обновления" : "Check for updates", true, ar, ag, ab);
   } else if (ui.panel == SetupPanel::Danger) {
-    cairo_set_source_rgb(cr, 1.0, 0.45, 0.35);
+    DrawCard(cr, cx, kDangerWarnY, card_w, 72, 1.0, 0.35, 0.28);
+    cairo_set_source_rgb(cr, 1.0, 0.55, 0.42);
     cairo_set_font_size(cr, 13);
-    cairo_move_to(cr, cx, 240);
-    cairo_show_text(cr, ru ? "Опасные действия — нужен пароль владельца"
-                           : "Destructive actions require Owner password");
-    DrawBtn(cr, cx, 280, 220, 44,
-            ru ? "Сброс до заводских" : "Factory Reset", true, 1.0, 0.3, 0.2);
-    // No Reboot/Shutdown buttons — powerd has no such methods (fail closed).
-    cairo_set_source_rgb(cr, 0.55, 0.6, 0.58);
+    cairo_move_to(cr, cx + 18, kDangerWarnY + 28);
+    cairo_show_text(cr, ru ? "Нужен пароль владельца"
+                           : "Owner password required");
+    cairo_set_source_rgba(cr, 0.75, 0.70, 0.68, 1.0);
     cairo_set_font_size(cr, 12);
-    cairo_move_to(cr, cx, 350);
-    cairo_show_text(cr, ui.power_line.c_str());
-    cairo_move_to(cr, cx, 380);
-    cairo_show_text(cr, ru ? "Reboot/Shutdown: нет в powerd (не рисуем кнопки)"
-                           : "Reboot/Shutdown: not in powerd (no fake buttons)");
+    cairo_move_to(cr, cx + 18, kDangerWarnY + 52);
+    cairo_show_text(cr, ru ? "Стирает enroll / PIN / ключи / Store / Wi‑Fi"
+                           : "Wipes enroll / PIN / keys / Store / Wi‑Fi");
+    DrawBtn(cr, cx, kDangerBtnY, 240, 44,
+            ru ? "Сброс до заводских" : "Factory Reset", true, 1.0, 0.3, 0.2);
+    DrawCard(cr, cx, kDangerBtnY + 60, card_w, kRowH * 2 + 8, ar, ag, ab);
+    DrawInfoRow(cr, cx, kDangerBtnY + 64, card_w, kRowH,
+                ru ? "Питание" : "Power", ui.power_line, true);
+    DrawInfoRow(cr, cx, kDangerBtnY + 64 + kRowH, card_w, kRowH,
+                "Reboot / Shutdown",
+                ru ? "нет в powerd" : "not in powerd", false);
   }
-  (void)width;
 }
 
 bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
@@ -620,8 +778,8 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
   if (!ui || !ui->open) return false;
 
   if (ui->step == SetupStep::Pin) {
-    if (Hit(x, y, 72, 320, 140, 44)) return TryUnlock(ui, root);
-    if (Hit(x, y, 230, 320, 120, 44)) {
+    if (Hit(x, y, 92, 328, 140, 44)) return TryUnlock(ui, root);
+    if (Hit(x, y, 250, 328, 120, 44)) {
       SetupUiClose(ui);
       return true;
     }
@@ -629,21 +787,23 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
   }
 
   if (ui->step == SetupStep::ConfirmReset) {
-    if (Hit(x, y, 72, 320, 140, 44)) {
+    if (Hit(x, y, 92, 328, 140, 44)) {
       std::string err;
       if (!FactoryResetHub(root, ui->reset_pin, &err)) {
         ui->status = err.empty() ? "DENIED: factory reset" : err;
+        QueueSetupToast(ui, ui->status, true);
         Scrub(&ui->reset_pin);
         return true;
       }
       Scrub(&ui->reset_pin);
       ui->status = "Factory reset OK — blank OOBE";
+      QueueSetupToast(ui, ui->status, false);
       ui->reclaim_hub = true;
       ui->open = false;
       ui->unlocked = false;
       return true;
     }
-    if (Hit(x, y, 230, 320, 120, 44)) {
+    if (Hit(x, y, 250, 328, 120, 44)) {
       Scrub(&ui->reset_pin);
       ui->step = SetupStep::Menu;
       ui->status = Ru(*ui) ? "Сброс отменён" : "Reset cancelled";
@@ -654,12 +814,12 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
 
   if (ui->step == SetupStep::ChangePin) {
     for (int i = 0; i < 3; ++i) {
-      if (Hit(x, y, 72, 258 + i * 56, 360, 36)) {
+      if (Hit(x, y, 92, 246 + i * 56, 360, 36)) {
         ui->pin_field = i;
         return true;
       }
     }
-    if (Hit(x, y, 72, 430, 140, 44)) {
+    if (Hit(x, y, 92, 420, 140, 44)) {
       auto cur = plna::harden::CheckOwnerPin(root, ui->pin_cur);
       if (!cur.ok) {
         ui->status = "DENIED: current password";
@@ -686,7 +846,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
       ui->status = "Owner password updated";
       return true;
     }
-    if (Hit(x, y, 230, 430, 120, 44)) {
+    if (Hit(x, y, 250, 420, 120, 44)) {
       Scrub(&ui->pin_cur);
       Scrub(&ui->pin_new);
       Scrub(&ui->pin_confirm);
@@ -725,12 +885,8 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
   const int save_w = (kSideW - 28) / 2;
   const int btn_y = (height > 200) ? (height - 120) : 520;
   if (Hit(x, y, 64, btn_y, save_w, 36)) {
-    std::string err;
-    if (!SaveUiPrefs(root, ui->prefs, &err)) {
-      ui->status = err;
-      return true;
-    }
-    ui->status = Ru(*ui) ? "Сохранено — F2 закрыть" : "Saved — F2 to close";
+    PersistSetupPrefs(ui, root, "Saved — F2 to close",
+                      "Сохранено — F2 закрыть");
     return true;
   }
   if (Hit(x, y, 64 + save_w + 8, btn_y, save_w, 36)) {
@@ -739,13 +895,14 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
   }
 
   const double cx = kContentX0;
+  const double card_w = kCardW;
   if (ui->panel == SetupPanel::Network) {
-    if (Hit(x, y, cx, 292, 120, 36)) {
+    if (Hit(x, y, cx, kNetBtnY, 110, 36)) {
       SetupUiRefresh(ui, root);
       ui->status = "Wi-Fi scan " + std::to_string(ui->wifi_scan.size());
       return true;
     }
-    if (Hit(x, y, cx + 140, 292, 140, 36)) {
+    if (Hit(x, y, cx + 122, kNetBtnY, 120, 36)) {
       if (ui->wifi_index < 0 ||
           ui->wifi_index >= static_cast<int>(ui->wifi_scan.size())) {
         ui->status = "DENIED: select a network";
@@ -766,7 +923,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
       SetupUiRefresh(ui, root);
       return true;
     }
-    if (Hit(x, y, cx + 300, 292, 140, 36)) {
+    if (Hit(x, y, cx + 254, kNetBtnY, 110, 36)) {
       std::string err;
       if (!ClearPreferredWifi(root, &err)) {
         ui->status = err;
@@ -776,72 +933,88 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
       SetupUiRefresh(ui, root);
       return true;
     }
-    for (int row = 0; row < 6; ++row) {
+    for (int row = 0; row < 5; ++row) {
       const int idx = ui->wifi_scroll + row;
       if (idx < 0 || idx >= static_cast<int>(ui->wifi_scan.size())) break;
-      const double yy = 348 + row * 32;
-      if (Hit(x, y, cx, yy - 18, 420, 28)) {
+      const double yy = kNetListY + 24 + row * 36;
+      if (Hit(x, y, cx + 8, yy, card_w - 16, 32)) {
         ui->wifi_index = idx;
         ui->status = "selected " + ui->wifi_scan[static_cast<size_t>(idx)].ssid;
         return true;
       }
     }
   } else if (ui->panel == SetupPanel::Appearance) {
-    if (Hit(x, y, cx, 250, 80, 40)) {
+    // Appearance applies + persists immediately (OS-like; Save still works).
+    if (Hit(x, y, cx + card_w - 196, kAppLangY + 10, 80, 36)) {
       ui->prefs.lang = "en";
-      ui->reboot_hint = true;
-      ui->status = "Language: EN";
+      ui->reboot_hint = false;
+      PersistSetupPrefs(ui, root, "Language: EN (saved)", "Язык: EN (сохранено)");
       return true;
     }
-    if (Hit(x, y, cx + 100, 250, 80, 40)) {
+    if (Hit(x, y, cx + card_w - 106, kAppLangY + 10, 80, 36)) {
       ui->prefs.lang = "ru";
-      ui->reboot_hint = true;
-      ui->status = "Language: RU";
+      ui->reboot_hint = false;
+      PersistSetupPrefs(ui, root, "Language: RU (saved)", "Язык: RU (сохранено)");
       return true;
     }
     auto ids = ListThemeIds(root);
-    if (!ids.empty() && Hit(x, y, cx, 310, 80, 40)) {
+    if (!ids.empty() && Hit(x, y, cx + card_w - 286, kAppThemeY + 10, 44, 36)) {
       ui->theme_index =
           (ui->theme_index - 1 + static_cast<int>(ids.size())) %
           static_cast<int>(ids.size());
       ui->prefs.theme = ids[static_cast<size_t>(ui->theme_index)];
-      ui->status = "Theme: " + ui->prefs.theme;
+      PersistSetupPrefs(ui, root, ("Theme: " + ui->prefs.theme + " (saved)").c_str(),
+                        ("Тема: " + ui->prefs.theme + " (сохранено)").c_str());
       return true;
     }
-    if (!ids.empty() && Hit(x, y, cx + 100, 310, 220, 40)) {
+    if (!ids.empty() &&
+        (Hit(x, y, cx + card_w - 232, kAppThemeY + 10, 160, 36) ||
+         Hit(x, y, cx + card_w - 62, kAppThemeY + 10, 44, 36))) {
       ui->theme_index =
           (ui->theme_index + 1) % static_cast<int>(ids.size());
       ui->prefs.theme = ids[static_cast<size_t>(ui->theme_index)];
-      ui->status = "Theme: " + ui->prefs.theme;
+      PersistSetupPrefs(ui, root, ("Theme: " + ui->prefs.theme + " (saved)").c_str(),
+                        ("Тема: " + ui->prefs.theme + " (сохранено)").c_str());
       return true;
     }
-    if (Hit(x, y, cx, 370, 100, 40)) {
+    if (Hit(x, y, cx + card_w - 316, kAppFontY + 10, 90, 36)) {
       ui->prefs.font_scale = "small";
-      ui->status = "Font: small";
+      PersistSetupPrefs(ui, root, "Font: small (saved)", "Шрифт: мелкий (сохранено)");
       return true;
     }
-    if (Hit(x, y, cx + 120, 370, 110, 40)) {
+    if (Hit(x, y, cx + card_w - 216, kAppFontY + 10, 100, 36)) {
       ui->prefs.font_scale = "medium";
-      ui->status = "Font: medium";
+      PersistSetupPrefs(ui, root, "Font: medium (saved)",
+                        "Шрифт: средний (сохранено)");
       return true;
     }
-    if (Hit(x, y, cx + 250, 370, 100, 40)) {
+    if (Hit(x, y, cx + card_w - 106, kAppFontY + 10, 90, 36)) {
       ui->prefs.font_scale = "large";
-      ui->status = "Font: large";
+      PersistSetupPrefs(ui, root, "Font: large (saved)", "Шрифт: крупный (сохранено)");
       return true;
     }
-    if (Hit(x, y, cx, 430, 80, 40)) {
+    if (Hit(x, y, cx + card_w - 196, kAppBrightY + 10, 44, 36)) {
       ui->prefs.brightness = std::max(20, ui->prefs.brightness - 10);
-      ui->status = "Brightness: " + std::to_string(ui->prefs.brightness);
+      PersistSetupPrefs(
+          ui, root,
+          ("Brightness: " + std::to_string(ui->prefs.brightness) + " (saved)")
+              .c_str(),
+          ("Яркость: " + std::to_string(ui->prefs.brightness) + " (сохранено)")
+              .c_str());
       return true;
     }
-    if (Hit(x, y, cx + 100, 430, 80, 40)) {
+    if (Hit(x, y, cx + card_w - 106, kAppBrightY + 10, 44, 36)) {
       ui->prefs.brightness = std::min(100, ui->prefs.brightness + 10);
-      ui->status = "Brightness: " + std::to_string(ui->prefs.brightness);
+      PersistSetupPrefs(
+          ui, root,
+          ("Brightness: " + std::to_string(ui->prefs.brightness) + " (saved)")
+              .c_str(),
+          ("Яркость: " + std::to_string(ui->prefs.brightness) + " (сохранено)")
+              .c_str());
       return true;
     }
   } else if (ui->panel == SetupPanel::Security) {
-    if (Hit(x, y, cx, 250, 240, 40)) {
+    if (Hit(x, y, cx, kSecBtnY, 260, 40)) {
       ui->step = SetupStep::ChangePin;
       ui->pin_field = 0;
       Scrub(&ui->pin_cur);
@@ -851,13 +1024,13 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
       return true;
     }
   } else if (ui->panel == SetupPanel::System) {
-    if (Hit(x, y, cx, 380, 220, 40)) {
+    if (Hit(x, y, cx, kSysBtnY, 240, 40)) {
       SetupUiRefresh(ui, root);
       ui->status = "OTA " + ui->ota_line + " · " + ui->power_line;
       return true;
     }
   } else if (ui->panel == SetupPanel::Danger) {
-    if (Hit(x, y, cx, 280, 220, 44)) {
+    if (Hit(x, y, cx, kDangerBtnY, 240, 44)) {
       if (!plna::harden::OwnerPinConfigured(root)) {
         ui->status = "DENIED: owner PIN not configured";
         return true;
@@ -929,11 +1102,13 @@ bool SetupUiKey(SetupUi* ui, const std::string& root, uint32_t linux_code,
       std::string err;
       if (!FactoryResetHub(root, ui->reset_pin, &err)) {
         ui->status = err.empty() ? "DENIED: factory reset" : err;
+        QueueSetupToast(ui, ui->status, true);
         Scrub(&ui->reset_pin);
         return true;
       }
       Scrub(&ui->reset_pin);
       ui->status = "Factory reset OK — blank OOBE";
+      QueueSetupToast(ui, ui->status, false);
       ui->reclaim_hub = true;
       ui->open = false;
       ui->unlocked = false;
@@ -989,12 +1164,7 @@ bool SetupUiKey(SetupUi* ui, const std::string& root, uint32_t linux_code,
     }
   }
   if (ui->step == SetupStep::Menu && linux_code == 28) {
-    std::string err;
-    if (!SaveUiPrefs(root, ui->prefs, &err)) {
-      ui->status = err;
-      return true;
-    }
-    ui->status = Ru(*ui) ? "Сохранено" : "Saved";
+    PersistSetupPrefs(ui, root, "Saved", "Сохранено");
     return true;
   }
   return false;

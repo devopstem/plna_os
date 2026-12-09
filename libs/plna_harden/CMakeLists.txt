@@ -4,6 +4,7 @@ add_library(plna_harden
   src/tpm.cpp
   src/ro_attest.cpp
   src/owner_pin.cpp
+  src/shamir.cpp
 )
 target_include_directories(plna_harden
   PUBLIC

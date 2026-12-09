@@ -44,11 +44,15 @@ sleep 0.2
 if [[ "$KEEP" -eq 0 && "$HOME_MODE" -eq 0 ]]; then
   rm -rf "$DEMO_ROOT"
 fi
-mkdir -p "$DEMO_ROOT"/{data/system,etc/plna,run/plna-ipc,run/plna-app-ipc,plna}
+mkdir -p "$DEMO_ROOT"/{data/system,etc/plna,run/plna-ipc,run/plna-app-ipc,plna/themes}
 
 cat >"$DEMO_ROOT/etc/plna/board.json" <<'EOF'
 {"board":"generic-pc-hub","profile":"site.hub"}
 EOF
+# Themes must exist under sysroot or Settings Save → DENIED: unknown theme.
+if [[ -d "$ROOT/system/themes" ]]; then
+  cp -a "$ROOT/system/themes/"*.json "$DEMO_ROOT/plna/themes/" 2>/dev/null || true
+fi
 
 if [[ "$HOME_MODE" -eq 0 ]]; then
   rm -f "$DEMO_ROOT/data/system/enroll.json" \
@@ -74,4 +78,7 @@ fi
 
 echo "Launching Hub OOBE"
 echo "UI tip: password example  PlnaHub1!"
+# Demo sysroot has no factory seed-packages; allow empty seed so claim
+# after password confirm does not bounce back as a fake password error.
+export PLNA_ALLOW_EMPTY_HUB_SEED=1
 exec "$SHELL_BIN" --wayland --root "$DEMO_ROOT" --no-nested

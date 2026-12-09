@@ -2,7 +2,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <string>
 #include <unistd.h>
+#include <vector>
 
 #include "hub_claim.hpp"
 #include "hub_home_wl.hpp"
@@ -64,13 +66,20 @@ int main() {
   in.wifi_ssid.clear();
   in.domain = "game_club";
   std::string err;
-  std::string recovery;
+  std::vector<std::string> recovery;
   Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
           err.c_str());
-  Require(recovery.size() >= 16, "recovery plaintext");
+  Require(recovery.size() == 5, "recovery 3-of-5 shares");
   Require(plna::harden::RecoverySecretConfigured(root.string()), "recovery hmac");
-  Require(plna::harden::CheckRecoverySecret(root.string(), recovery).ok,
-          "recovery matches mint");
+  {
+    std::string master;
+    Require(plna::harden::CombineRecoveryShares(root.string(),
+                                                {recovery[0], recovery[2],
+                                                 recovery[4]},
+                                                &master)
+                .ok,
+            "shares combine + hmac");
+  }
   Require(!plna::shell::NeedsHubClaim(root.string()), "claim clears blank");
   Require(!plna::shell::NeedsOobe(root.string()), "NeedsOobe clear");
   Require(plna::harden::OwnerPinConfigured(root.string()), "owner pin");
@@ -134,11 +143,31 @@ int main() {
   {
     plna::shell::HubHomeUi home;
     plna::shell::HubHomeUiRefresh(&home, root.string());
+    Require(home.hub_name == "Game Club Minsk", "hub_name on Home refresh");
+    Require(home.lang == "ru", "locale on Home refresh");
     bool pending = false;
     for (const auto& a : home.apps) {
       if (a == "pending · com.plna.hub.dashboard") pending = true;
     }
     Require(pending, "pending dashboard before install");
+  }
+  {
+    // Launchpad friendly label from package title (not raw id only).
+    fs::create_directories(root / "data" / "system" / "packages");
+    {
+      std::ofstream o(root / "data" / "system" / "packages" /
+                      "com.plna.demo.app.json");
+      o << R"({"package":"com.plna.demo.app","title":"Demo App","version":"1"})"
+        << "\n";
+    }
+    plna::shell::HubHomeUi home;
+    plna::shell::HubHomeUiRefresh(&home, root.string());
+    Require(home.launch_items.size() == 1, "launch item from packages");
+    Require(home.launch_items[0].package == "com.plna.demo.app",
+            "launch package id");
+    Require(home.launch_items[0].label == "Demo App", "friendly launch label");
+    Require(!home.launch_items[0].initials.empty(), "launch initials");
+    fs::remove_all(root / "data" / "system" / "packages");
   }
   {
     // Re-claim while still board=site.hub must fail closed.
@@ -242,7 +271,7 @@ int main() {
   {
     // Factory Reset: wrong PIN DENIED; correct PIN clears claim cell.
     fresh_hub();
-    std::string recovery;
+    std::vector<std::string> recovery;
     in.owner_pin = "Secure9!";
     Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
             err.c_str());

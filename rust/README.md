@@ -1,6 +1,6 @@
 # PLNA Store (Rust) — ADR-013
 
-**PLNA OS v0.19.1** — Security by **devopstem**. Unified `.plna` format; Hub vs Terminal **modes**. See also root [SECURITY.md](../SECURITY.md) and [system requirements](../docs/SYSTEM-REQUIREMENTS.md) (Hub PC **4 GB / 64 GB** min).
+**PLNA OS v0.19.2** — Security by **devopstem**. Unified `.plna` format; Hub vs Terminal **modes**. See also root [SECURITY.md](../SECURITY.md) and [system requirements](../docs/SYSTEM-REQUIREMENTS.md) (Hub PC **4 GB / 64 GB** min).
 
 CI: `bash scripts/ci_rust_store.sh` (toolchain pin `rust-toolchain.toml` **1.88.0**).
 

@@ -19,6 +19,8 @@ UiPrefs LoadUiPrefs(const std::string& root);
 bool SaveUiPrefs(const std::string& root, const UiPrefs& prefs, std::string* error);
 
 bool FontScaleOk(std::string_view scale);
+// UI text multiplier from font_scale (small/medium/large).
+double FontScaleMul(std::string_view scale);
 
 // Theme ids shipped under plna/themes (fail closed on unknown).
 std::vector<std::string> ListThemeIds(const std::string& root);

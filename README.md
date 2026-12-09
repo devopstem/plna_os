@@ -1,6 +1,6 @@
 # PLNA OS
 
-**v0.19.1** — Security by **devopstem**.
+**v0.19.2** — Security by **devopstem**.
 
 Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / КСО), **smart home** panels, and related kiosks — **not** a general Linux/Android desktop, sideload playground, or “install like Windows then pick 40 packages.”
 
@@ -25,7 +25,7 @@ Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / �
 | Image ships a full app suite “just in case” | **Blank** until enroll — saves RAM, storage, power |
 | Role baked at build or a 20+ screen wizard | **Short path**: language → network → QR |
 | Apps from Play / apt / USB sticks | Apps only from the **site hub** (signed `.plna`) |
-| Admin password printed in the box | **No factory club password** — owner sets PIN at claim; separate **recovery QR** for PIN reset only |
+| Admin password printed in the box | **No factory club password** — owner sets PIN at claim; **Shamir 3-of-5 recovery shares** for PIN reset only ([custody](docs/RECOVERY-SHARES-CUSTODY.md)) |
 | App talks GPIO / MQTT / camera directly | **Brokers only** (`gpiod`, `mqttd`, `camerad`, …) |
 | One “smart” tablet runs the whole venue | **Hub + many thin** room / lane / handset terminals |
 | Business logic forked into the OS | Business UI in **`.plna`**; OS stays the platform |
@@ -70,6 +70,7 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 | [ADR-009](docs/ADR-009-immutable-root-and-cells.md) | RO system + RW cells (`noexec`) |
 | [ADR-010](docs/ADR-010-offline-voice-ai.md) | Offline voice scaffold (engines **off** by default) |
 | [ADR-011](docs/ADR-011-hub-enroll-blank-device.md) | Hub + blank device + QR enroll |
+| [Recovery custody](docs/RECOVERY-SHARES-CUSTODY.md) | Shamir **3-of-5** share custody (PIN reset only) |
 | [ADR-012](docs/ADR-012-platform-command-surface.md) | `plna.cmd.*` / intents / roles |
 | [ADR-013](docs/ADR-013-plna-store.md) | PLNA Store — Hub / Terminal, TLS, `.plna` |
 | [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | CI + SonarCloud AI Code Assurance + CodeQL |
@@ -88,12 +89,19 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 
 ---
 
-## v0.19.1 highlights
+## v0.19.2 highlights
+
+- **Shamir recovery 3-of-5** — claim shows five share QR/codes (`PLNA-RSHARE`); any **3** reset owner PIN; strict parse/combine/HMAC; burn + remint after success ([custody runbook](docs/RECOVERY-SHARES-CUSTODY.md), [ADR-011](docs/ADR-011-hub-enroll-blank-device.md))
+- **Hub Home / Settings polish** — Settings cards + toast on save/error; window chrome (− □ ×); dual-field OOBE password + confirm; Appearance/`glass_neon` theme persist in demo
+- **Docs / site** — README, `docs/index.html`, Pages custody link, version **0.19.2**
+
+### v0.19.1
 
 - **Broker plane harden** — `AcceptBrokerPeer` on C++ brokers; scaffold IPC secret `plna-dev-secret` **DENIED** unless `PLNA_DEMO=1` or `PLNA_IPC_SECRET` (ipcd + brokers + `plna-stored`)
 - **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); all `--no-*` sandbox strips require `PLNA_DEMO=1`; **field** (`device_mode` / boot-ok) refuses strips and spawn-override even with demo
 - **CI honesty** — `tests/` force `-UNDEBUG` under `RelWithDebInfo` so crypto/IPC/SQL/PIN asserts actually run
 - **Hub Settings / Home** — F2 Danger Zone: factory reset wipes enroll mints and returns to Hub OOBE; no fake reboot/shutdown buttons; power UI hides stub battery `%`
+- **Hub Home chrome** — idle `hub_name` hero + date/net line; lerped dock hover + labels; Launchpad friendly titles; Devices = mint list (not live fleet)
 - **Docs** — README / site / `SECURITY.md` + [system requirements](docs/SYSTEM-REQUIREMENTS.md) (Hub 4 GB / 64 GB min, 256 GB Store recommended)
 
 ### v0.19.0
