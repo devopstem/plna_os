@@ -35,7 +35,7 @@ Full rules: [`.cursor/rules/plna-zero-trust-ci.mdc`](.cursor/rules/plna-zero-tru
 2. **Capability tokens** — HMAC-SHA-512 (or stronger); constant-time compare; no unsigned JSON claims.
 3. **ipcd** — every method maps to a permission; audience must match; no silent allow stubs.
 4. **Brokers** — accept only allowlisted peers (`ipcd` / `plna-shell`) via `AcceptBrokerPeer`, plus gateway HMAC. Scaffold secret `plna-dev-secret` is **DENIED** unless `PLNA_DEMO=1` or `PLNA_IPC_SECRET` is set.
-5. **Landlock** — apps get `run/plna-app-ipc` only; `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`) are rejected; `--no-landlock` and Landlock-unavailable hosts require `PLNA_DEMO=1`.
+5. **Landlock** — apps get `run/plna-app-ipc` only; `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`) are rejected; `--no-landlock` / `--no-seccomp` / `--no-namespaces` / `--no-pid-ns` / `--no-net-ns` and Landlock-unavailable hosts require `PLNA_DEMO=1`. **Field images** (`device_mode` / `--require-boot-ok` / `PLNA_REQUIRE_BOOT_OK`): sandbox strips and spawn-override are **DENIED** even with `PLNA_DEMO=1`; missing Landlock → exit 125.
 6. **Secrets** — never commit `keys/`, `.env`, private `.pem`, publisher private keys, or voice weight blobs (`*.gguf`, …).
 7. **Demo overrides** (`PLNA_DEMO`, `PLNA_ALLOW_SPAWN_OVERRIDE`, `PLNA_ALLOW_BROKER_DIRECT`, `--seed-hub-home`, …) are **never** default-on in production paths.
 

@@ -205,3 +205,11 @@ set_tests_properties(test_hub_dashboard_store PROPERTIES
   ENVIRONMENT "PLNA_HUB_DASHBOARD_BIN=$<TARGET_FILE:hub-dashboard>"
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
   SKIP_RETURN_CODE 77)
+
+add_executable(test_spawn_flags test_spawn_flags.cpp)
+add_dependencies(test_spawn_flags plna-spawn)
+add_test(NAME test_spawn_flags COMMAND test_spawn_flags)
+set_tests_properties(test_spawn_flags PROPERTIES
+  ENVIRONMENT "PLNA_SPAWN_BIN=$<TARGET_FILE:plna-spawn>"
+  WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  SKIP_RETURN_CODE 77)

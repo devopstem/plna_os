@@ -637,7 +637,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
         return true;
       }
       Scrub(&ui->reset_pin);
-      ui->status = "Factory reset OK — reclaim Hub (OOBE)";
+      ui->status = "Factory reset OK — blank OOBE";
       ui->reclaim_hub = true;
       ui->open = false;
       ui->unlocked = false;
@@ -933,7 +933,7 @@ bool SetupUiKey(SetupUi* ui, const std::string& root, uint32_t linux_code,
         return true;
       }
       Scrub(&ui->reset_pin);
-      ui->status = "Factory reset OK — reclaim Hub (OOBE)";
+      ui->status = "Factory reset OK — blank OOBE";
       ui->reclaim_hub = true;
       ui->open = false;
       ui->unlocked = false;

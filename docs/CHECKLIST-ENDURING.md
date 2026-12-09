@@ -66,8 +66,10 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Apps: Landlock allow `run/plna-app-ipc` only for IPC socks ([ADR-009](ADR-009-immutable-root-and-cells.md))
 - [x] Reject manifest `filesystem_rules` under platform cells: `run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`
 - [x] `--no-landlock` / no-Landlock kernel → require `PLNA_DEMO=1`
+- [x] All `--no-seccomp` / `--no-namespaces` / `--no-pid-ns` / `--no-net-ns` → `PLNA_DEMO=1` (same gate)
+- [x] Field (`device_mode` / `--require-boot-ok` / `PLNA_REQUIRE_BOOT_OK`): Landlock+seccomp+ns **mandatory**; `--no-*` and spawn-override DENIED even with `PLNA_DEMO=1`
 - [~] Namespaces + seccomp profiles on spawn path
-- [ ] Production: Landlock **mandatory** (no demo bypass compiled into field images)
+- [~] Production: Landlock mandatory on field stamps (runtime); compile-out of demo continue for A/B images still open
 - [ ] App data cells `noexec`; package root RO enforced on device mounts
 - [!] Install path never widens Landlock via unsigned / hash-mismatched `.plna`
 
@@ -102,7 +104,8 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 
 - [x] `datad`: deny-by-default SQL (`TrimSql` / `IsSqlAllowed`); ATTACH/PRAGMA banned
 - [x] Session control: enroll + `session.*` caps (fail closed)
-- [ ] Per-scope data retention / wipe on unenroll or factory reset (complete matrix)
+- [x] Factory-reset wipe matrix: enroll/PIN/keys/hub-store/mints/apps/Wi‑Fi/sessions/datad/staging (verify-gone)
+- [~] Per-scope retention policies beyond Danger Zone (future verticals)
 - [ ] No PII in logs; status strings allowlisted or scrubbed
 - [!] Factory reset returns to blank/OOBE; no leftover site secrets outside wiped cells
 
@@ -149,12 +152,12 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 |---|-----------|--------|
 | 1 | Real `wifi_connect_trusted` via `netd`/`nmcli` | **Done** (stub-demo only with `PLNA_DEMO=1`) |
 | — | Store multi-step gates + `verify_local` | **Done** (layout→…→integrity) |
-| 2 | Landlock mandatory on field images (strip demo bypass) | Open |
+| 2 | Landlock mandatory on field images (strip demo bypass) | **Done** (runtime field gate + all `--no-*` → DEMO; compile-out follow-up) |
 | 3 | Rust `plna-stored` in CI | **Done** (`ci_rust_store.sh` + toolchain pin) |
-| 4 | Factory-reset / unenroll data matrix | Open |
+| 4 | Factory-reset / unenroll data matrix | **Done** (WipeSiteCell + verify-gone; terminal+Hub) |
 | 5 | Hub LAN Store pin + TLS field path | Open |
 
-Next recommended: **#2** or **#4** (Landlock field / blank-device promise).
+Next recommended: **#5** (Hub LAN Store pin + TLS field path).
 
 ---
 

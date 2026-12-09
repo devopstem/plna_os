@@ -91,7 +91,7 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 ## v0.19.1 highlights
 
 - **Broker plane harden** — `AcceptBrokerPeer` on C++ brokers; scaffold IPC secret `plna-dev-secret` **DENIED** unless `PLNA_DEMO=1` or `PLNA_IPC_SECRET` (ipcd + brokers + `plna-stored`)
-- **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); `--no-landlock` / no-Landlock kernel requires `PLNA_DEMO=1`
+- **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); all `--no-*` sandbox strips require `PLNA_DEMO=1`; **field** (`device_mode` / boot-ok) refuses strips and spawn-override even with demo
 - **CI honesty** — `tests/` force `-UNDEBUG` under `RelWithDebInfo` so crypto/IPC/SQL/PIN asserts actually run
 - **Hub Settings / Home** — F2 Danger Zone: factory reset wipes enroll mints and returns to Hub OOBE; no fake reboot/shutdown buttons; power UI hides stub battery `%`
 - **Docs** — README / site / `SECURITY.md` + [system requirements](docs/SYSTEM-REQUIREMENTS.md) (Hub 4 GB / 64 GB min, 256 GB Store recommended)

@@ -134,6 +134,22 @@ if ! grep -q 'PLNA_REQUIRE_BOOT_OK' system/plna-spawn/src/main.cpp \
   || ! grep -q 'device_mode' system/plna-spawn/src/main.cpp; then
   fail "plna-spawn boot gate must honor PLNA_REQUIRE_BOOT_OK, --require-boot-ok, and device_mode"
 fi
+# Field Landlock mandatory: every --no-* sandbox strip must go through AllowSandboxDisable.
+if ! grep -q 'AllowSandboxDisable' system/plna-spawn/src/main.cpp; then
+  fail "plna-spawn must gate --no-* via AllowSandboxDisable (Gilfoyle field rule)"
+fi
+for flag in no-landlock no-seccomp no-namespaces no-pid-ns no-net-ns; do
+  if ! grep -q "AllowSandboxDisable(\"--${flag}\"" system/plna-spawn/src/main.cpp; then
+    fail "plna-spawn --${flag} must call AllowSandboxDisable (no ungated bypass)"
+  fi
+done
+if ! grep -q 'field_image' libs/plna_sandbox/include/plna/sandbox/spawn.hpp \
+  || ! grep -q 'field_image' libs/plna_sandbox/src/spawn.cpp; then
+  fail "SpawnRequest.field_image must deny Landlock-missing continue on field images"
+fi
+if ! grep -q 'DENIED host exec override (field image)' system/plna-spawn/src/main.cpp; then
+  fail "plna-spawn must DENY PLNA_ALLOW_SPAWN_OVERRIDE on field images"
+fi
 if ! grep -RIqE --include='*.cpp' --include='*.hpp' \
     -e 'CLONE_NEWNET' -e 'enable_net_ns' \
     libs/plna_sandbox system/plna-spawn; then

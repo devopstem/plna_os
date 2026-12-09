@@ -40,14 +40,26 @@ inline bool JoinUnderSysroot(std::string_view root, const std::filesystem::path&
   return true;
 }
 
+inline bool PathAbsent(const std::filesystem::path& cand) {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const auto st = fs::symlink_status(cand, ec);
+  if (ec == std::errc::no_such_file_or_directory) return true;
+  if (ec) return false;
+  return st.type() == fs::file_type::not_found;
+}
+
+// Fail closed: return false if the path still exists after remove.
 inline bool RemoveUnderSysroot(std::string_view root,
                                const std::filesystem::path& rel) {
   namespace fs = std::filesystem;
   fs::path cand;
   if (!JoinUnderSysroot(root, rel, &cand)) return false;
+  if (PathAbsent(cand)) return true;
   std::error_code ec;
   fs::remove(cand, ec);
-  return true;
+  if (ec && ec != std::errc::no_such_file_or_directory) return false;
+  return PathAbsent(cand);
 }
 
 inline bool RemoveAllUnderSysroot(std::string_view root,
@@ -55,9 +67,11 @@ inline bool RemoveAllUnderSysroot(std::string_view root,
   namespace fs = std::filesystem;
   fs::path cand;
   if (!JoinUnderSysroot(root, rel, &cand)) return false;
+  if (PathAbsent(cand)) return true;
   std::error_code ec;
   fs::remove_all(cand, ec);
-  return true;
+  if (ec && ec != std::errc::no_such_file_or_directory) return false;
+  return PathAbsent(cand);
 }
 
 }  // namespace plna::shell

@@ -39,7 +39,8 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
                       std::string* error,
                       std::string* recovery_plaintext_out = nullptr);
 
-// Danger Zone: verify owner PIN then wipe hub claim cell (fail closed).
+// Danger Zone: verify owner PIN then wipe site secrets (Hub or terminal).
+// Fail closed: returns false if critical paths still exist after wipe.
 bool FactoryResetHub(const std::string& root, std::string_view owner_pin,
                      std::string* error);
 

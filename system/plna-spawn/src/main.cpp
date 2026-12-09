@@ -22,6 +22,34 @@ namespace fs = std::filesystem;
 
 namespace {
 
+bool DemoExact() {
+  const char* demo = std::getenv("PLNA_DEMO");
+  return demo && demo[0] == '1' && demo[1] == '\0';
+}
+
+// Field image: device_mode stamp, --require-boot-ok, or PLNA_REQUIRE_BOOT_OK=1.
+bool FieldImage(const fs::path& root, bool require_boot_ok_flag) {
+  if (require_boot_ok_flag) return true;
+  const char* env = std::getenv("PLNA_REQUIRE_BOOT_OK");
+  if (env != nullptr && std::string(env) == "1") return true;
+  std::error_code ec;
+  return fs::is_regular_file(root / "data" / "system" / "device_mode", ec) &&
+         !ec;
+}
+
+// All sandbox disable flags need PLNA_DEMO=1. Field images refuse them even then.
+bool AllowSandboxDisable(const char* flag, bool field) {
+  if (field) {
+    std::cerr << "plna-spawn: DENIED " << flag << " (field image)\n";
+    return false;
+  }
+  if (!DemoExact()) {
+    std::cerr << "plna-spawn: DENIED " << flag << " (requires PLNA_DEMO=1)\n";
+    return false;
+  }
+  return true;
+}
+
 void Usage() {
   std::cerr
       << "plna-spawn — launch .plna app under namespaces+Landlock+seccomp\n"
@@ -35,16 +63,19 @@ void Usage() {
          "PLNA_REQUIRE_BOOT_OK=1):\n"
       << "    refuse launch unless run/plna-init.boot contains "
          "selfcheck=pass.\n"
+      << "    Field images: Landlock/seccomp/namespaces mandatory — "
+         "--no-* and PLNA_DEMO continue are DENIED.\n"
       << "\n"
       << "Without --token, mints PLNA_CAP_TOKEN from installed\n"
       << "manifest.permissions. OEM-restricted perms are dropped, except\n"
       << "STORE_WRITE on com.plna.hub.dashboard.\n"
       << "Bare launch execs manifest.entry with --root <sysroot>.\n"
       << "A -- argv whose first word is an executable replaces the entry\n"
-      << "(demo override). Anything else is appended to the entry.\n"
+      << "(demo override; requires PLNA_ALLOW_SPAWN_OVERRIDE for scaffold "
+         "demos; DENIED on field images).\n"
       << "Network namespace is on by default (empty IP stack; pathname\n"
       << "AF_UNIX under run/plna-app-ipc still reaches ipcd). --no-net-ns\n"
-      << "is debug only.\n";
+      << "requires PLNA_DEMO=1 (debug only).\n";
 }
 
 std::string ReadText(const fs::path& p) {
@@ -90,12 +121,7 @@ std::string ResolveEntry(const fs::path& package_root,
 
 // Host scaffold does not block. Device images and explicit flags do.
 bool RequireBootOk(const fs::path& root, bool flag) {
-  if (flag) return true;
-  const char* env = std::getenv("PLNA_REQUIRE_BOOT_OK");
-  if (env != nullptr && std::string(env) == "1") return true;
-  std::error_code ec;
-  return fs::is_regular_file(root / "data" / "system" / "device_mode", ec) &&
-         !ec;
+  return FieldImage(root, flag);
 }
 
 std::string MintFromManifest(const std::string& package,
@@ -147,29 +173,49 @@ int main(int argc, char** argv) {
   bool require_boot_ok = false;
   std::vector<std::string> cmd;
 
+  // First pass: collect --root / field triggers so --no-* can be field-denied.
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
     if (a == "--root" && i + 1 < argc) root = argv[++i];
-    else if (a == "--package" && i + 1 < argc) package = argv[++i];
-    else if (a == "--no-landlock") {
-      // Demo/scaffold only — never default-on in production paths.
-      const char* demo = std::getenv("PLNA_DEMO");
-      if (!demo || demo[0] != '1' || demo[1] != '\0') {
-        std::cerr << "plna-spawn: DENIED --no-landlock "
-                     "(requires PLNA_DEMO=1)\n";
-        return 2;
-      }
-      landlock = false;
+    else if (a == "--require-boot-ok") require_boot_ok = true;
+    else if (a == "--") break;
+  }
+  try {
+    root = fs::absolute(root);
+  } catch (...) {
+    std::cerr << "plna-spawn: DENIED bad --root\n";
+    return 2;
+  }
+  const bool field = FieldImage(root, require_boot_ok);
+
+  for (int i = 1; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--root" && i + 1 < argc) {
+      ++i;
+      continue;
     }
-    else if (a == "--no-seccomp") seccomp = false;
-    else if (a == "--no-namespaces") namespaces = false;
-    else if (a == "--no-pid-ns") pid_ns = false;
-    else if (a == "--no-net-ns") net_ns = false;
-    else if (a == "--squashfuse" && i + 1 < argc) squashfuse_bin = argv[++i];
+    if (a == "--package" && i + 1 < argc) package = argv[++i];
+    else if (a == "--no-landlock") {
+      if (!AllowSandboxDisable("--no-landlock", field)) return 2;
+      landlock = false;
+    } else if (a == "--no-seccomp") {
+      if (!AllowSandboxDisable("--no-seccomp", field)) return 2;
+      seccomp = false;
+    } else if (a == "--no-namespaces") {
+      if (!AllowSandboxDisable("--no-namespaces", field)) return 2;
+      namespaces = false;
+    } else if (a == "--no-pid-ns") {
+      if (!AllowSandboxDisable("--no-pid-ns", field)) return 2;
+      pid_ns = false;
+    } else if (a == "--no-net-ns") {
+      if (!AllowSandboxDisable("--no-net-ns", field)) return 2;
+      net_ns = false;
+    } else if (a == "--squashfuse" && i + 1 < argc) squashfuse_bin = argv[++i];
     else if (a == "--token" && i + 1 < argc) token = argv[++i];
     else if (a == "--secret" && i + 1 < argc) secret = argv[++i];
-    else if (a == "--require-boot-ok") require_boot_ok = true;
-    else if (a == "--check-landlock") {
+    else if (a == "--require-boot-ok") {
+      /* already recorded */
+    } else if (a == "--check-landlock") {
       std::cout << (plna::sandbox::LandlockSupported() ? "landlock: yes\n"
                                                        : "landlock: no\n");
       return plna::sandbox::LandlockSupported() ? 0 : 1;
@@ -189,8 +235,16 @@ int main(int argc, char** argv) {
     return 2;
   }
 
+  // Field: force full sandbox — ignore any earlier disable that slipped through.
+  if (field) {
+    landlock = true;
+    seccomp = true;
+    namespaces = true;
+    pid_ns = true;
+    net_ns = true;
+  }
+
   try {
-    root = fs::absolute(root);
     if (RequireBootOk(root, require_boot_ok)) {
       std::string why;
       if (!plna::harden::BootSelfCheckPassed(root.string(), why)) {
@@ -242,9 +296,15 @@ int main(int argc, char** argv) {
     req.enable_namespaces = namespaces;
     req.enable_pid_ns = pid_ns;
     req.enable_net_ns = net_ns;
+    req.field_image = field;
 
     const char* ov = std::getenv("PLNA_ALLOW_SPAWN_OVERRIDE");
-    const bool allow_override = ov && ov[0] == '1' && ov[1] == '\0';
+    const bool allow_override =
+        !field && ov && ov[0] == '1' && ov[1] == '\0';
+    if (IsOverrideCommand(cmd) && field) {
+      std::cerr << "plna-spawn: DENIED host exec override (field image)\n";
+      return 2;
+    }
     if (IsOverrideCommand(cmd) && allow_override) {
       req.argv = cmd;
     } else if (IsOverrideCommand(cmd) && !allow_override) {

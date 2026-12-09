@@ -142,9 +142,15 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       auto rules = RulesFromManifest(req);
       if (!ApplyLandlock(rules, err)) {
         std::cerr << "plna-spawn landlock: " << err << "\n";
-        // Fail closed when the kernel has Landlock. Hosts without Landlock
-        // may continue only under PLNA_DEMO=1 (never default-on).
+        // Fail closed when the kernel has Landlock.
         if (LandlockSupported()) _exit(125);
+        // Field images: Landlock mandatory — no PLNA_DEMO continue.
+        if (req.field_image) {
+          std::cerr << "plna-spawn: DENIED Landlock unavailable "
+                       "(field image)\n";
+          _exit(125);
+        }
+        // Scaffold hosts without Landlock may continue only under PLNA_DEMO=1.
         const char* demo = std::getenv("PLNA_DEMO");
         if (!demo || demo[0] != '1' || demo[1] != '\0') {
           std::cerr << "plna-spawn: DENIED Landlock unavailable "

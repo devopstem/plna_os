@@ -491,8 +491,8 @@ bool CopyNofollowRegular(const fs::path& src, const fs::path& dst,
 
 void RollbackEnrollCell(const std::string& root) {
   for (const char* name :
-       {"enroll.json", "device_role", "kiosk.json", "store_terminal.json",
-        "hub.tls.crt", "hub.site.token"}) {
+       {"enroll.json", "enroll.hub.pub", "device_role", "kiosk.json",
+        "store_terminal.json", "hub.tls.crt", "hub.site.token"}) {
     RemoveUnderSysroot(root, fs::path("data") / "system" / name);
   }
 }

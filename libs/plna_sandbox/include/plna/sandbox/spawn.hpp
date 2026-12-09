@@ -22,6 +22,8 @@ struct SpawnRequest {
   // On when namespaces are on. Private netns; IPC stays pathname AF_UNIX
   // at <sysroot>/run/plna-app-ipc (not isolated by CLONE_NEWNET).
   bool enable_net_ns = true;
+  // Field / device image: Landlock missing → always DENIED (no PLNA_DEMO escape).
+  bool field_image = false;
 };
 
 struct SpawnResult {

@@ -257,6 +257,28 @@ int main() {
       std::ofstream o(root / "data" / "hub" / "enrolls" / "mint.json");
       o << "{}\n";
     }
+    // Plant leftovers that must die with the blank-device matrix.
+    fs::create_directories(root / "data" / "system" / "sessions" / "pc");
+    {
+      std::ofstream o(root / "data" / "system" / "sessions" / "pc" / "x.json");
+      o << "{}\n";
+    }
+    fs::create_directories(root / "data" / "db" / "apps");
+    {
+      std::ofstream o(root / "data" / "db" / "apps" / "com.plna.x.sqlite");
+      o << "x";
+    }
+    {
+      std::ofstream o(root / "data" / "system" / "wifi_profiles.json");
+      o << R"({"trusted":[{"ssid":"Evil","psk":"secret"}],"link":"wifi"})"
+        << "\n";
+    }
+    fs::create_directories(root / "data" / "system" / "store-staging" / "evil.plna");
+    {
+      std::ofstream o(root / "data" / "system" / "store-staging" / "evil.plna" /
+                      "manifest.json");
+      o << "{}\n";
+    }
     Require(plna::shell::FactoryResetHub(root.string(), "Secure9!", &err),
             err.c_str());
     Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
@@ -265,6 +287,18 @@ int main() {
             "reset cleared owner pin");
     Require(!fs::exists(root / "data" / "hub" / "enrolls"),
             "reset wiped enroll mints");
+    Require(!fs::exists(root / "data" / "hub" / "keys"),
+            "reset wiped hub keys");
+    Require(!fs::exists(root / "data" / "hub-store"),
+            "reset wiped hub-store");
+    Require(!fs::exists(root / "data" / "system" / "wifi_profiles.json"),
+            "reset wiped wifi secrets");
+    Require(!fs::exists(root / "data" / "system" / "sessions"),
+            "reset wiped sessions");
+    Require(!fs::exists(root / "data" / "db" / "apps"),
+            "reset wiped datad apps");
+    Require(!fs::exists(root / "data" / "system" / "store-staging"),
+            "reset wiped store-staging");
     Require(plna::shell::NeedsHubClaim(root.string()), "needs claim after reset");
   }
   {

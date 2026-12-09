@@ -60,7 +60,24 @@ bool SafeHubPkgId(const std::string& id) {
   return true;
 }
 
-// Drop packaged installs for hub_packages before domain_seed.json is removed.
+void ScrubOnePackage(const std::string& root, const std::string& id) {
+  if (!SafeHubPkgId(id)) return;
+  RemoveUnderSysroot(root, fs::path("data") / "app-images" / (id + ".sqfs"));
+  RemoveUnderSysroot(root,
+                     fs::path("data") / "system" / "packages" / (id + ".json"));
+  RemoveAllUnderSysroot(root, fs::path("apps") / id);
+  RemoveAllUnderSysroot(root, fs::path("data") / "apps" / id);
+}
+
+void ScrubSeedPackageList(const std::string& root, const json& arr) {
+  if (!arr.is_array()) return;
+  for (const auto& p : arr) {
+    if (!p.is_object()) continue;
+    ScrubOnePackage(root, p.value("id", ""));
+  }
+}
+
+// Drop packaged installs listed in domain_seed before that file is removed.
 void ScrubInstalledHubPackages(const std::string& root) {
   const fs::path seed = fs::path(root) / "data" / "system" / "domain_seed.json";
   std::error_code ec;
@@ -72,17 +89,52 @@ void ScrubInstalledHubPackages(const std::string& root) {
   } catch (...) {
     return;
   }
-  if (!j.contains("hub_packages") || !j["hub_packages"].is_array()) return;
-  for (const auto& p : j["hub_packages"]) {
-    if (!p.is_object()) continue;
-    const auto id = p.value("id", "");
-    if (!SafeHubPkgId(id)) continue;
-    RemoveUnderSysroot(root, fs::path("data") / "app-images" / (id + ".sqfs"));
-    RemoveUnderSysroot(root,
-                       fs::path("data") / "system" / "packages" / (id + ".json"));
-    RemoveAllUnderSysroot(root, fs::path("apps") / id);
-    RemoveAllUnderSysroot(root, fs::path("data") / "apps" / id);
+  if (j.contains("hub_packages")) ScrubSeedPackageList(root, j["hub_packages"]);
+  if (j.contains("store_packages")) ScrubSeedPackageList(root, j["store_packages"]);
+}
+
+// Wipe every installed package record under data/system/packages (Store + seed).
+void ScrubAllInstalledPackages(const std::string& root) {
+  ScrubInstalledHubPackages(root);
+  std::error_code ec;
+  const fs::path pkg_dir = fs::path(root) / "data" / "system" / "packages";
+  if (!fs::is_directory(pkg_dir, ec) || fs::is_symlink(pkg_dir, ec)) return;
+  for (const auto& ent : fs::directory_iterator(pkg_dir, ec)) {
+    if (ec) break;
+    if (fs::is_symlink(ent.path(), ec)) continue;
+    if (!ent.is_regular_file(ec)) continue;
+    const auto name = ent.path().filename().string();
+    if (name.size() < 6 || name.compare(name.size() - 5, 5, ".json") != 0) {
+      continue;
+    }
+    ScrubOnePackage(root, name.substr(0, name.size() - 5));
   }
+  const fs::path images = fs::path(root) / "data" / "app-images";
+  if (!fs::is_directory(images, ec) || fs::is_symlink(images, ec)) return;
+  for (const auto& ent : fs::directory_iterator(images, ec)) {
+    if (ec) break;
+    if (fs::is_symlink(ent.path(), ec)) continue;
+    if (!ent.is_regular_file(ec)) continue;
+    const auto name = ent.path().filename().string();
+    if (name.size() < 6 || name.compare(name.size() - 5, 5, ".sqfs") != 0) {
+      continue;
+    }
+    ScrubOnePackage(root, name.substr(0, name.size() - 5));
+  }
+}
+
+bool MustBeGone(const std::string& root, const fs::path& rel,
+                std::string* error, const char* label) {
+  fs::path cand;
+  if (!JoinUnderSysroot(root, rel, &cand)) {
+    if (error) *error = std::string("DENIED: wipe path: ") + label;
+    return false;
+  }
+  if (!PathAbsent(cand)) {
+    if (error) *error = std::string("DENIED: wipe incomplete: ") + label;
+    return false;
+  }
+  return true;
 }
 
 // Undo mid-flight Hub claim so NeedsOobe stays true and UI can retry.
@@ -100,6 +152,72 @@ void RollbackHubClaimCell(const std::string& root) {
   RemoveAllUnderSysroot(root, fs::path("data") / "hub-store");
   // Mint list is claim-scoped — wipe enroll QR profiles on factory reset.
   RemoveAllUnderSysroot(root, fs::path("data") / "hub" / "enrolls");
+}
+
+// Full blank-device wipe (Hub Danger Zone / terminal factory reset). Fail closed.
+bool WipeSiteCell(const std::string& root, std::string* error) {
+  if (error) error->clear();
+  ScrubAllInstalledPackages(root);
+
+  for (const char* name :
+       {"enroll.json", "enroll.hub.pub", "device_role", "kiosk.json",
+        "store_terminal.json", "hub.tls.crt", "hub.site.token",
+        "hub_identity.json", "site_domain", "domain_seed.json", "owner_pin.json",
+        "owner_pin.salt", "recovery_pin.json", "recovery_pin.salt",
+        "wifi_profiles.json", "oobe_enroll.json", "oobe_qr.png",
+        "locale.json"}) {
+    if (!RemoveUnderSysroot(root, fs::path("data") / "system" / name)) {
+      if (error) *error = std::string("DENIED: wipe failed: ") + name;
+      return false;
+    }
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "system" / "qr")) {
+    if (error) *error = "DENIED: wipe failed: qr";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "system" / "store-staging")) {
+    if (error) *error = "DENIED: wipe failed: store-staging";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "system" / "sessions")) {
+    if (error) *error = "DENIED: wipe failed: sessions";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "db" / "apps")) {
+    if (error) *error = "DENIED: wipe failed: datad apps";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "hub" / "keys")) {
+    if (error) *error = "DENIED: wipe failed: hub keys";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "hub-store")) {
+    if (error) *error = "DENIED: wipe failed: hub-store";
+    return false;
+  }
+  if (!RemoveAllUnderSysroot(root, fs::path("data") / "hub" / "enrolls")) {
+    if (error) *error = "DENIED: wipe failed: enroll mints";
+    return false;
+  }
+
+  // Critical leftovers → DENIED (blank-device promise).
+  if (!MustBeGone(root, fs::path("data") / "system" / "enroll.json", error,
+                  "enroll.json")) {
+    return false;
+  }
+  if (!MustBeGone(root, fs::path("data") / "system" / "owner_pin.json", error,
+                  "owner_pin.json")) {
+    return false;
+  }
+  if (!MustBeGone(root, fs::path("data") / "hub" / "keys" / "site-hub.seed",
+                  error, "site-hub.seed")) {
+    return false;
+  }
+  if (!MustBeGone(root, fs::path("data") / "system" / "wifi_profiles.json",
+                  error, "wifi_profiles.json")) {
+    return false;
+  }
+  return true;
 }
 
 bool WriteRaw0600(const fs::path& path, const std::vector<uint8_t>& data,
@@ -213,17 +331,13 @@ bool ValidHubPassword(std::string_view pw, std::string* error) {
 
 bool FactoryResetHub(const std::string& root, std::string_view owner_pin,
                      std::string* error) {
-  if (!IsHubPcBoard(root)) {
-    if (error) *error = "DENIED: factory reset only on site.hub";
-    return false;
-  }
+  // Hub or terminal: owner PIN then full site-cell wipe (blank-device promise).
   auto chk = plna::harden::CheckOwnerPin(root, owner_pin);
   if (!chk.ok) {
     if (error) *error = chk.error.empty() ? "DENIED: owner PIN" : chk.error;
     return false;
   }
-  RollbackHubClaimCell(root);
-  return true;
+  return WipeSiteCell(root, error);
 }
 
 bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
