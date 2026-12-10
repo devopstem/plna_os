@@ -1,14 +1,12 @@
 #include "plna/harden/security_epoch.hpp"
 
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <fstream>
 #include <mutex>
 #include <regex>
 
 #include <nlohmann/json.hpp>
+
+#include "plna/harden/path_jail.hpp"
 
 namespace plna::harden {
 namespace fs = std::filesystem;
@@ -19,28 +17,6 @@ std::mutex g_epoch_mu;
 const std::regex kPkgRe("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
 
 enum class StoreState { Missing, Ok, Corrupt };
-
-bool PathUnderRoot(const fs::path& root, const fs::path& cand) {
-  std::error_code ec;
-  const fs::path root_c = fs::weakly_canonical(root, ec);
-  if (ec || root_c.empty()) return false;
-  const fs::path cand_c = fs::weakly_canonical(cand, ec);
-  if (ec || cand_c.empty()) return false;
-  auto rs = root_c.lexically_normal().string();
-  const auto cs = cand_c.lexically_normal().string();
-  if (cs == rs) return true;
-  if (!rs.empty() && rs.back() != '/') rs.push_back('/');
-  return cs.rfind(rs, 0) == 0;
-}
-
-bool JoinUnder(const fs::path& root, const fs::path& rel, fs::path* out) {
-  if (!out || rel.empty() || rel.is_absolute()) return false;
-  if (rel.generic_string().find("..") != std::string::npos) return false;
-  const fs::path cand = root / rel;
-  if (!PathUnderRoot(root, cand)) return false;
-  *out = cand;
-  return true;
-}
 
 StoreState LoadStore(const fs::path& path, nlohmann::json* out) {
   if (!out) return StoreState::Corrupt;
@@ -64,24 +40,6 @@ StoreState LoadStore(const fs::path& path, nlohmann::json* out) {
   } catch (...) {
     return StoreState::Corrupt;
   }
-}
-
-bool WriteStore0600(const fs::path& path, const nlohmann::json& j) {
-  std::error_code ec;
-  fs::create_directories(path.parent_path(), ec);
-  const auto tmp = path.string() + ".tmp";
-  {
-    std::ofstream o(tmp, std::ios::trunc);
-    if (!o) return false;
-    o << j.dump(2) << "\n";
-    if (!o) return false;
-  }
-  if (::chmod(tmp.c_str(), 0600) != 0) {
-    fs::remove(tmp, ec);
-    return false;
-  }
-  fs::rename(tmp, path, ec);
-  return !ec;
 }
 
 bool PackageIdOk(std::string_view id) {
@@ -188,7 +146,7 @@ EpochResult RaisePackageSecurityEpoch(const fs::path& sysroot,
   const auto next = package_epoch > cur ? package_epoch : cur;
   j["by_package"][std::string(package_id)] = next;
   j["updated_at"] = now_unix;
-  if (!WriteStore0600(path, j)) {
+  if (!WriteJsonAtomic0600(path, j)) {
     r.error = "DENIED: persist epoch";
     return r;
   }

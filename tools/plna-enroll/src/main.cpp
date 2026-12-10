@@ -67,7 +67,8 @@ bool PersistDeviceTofu(const fs::path& cell,
     if (!o) return false;
     o.write(reinterpret_cast<const char*>(kp.public_key.data()), 32);
   }
-  return ::chmod(pub_path.c_str(), 0644) == 0;
+  // Owner-only: device.pub is still a trust artifact in the enroll cell.
+  return ::chmod(pub_path.c_str(), 0600) == 0;
 }
 
 int RunPackagedInstall(const fs::path& packaged_bin, const fs::path& pkg_dir,

@@ -3,6 +3,7 @@ add_library(plna_harden
   src/selfcheck.cpp
   src/tpm.cpp
   src/tpm_hw.cpp
+  src/path_jail.cpp
   src/security_epoch.cpp
   src/ro_attest.cpp
   src/owner_pin.cpp

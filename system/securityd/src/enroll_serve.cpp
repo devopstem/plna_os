@@ -1,10 +1,9 @@
 #include "enroll_serve.hpp"
 
-#include <sys/socket.h>
-
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -15,7 +14,6 @@
 #include "plna/catalog/enroll_mint.hpp"
 #include "plna/harden/tpm.hpp"
 #include "plna/ipc/capability.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -155,32 +153,9 @@ int CmdEnrollServe(const std::vector<std::string>& args) {
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
   std::cout << "securityd: listening on " << sock << " (enroll mint/consume)\n";
-  while (!g_stop) {
-    const int cfd = ::accept(lfd, nullptr, nullptr);
-    if (cfd < 0) {
-      if (g_stop) break;
-      continue;
-    }
-    std::string raw;
-    plna::ipc::Response resp;
-    if (!plna::ipc::ReadFrame(cfd, raw)) {
-      plna::ipc::CloseFd(cfd);
-      continue;
-    }
-    try {
-      auto req = plna::ipc::ParseBackendRequest(raw);
-      if (!plna::ipc::AuthorizeBrokerClient(cfd, req, &resp)) {
-        // deny already in resp
-      } else {
-        resp = HandleEnroll(root, req);
-      }
-    } catch (const std::exception& ex) {
-      resp.ok = false;
-      resp.error = ex.what();
-    }
-    plna::ipc::WriteFrame(cfd, plna::ipc::SerializeResponse(resp));
-    plna::ipc::CloseFd(cfd);
-  }
+  plna::ipc::DrainAuthorizedBroker(lfd, &g_stop, [&root](const auto& req) {
+    return HandleEnroll(root, req);
+  });
   plna::ipc::CloseFd(lfd);
   fs::remove(sock);
   return 0;

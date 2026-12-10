@@ -9,14 +9,16 @@
 #include <sys/un.h>
 #include <unistd.h>
 
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
+#include <exception>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 
 namespace plna::ipc {
 namespace {
@@ -188,6 +190,37 @@ int RefuseScaffoldIpcSecret(const char* broker_name) {
     return 2;
   }
   return 0;
+}
+
+void DrainAuthorizedBroker(int listen_fd, volatile std::sig_atomic_t* stop,
+                           const AuthorizedBrokerHandler& handler) {
+  if (listen_fd < 0 || !stop || !handler) return;
+  while (!*stop) {
+    const int cfd = ::accept(listen_fd, nullptr, nullptr);
+    if (cfd < 0) {
+      if (*stop) break;
+      continue;
+    }
+    std::string raw;
+    Response resp;
+    if (!ReadFrame(cfd, raw)) {
+      CloseFd(cfd);
+      continue;
+    }
+    try {
+      auto req = ParseBackendRequest(raw);
+      if (!AuthorizeBrokerClient(cfd, req, &resp)) {
+        // deny already in resp
+      } else {
+        resp = handler(req);
+      }
+    } catch (const std::exception& ex) {
+      resp.ok = false;
+      resp.error = ex.what();
+    }
+    WriteFrame(cfd, SerializeResponse(resp));
+    CloseFd(cfd);
+  }
 }
 
 }

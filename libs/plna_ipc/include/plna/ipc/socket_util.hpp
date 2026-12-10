@@ -1,5 +1,7 @@
 #pragma once
 
+#include <csignal>
+#include <functional>
 #include <string>
 #include <string_view>
 
@@ -27,5 +29,11 @@ bool AuthorizeBrokerClient(int client_fd, const BackendRequest& req,
 
 // Startup gate: scaffold secret denied unless PLNA_DEMO=1. Returns 0 or 2.
 int RefuseScaffoldIpcSecret(const char* broker_name);
+
+// accept → authorize → handler → write response. Stops when *stop != 0.
+using AuthorizedBrokerHandler =
+    std::function<Response(const BackendRequest& req)>;
+void DrainAuthorizedBroker(int listen_fd, volatile std::sig_atomic_t* stop,
+                           const AuthorizedBrokerHandler& handler);
 
 }

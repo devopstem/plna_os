@@ -14,6 +14,7 @@
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/path_jail.hpp"
 #include "plna/harden/tpm.hpp"
 
 namespace plna::catalog {
@@ -28,28 +29,8 @@ const std::regex kPubHexRe("^[a-f0-9]{64}$");
 const std::regex kScopeRe("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
 const std::regex kRolePathRe("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
 
-bool PathUnderRoot(const fs::path& root, const fs::path& cand) {
-  std::error_code ec;
-  const fs::path root_c = fs::weakly_canonical(root, ec);
-  if (ec || root_c.empty()) return false;
-  const fs::path cand_c = fs::weakly_canonical(cand, ec);
-  if (ec || cand_c.empty()) return false;
-  auto rs = root_c.lexically_normal().string();
-  const auto cs = cand_c.lexically_normal().string();
-  if (cs == rs) return true;
-  if (!rs.empty() && rs.back() != '/') rs.push_back('/');
-  return cs.rfind(rs, 0) == 0;
-}
-
-bool JoinUnder(const fs::path& root, const fs::path& rel, fs::path* out) {
-  if (!out || rel.empty() || rel.is_absolute()) return false;
-  const auto s = rel.generic_string();
-  if (s.find("..") != std::string::npos) return false;
-  const fs::path cand = root / rel;
-  if (!PathUnderRoot(root, cand)) return false;
-  *out = cand;
-  return true;
-}
+using plna::harden::JoinUnder;
+using plna::harden::WriteJsonAtomic0600;
 
 bool ReadSeed32(const fs::path& seed_path, std::vector<uint8_t>* out) {
   if (!out) return false;
@@ -99,22 +80,13 @@ void ScrubSeed(std::vector<uint8_t>* seed) {
   seed->shrink_to_fit();
 }
 
-bool WriteJson0600(const fs::path& path, const nlohmann::json& j) {
-  std::error_code ec;
-  fs::create_directories(path.parent_path(), ec);
-  const auto tmp = path.string() + ".tmp";
-  {
-    std::ofstream o(tmp, std::ios::trunc);
-    if (!o) return false;
-    o << j.dump(2) << "\n";
-    if (!o) return false;
+void EnsureNonceBuckets(nlohmann::json& store_j) {
+  if (!store_j.contains("pending") || !store_j["pending"].is_object()) {
+    store_j["pending"] = nlohmann::json::object();
   }
-  if (::chmod(tmp.c_str(), 0600) != 0) {
-    fs::remove(tmp, ec);
-    return false;
+  if (!store_j.contains("consumed") || !store_j["consumed"].is_object()) {
+    store_j["consumed"] = nlohmann::json::object();
   }
-  fs::rename(tmp, path, ec);
-  return !ec;
 }
 
 bool ScopeOk(std::string_view s) {
@@ -256,7 +228,7 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
     r.error = "DENIED: out path";
     return r;
   }
-  if (!WriteJson0600(out_path, draft)) {
+  if (!WriteJsonAtomic0600(out_path, draft)) {
     r.error = "DENIED: write enroll";
     return r;
   }
@@ -270,17 +242,12 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
       return r;
     }
     auto store_j = LoadJsonFile(store);
-    if (!store_j.contains("pending") || !store_j["pending"].is_object()) {
-      store_j["pending"] = nlohmann::json::object();
-    }
-    if (!store_j.contains("consumed") || !store_j["consumed"].is_object()) {
-      store_j["consumed"] = nlohmann::json::object();
-    }
+    EnsureNonceBuckets(store_j);
     store_j["pending"][nonce] = nlohmann::json{{"exp", exp},
                                                {"scope", req.scope},
                                                {"role", req.device_role},
                                                {"minted_at", now_unix}};
-    if (!WriteJson0600(store, store_j)) {
+    if (!WriteJsonAtomic0600(store, store_j)) {
       r.error = "DENIED: persist nonce";
       return r;
     }
@@ -318,12 +285,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
     return r;
   }
   auto store_j = LoadJsonFile(store);
-  if (!store_j.contains("pending") || !store_j["pending"].is_object()) {
-    store_j["pending"] = nlohmann::json::object();
-  }
-  if (!store_j.contains("consumed") || !store_j["consumed"].is_object()) {
-    store_j["consumed"] = nlohmann::json::object();
-  }
+  EnsureNonceBuckets(store_j);
 
   const auto& consumed = store_j["consumed"];
   if (consumed.contains(req.nonce)) {
@@ -347,7 +309,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
   const auto exp = pend.value("exp", static_cast<std::int64_t>(0));
   if (exp <= now_unix) {
     store_j["pending"].erase(req.nonce);
-    (void)WriteJson0600(store, store_j);
+    (void)WriteJsonAtomic0600(store, store_j);
     r.error = "DENIED: nonce expired";
     return r;
   }
@@ -406,11 +368,11 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
     }
     if (!oldest_k.empty()) store_j["consumed"].erase(oldest_k);
   }
-  if (do_bind && !WriteJson0600(binds, bj)) {
+  if (do_bind && !WriteJsonAtomic0600(binds, bj)) {
     r.error = "DENIED: persist binding";
     return r;
   }
-  if (!WriteJson0600(store, store_j)) {
+  if (!WriteJsonAtomic0600(store, store_j)) {
     r.error = "DENIED: persist consume";
     return r;
   }
@@ -672,7 +634,7 @@ EnrollRevokeResult RevokeDevice(const fs::path& sysroot,
     return r;
   }
   ScrubSeed(&seed);
-  if (!WriteJson0600(path, doc)) {
+  if (!WriteJsonAtomic0600(path, doc)) {
     r.error = "DENIED: write revoke";
     return r;
   }
@@ -687,7 +649,7 @@ EnrollRevokeResult RevokeDevice(const fs::path& sysroot,
           bj["by_scope"].contains(req.scope)) {
         bj["by_scope"][req.scope]["revoked"] = true;
         bj["by_scope"][req.scope]["revoked_at"] = now_unix;
-        (void)WriteJson0600(binds, bj);
+        (void)WriteJsonAtomic0600(binds, bj);
       }
     }
   }
