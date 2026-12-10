@@ -12,8 +12,18 @@ if ! command -v cargo >/dev/null 2>&1; then
 fi
 
 echo "==> cargo deny check (advisories / licenses / bans / sources)"
-if ! command -v cargo-deny >/dev/null 2>&1; then
-  cargo install cargo-deny --locked --version 0.22.3
+# Pin to a release that builds on CI rustc 1.88 (dtolnay/rust-toolchain@1.88.0).
+# cargo-deny >=0.22 needs rustc 1.95+.
+DENY_VER="0.20.2"
+NEED_INSTALL=1
+if command -v cargo-deny >/dev/null 2>&1; then
+  HAVE_VER="$(cargo deny --version 2>/dev/null | awk '{print $2}')"
+  if [[ "${HAVE_VER}" == "${DENY_VER}" ]]; then
+    NEED_INSTALL=0
+  fi
+fi
+if [[ "${NEED_INSTALL}" -eq 1 ]]; then
+  cargo install cargo-deny --locked --version "${DENY_VER}" --force
 fi
 cargo deny check
 
