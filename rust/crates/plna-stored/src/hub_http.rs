@@ -21,8 +21,7 @@
 
 use plna_store_core::pack_plna1_dir;
 use rcgen::{
-    CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, KeyPair,
-    KeyUsagePurpose,
+    CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose,
 };
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::{ServerConfig, ServerConnection};
@@ -398,8 +397,7 @@ fn ring_provider() -> Arc<rustls::crypto::CryptoProvider> {
 }
 
 fn pem_encode(label: &str, der: &[u8]) -> String {
-    const ALPHA: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const ALPHA: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut body = String::new();
     let mut i = 0;
     while i < der.len() {
@@ -494,8 +492,7 @@ pub fn ensure_hub_tls(hub_store: &Path) -> Result<(), String> {
         let key_mode = key_meta.permissions().mode() & 0o777;
         if key_mode & 0o077 != 0 {
             let _ = fs::set_permissions(&key, fs::Permissions::from_mode(0o600));
-            let key_meta2 =
-                fs::metadata(&key).map_err(|e| format!("DENIED: hub.key: {e}"))?;
+            let key_meta2 = fs::metadata(&key).map_err(|e| format!("DENIED: hub.key: {e}"))?;
             if key_meta2.permissions().mode() & 0o077 != 0 {
                 return Err("DENIED: hub.key mode must be 0600".into());
             }
@@ -566,8 +563,8 @@ fn complete_hub_tls(
 ) -> std::io::Result<()> {
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
-    let mut conn = ServerConnection::new(Arc::clone(cfg))
-        .map_err(|e| std::io::Error::other(e.to_string()))?;
+    let mut conn =
+        ServerConnection::new(Arc::clone(cfg)).map_err(|e| std::io::Error::other(e.to_string()))?;
     let io_result = {
         let mut stream = rustls::Stream::new(&mut conn, &mut *tcp);
         handle_client(&mut stream, hub_store)
@@ -623,10 +620,10 @@ mod tests {
     #[test]
     fn hub_path_jail_rejects_traversal() {
         let hub = scratch();
-        let outside = hub.parent().unwrap().join(format!(
-            "plna-outside-secret-{}",
-            std::process::id()
-        ));
+        let outside = hub
+            .parent()
+            .unwrap()
+            .join(format!("plna-outside-secret-{}", std::process::id()));
         let _ = fs::remove_dir_all(&outside);
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("manifest.json"), b"TOP-SECRET-MANIFEST").unwrap();
@@ -648,15 +645,14 @@ mod tests {
             let reply = hub_reply(&hub, "GET", path);
             assert_eq!(reply.status, 404, "{path}");
             assert_eq!(reply.body, b"DENIED\n", "{path}");
-            assert!(!reply.body.windows(10).any(|w| w == b"TOP-SECRET"), "{path}");
+            assert!(
+                !reply.body.windows(10).any(|w| w == b"TOP-SECRET"),
+                "{path}"
+            );
         }
 
         // Symlink package dir pointing outside the store.
-        symlink(
-            &outside,
-            hub.join("pkgs").join("evil-1.0.0.plna"),
-        )
-        .unwrap();
+        symlink(&outside, hub.join("pkgs").join("evil-1.0.0.plna")).unwrap();
         let reply = hub_reply(&hub, "GET", "/v1/pkgs/evil/1.0.0/bundle");
         assert_eq!(reply.status, 404);
         assert!(!reply.body.windows(10).any(|w| w == b"TOP-SECRET"));
@@ -688,7 +684,12 @@ mod tests {
         assert_eq!(sig.body, vec![3u8; 64]);
 
         let bundle = hub_reply(&hub, "GET", "/v1/pkgs/com.plna.demo/1.0.0/bundle");
-        assert_eq!(bundle.status, 200, "{}", String::from_utf8_lossy(&bundle.body));
+        assert_eq!(
+            bundle.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&bundle.body)
+        );
         assert!(bundle.body.starts_with(b"PLNA1"));
         assert!(!bundle.body.windows(10).any(|w| w == b"TOP-SECRET"));
         let resolved = bundle_dir(&hub, "com.plna.demo", "1.0.0").unwrap();
@@ -707,7 +708,7 @@ mod tests {
 
         // Symlink catalog file is not followed.
         let _ = fs::remove_file(hub.join("index.json"));
-        symlink(&outside.join("manifest.json"), hub.join("index.json")).unwrap();
+        symlink(outside.join("manifest.json"), hub.join("index.json")).unwrap();
         let followed = hub_reply(&hub, "GET", "/v1/catalog");
         assert_eq!(followed.status, 404);
         assert!(!followed.body.windows(10).any(|w| w == b"TOP-SECRET"));
@@ -744,7 +745,9 @@ mod tests {
         assert!(crt
             .windows(b"BEGIN CERTIFICATE".len())
             .any(|w| w == b"BEGIN CERTIFICATE"));
-        assert!(key.windows(b"PRIVATE KEY".len()).any(|w| w == b"PRIVATE KEY"));
+        assert!(key
+            .windows(b"PRIVATE KEY".len())
+            .any(|w| w == b"PRIVATE KEY"));
         let pin = der_pin(&crt);
         assert_eq!(pin.len(), 64);
         assert!(pin.chars().all(|c| c.is_ascii_hexdigit()));

@@ -26,4 +26,4 @@ double FontScaleMul(std::string_view scale);
 std::vector<std::string> ListThemeIds(const std::string& root);
 bool ThemeExists(const std::string& root, const std::string& theme);
 
-}
+}  // namespace plna::shell

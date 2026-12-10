@@ -1,5 +1,3 @@
-#include <sys/socket.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -7,6 +5,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <sys/socket.h>
 #include <unordered_map>
 #include <vector>
 
@@ -22,7 +21,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Game Club / Pi relay control — apps never touch sysfs GPIO raw.
 struct Pin {
@@ -55,10 +56,10 @@ void SeedPins(const fs::path& root) {
         pin.value = p.value("value", false);
         g_gpio.pins[pin.number] = pin;
       }
-      if (!g_gpio.pins.empty()) return;
+      if (!g_gpio.pins.empty())
+        return;
     } catch (const std::exception& ex) {
-      std::cerr << "gpiod: DENIED gpio_pins.json invalid: " << ex.what()
-                << " — using defaults\n";
+      std::cerr << "gpiod: DENIED gpio_pins.json invalid: " << ex.what() << " — using defaults\n";
     }
   }
   g_gpio.pins = {
@@ -68,8 +69,7 @@ void SeedPins(const fs::path& root) {
   };
 }
 
-plna::ipc::Response SetPin(const plna::ipc::BackendRequest& req, int num,
-                           bool value) {
+plna::ipc::Response SetPin(const plna::ipc::BackendRequest& req, int num, bool value) {
   plna::ipc::Response resp;
   resp.id = req.id;
   std::lock_guard lock(g_gpio.mu);
@@ -87,14 +87,13 @@ plna::ipc::Response SetPin(const plna::ipc::BackendRequest& req, int num,
   it->second.value = value;
   std::string mode = "memory-stub";
   std::string err;
-  if (plna::hal::GpioExport(num, err) &&
-      plna::hal::GpioSetDirection(num, true, err) &&
+  if (plna::hal::GpioExport(num, err) && plna::hal::GpioSetDirection(num, true, err) &&
       plna::hal::GpioWrite(num, value, err)) {
     mode = "sysfs";
   }
   std::cout << "gpiod: SET gpio" << num << " (" << it->second.name
-            << ") = " << (value ? "HIGH" : "LOW") << " by " << req.package
-            << " [" << mode << "] cmd=plna.cmd.gpio.write\n";
+            << ") = " << (value ? "HIGH" : "LOW") << " by " << req.package << " [" << mode
+            << "] cmd=plna.cmd.gpio.write\n";
   resp.ok = true;
   resp.body = {{"number", num},
                {"name", it->second.name},
@@ -120,9 +119,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
           {"pins", g_gpio.pins.size()},
           {"hal", plna::hal::ListGpioChips()},
           {"catalog_command", "plna.cmd.gpio.write"},
-          {"methods",
-           {"status", "list_pins", "get_pin", "set_pin", "gpio.write",
-            "invoke"}},
+          {"methods", {"status", "list_pins", "get_pin", "set_pin", "gpio.write", "invoke"}},
       };
       return resp;
     }
@@ -149,26 +146,22 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
         resp.error = "unknown pin";
       } else {
         resp.ok = true;
-        resp.body = {{"number", it->second.number},
-                     {"name", it->second.name},
-                     {"value", it->second.value}};
+        resp.body = {
+            {"number", it->second.number}, {"name", it->second.name}, {"value", it->second.value}};
       }
       return resp;
     }
 
-    const std::string body_cmd =
-        req.body.value("command", req.body.value("cmd", ""));
-    const auto resolved =
-        plna::catalog::ResolveCommandId("gpiod", req.method, body_cmd);
+    const std::string body_cmd = req.body.value("command", req.body.value("cmd", ""));
+    const auto resolved = plna::catalog::ResolveCommandId("gpiod", req.method, body_cmd);
     if (!resolved || *resolved != "plna.cmd.gpio.write") {
       resp.ok = false;
       resp.error = "DENIED: unknown or non-catalog gpio command";
       return resp;
     }
     const int num = req.body.at("number").get<int>();
-    const bool value = req.body.contains("value")
-                           ? req.body.at("value").get<bool>()
-                           : req.body.value("on", false);
+    const bool value =
+        req.body.contains("value") ? req.body.at("value").get<bool>() : req.body.value("on", false);
     return SetPin(req, num, value);
   } catch (const std::exception& ex) {
     resp.ok = false;
@@ -180,12 +173,14 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   SeedPins(root);
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "gpiod.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("gpiod")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("gpiod"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -194,13 +189,13 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "gpiod: listening on " << sock << " (GPIO stub, OEM gated)"
-            << std::endl;
+  std::cout << "gpiod: listening on " << sock << " (GPIO stub, OEM gated)" << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -228,7 +223,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -236,9 +231,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "gpiod serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

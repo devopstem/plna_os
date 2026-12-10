@@ -1,14 +1,13 @@
 #pragma once
 
-#include "oobe.hpp"
-#include "setup.hpp"
-
 #include <cairo/cairo.h>
-
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "oobe.hpp"
+#include "setup.hpp"
 
 namespace plna::shell {
 
@@ -67,20 +66,24 @@ struct SetupUi {
   std::string toast_text;
 };
 
-void SetupUiOpen(SetupUi* ui, const std::string& root, bool require_pin,
+void SetupUiOpen(SetupUi* ui,
+                 const std::string& root,
+                 bool require_pin,
                  SetupPanel initial = SetupPanel::System);
 void SetupUiClose(SetupUi* ui);
 void SetupUiRefresh(SetupUi* ui, const std::string& root);
 
-bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y,
-                  int width, int height);
+bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int width, int height);
 // linux_code = evdev KEY_*; shift from seat modifiers.
-bool SetupUiKey(SetupUi* ui, const std::string& root, uint32_t linux_code,
-                bool shift = false, bool caps = false,
+bool SetupUiKey(SetupUi* ui,
+                const std::string& root,
+                uint32_t linux_code,
+                bool shift = false,
+                bool caps = false,
                 std::string_view text = {});
 
 // Cairo paint for Settings overlay (panel + sidebar).
-void SetupUiPaint(cairo_t* cr, const SetupUi& ui, int width, int height,
-                  double ar, double ag, double ab);
+void SetupUiPaint(
+    cairo_t* cr, const SetupUi& ui, int width, int height, double ar, double ag, double ab);
 
-}
+}  // namespace plna::shell

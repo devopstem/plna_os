@@ -1,10 +1,9 @@
 #include "plna/hal/sysfs.hpp"
 
-#include <unistd.h>
-
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -17,11 +16,12 @@ std::string Trim(std::string s) {
   return s;
 }
 
-}
+}  // namespace
 
 std::optional<std::string> ReadTextFile(const std::string& path) {
   std::ifstream in(path);
-  if (!in) return std::nullopt;
+  if (!in)
+    return std::nullopt;
   std::ostringstream ss;
   ss << in.rdbuf();
   return Trim(ss.str());
@@ -29,7 +29,8 @@ std::optional<std::string> ReadTextFile(const std::string& path) {
 
 std::optional<long> ReadLongFile(const std::string& path) {
   auto t = ReadTextFile(path);
-  if (!t) return std::nullopt;
+  if (!t)
+    return std::nullopt;
   try {
     return std::stol(*t);
   } catch (...) {
@@ -46,7 +47,8 @@ BatteryInfo ProbeBattery() {
   }
   for (const auto& e : fs::directory_iterator(root)) {
     const auto type = ReadTextFile((e.path() / "type").string());
-    if (!type || (*type != "Battery" && *type != "battery")) continue;
+    if (!type || (*type != "Battery" && *type != "battery"))
+      continue;
     info.present = true;
     info.name = e.path().filename().string();
     info.source = "sysfs";
@@ -59,21 +61,22 @@ BatteryInfo ProbeBattery() {
     }
     break;
   }
-  if (!info.present) info.source = "stub";
+  if (!info.present)
+    info.source = "stub";
   return info;
 }
 
 nlohmann::json ListNetworkInterfaces() {
   nlohmann::json arr = nlohmann::json::array();
   const fs::path root = "/sys/class/net";
-  if (!fs::exists(root)) return arr;
+  if (!fs::exists(root))
+    return arr;
   for (const auto& e : fs::directory_iterator(root)) {
     const auto name = e.path().filename().string();
     nlohmann::json j{{"name", name}};
     if (auto oper = ReadTextFile((e.path() / "operstate").string()))
       j["operstate"] = *oper;
-    if (fs::exists(e.path() / "wireless") ||
-        fs::exists(e.path() / "phy80211"))
+    if (fs::exists(e.path() / "wireless") || fs::exists(e.path() / "phy80211"))
       j["type"] = "wifi";
     else if (name == "lo")
       j["type"] = "loopback";
@@ -83,7 +86,8 @@ nlohmann::json ListNetworkInterfaces() {
       j["type"] = "cellular";
     else
       j["type"] = "other";
-    if (auto a = ReadTextFile((e.path() / "address").string())) j["mac"] = *a;
+    if (auto a = ReadTextFile((e.path() / "address").string()))
+      j["mac"] = *a;
     arr.push_back(j);
   }
   return arr;
@@ -92,17 +96,18 @@ nlohmann::json ListNetworkInterfaces() {
 nlohmann::json ListUsbDevices() {
   nlohmann::json arr = nlohmann::json::array();
   const fs::path root = "/sys/bus/usb/devices";
-  if (!fs::exists(root)) return arr;
+  if (!fs::exists(root))
+    return arr;
   for (const auto& e : fs::directory_iterator(root)) {
     const auto id = e.path().filename().string();
-    if (id.find(':') != std::string::npos) continue;  // interfaces
+    if (id.find(':') != std::string::npos)
+      continue;  // interfaces
     auto vendor = ReadTextFile((e.path() / "idVendor").string());
     auto product = ReadTextFile((e.path() / "idProduct").string());
-    if (!vendor || !product) continue;
-    nlohmann::json j{{"sysfs_id", id},
-                     {"vendor", *vendor},
-                     {"product", *product},
-                     {"mediated", true}};
+    if (!vendor || !product)
+      continue;
+    nlohmann::json j{
+        {"sysfs_id", id}, {"vendor", *vendor}, {"product", *product}, {"mediated", true}};
     if (auto m = ReadTextFile((e.path() / "manufacturer").string()))
       j["manufacturer"] = *m;
     if (auto p = ReadTextFile((e.path() / "product").string()))
@@ -115,13 +120,16 @@ nlohmann::json ListUsbDevices() {
 nlohmann::json ListInputDevices() {
   nlohmann::json arr = nlohmann::json::array();
   const fs::path root = "/sys/class/input";
-  if (!fs::exists(root)) return arr;
+  if (!fs::exists(root))
+    return arr;
   for (const auto& e : fs::directory_iterator(root)) {
     const auto name = e.path().filename().string();
-    if (name.rfind("event", 0) != 0) continue;
+    if (name.rfind("event", 0) != 0)
+      continue;
     nlohmann::json j{{"node", "/dev/input/" + name}};
     const auto dev = e.path() / "device" / "name";
-    if (auto n = ReadTextFile(dev.string())) j["name"] = *n;
+    if (auto n = ReadTextFile(dev.string()))
+      j["name"] = *n;
     arr.push_back(j);
   }
   return arr;
@@ -134,8 +142,7 @@ nlohmann::json ListSoundDevices() {
       arr.push_back({{"node", e.path().string()}});
     }
   }
-  const bool pw = fs::exists("/run/user/" + std::to_string(::getuid()) +
-                             "/pipewire-0") ||
+  const bool pw = fs::exists("/run/user/" + std::to_string(::getuid()) + "/pipewire-0") ||
                   fs::exists("/run/pipewire/pipewire-0");
   return nlohmann::json{{"alsa_nodes", arr},
                         {"pipewire_runtime", pw},
@@ -145,7 +152,8 @@ nlohmann::json ListSoundDevices() {
 nlohmann::json ListGpioChips() {
   nlohmann::json j{{"sysfs_gpio", fs::exists("/sys/class/gpio")},
                    {"exported", nlohmann::json::array()}};
-  if (!fs::exists("/sys/class/gpio")) return j;
+  if (!fs::exists("/sys/class/gpio"))
+    return j;
   for (const auto& e : fs::directory_iterator("/sys/class/gpio")) {
     const auto n = e.path().filename().string();
     if (n.rfind("gpio", 0) == 0 && n != "gpiochip") {
@@ -171,7 +179,8 @@ nlohmann::json ProbeVideoNodes() {
   nlohmann::json arr = nlohmann::json::array();
   for (int i = 0; i < 16; ++i) {
     const auto p = "/dev/video" + std::to_string(i);
-    if (fs::exists(p)) arr.push_back(p);
+    if (fs::exists(p))
+      arr.push_back(p);
   }
   return arr;
 }
@@ -179,14 +188,16 @@ nlohmann::json ProbeVideoNodes() {
 nlohmann::json ProbeGnssNodes() {
   nlohmann::json arr = nlohmann::json::array();
   for (const char* p : {"/dev/gnss0", "/dev/ttyUSB0", "/dev/ttyACM0"}) {
-    if (fs::exists(p)) arr.push_back(p);
+    if (fs::exists(p))
+      arr.push_back(p);
   }
   return arr;
 }
 
 bool GpioExport(int pin, std::string& error) {
   const auto path = "/sys/class/gpio/gpio" + std::to_string(pin);
-  if (fs::exists(path)) return true;
+  if (fs::exists(path))
+    return true;
   std::ofstream out("/sys/class/gpio/export");
   if (!out) {
     error = "cannot open gpio export (need privileges?)";
@@ -202,8 +213,7 @@ bool GpioExport(int pin, std::string& error) {
 }
 
 bool GpioSetDirection(int pin, bool output, std::string& error) {
-  const auto path =
-      "/sys/class/gpio/gpio" + std::to_string(pin) + "/direction";
+  const auto path = "/sys/class/gpio/gpio" + std::to_string(pin) + "/direction";
   std::ofstream out(path);
   if (!out) {
     error = "cannot set direction";
@@ -226,8 +236,9 @@ bool GpioWrite(int pin, bool high, std::string& error) {
 
 std::optional<bool> GpioRead(int pin) {
   auto t = ReadTextFile("/sys/class/gpio/gpio" + std::to_string(pin) + "/value");
-  if (!t) return std::nullopt;
+  if (!t)
+    return std::nullopt;
   return *t == "1";
 }
 
-}
+}  // namespace plna::hal

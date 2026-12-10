@@ -1,16 +1,15 @@
-#include <sys/socket.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
 
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -19,7 +18,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 struct AudioState {
   std::mutex mu;
@@ -49,8 +50,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
           {"volume_pct", g_audio.volume_pct},
           {"raw_pcm_to_apps", false},
           {"methods",
-           {"status", "play_tone", "set_volume", "capture_start",
-            "capture_stop", "play_pcm"}},
+           {"status", "play_tone", "set_volume", "capture_start", "capture_stop", "play_pcm"}},
       };
     } else if (req.method == "play_tone") {
       std::lock_guard lock(g_audio.mu);
@@ -63,8 +63,10 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
     } else if (req.method == "set_volume") {
       std::lock_guard lock(g_audio.mu);
       g_audio.volume_pct = req.body.value("pct", g_audio.volume_pct);
-      if (g_audio.volume_pct < 0) g_audio.volume_pct = 0;
-      if (g_audio.volume_pct > 100) g_audio.volume_pct = 100;
+      if (g_audio.volume_pct < 0)
+        g_audio.volume_pct = 0;
+      if (g_audio.volume_pct > 100)
+        g_audio.volume_pct = 100;
       resp.ok = true;
       resp.body = {{"volume_pct", g_audio.volume_pct}};
     } else if (req.method == "capture_start") {
@@ -77,22 +79,18 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
       }
       g_audio.capturing = true;
       resp.ok = true;
-      resp.body = {{"capturing", true},
-                   {"mode", "stub"},
-                   {"note", "PCM buffered for voiced STT only"}};
+      resp.body = {
+          {"capturing", true}, {"mode", "stub"}, {"note", "PCM buffered for voiced STT only"}};
     } else if (req.method == "capture_stop") {
       std::lock_guard lock(g_audio.mu);
       g_audio.capturing = false;
       resp.ok = true;
-      resp.body = {{"capturing", false},
-                   {"pcm_frames", 0},
-                   {"mode", "stub"}};
+      resp.body = {{"capturing", false}, {"pcm_frames", 0}, {"mode", "stub"}};
     } else if (req.method == "play_pcm") {
       std::lock_guard lock(g_audio.mu);
       g_audio.playing = true;
       const auto bytes = req.body.value("bytes", 0);
-      std::cout << "audiod: PLAY_PCM bytes=" << bytes << " [" << req.package
-                << "]\n";
+      std::cout << "audiod: PLAY_PCM bytes=" << bytes << " [" << req.package << "]\n";
       g_audio.playing = false;
       resp.ok = true;
       resp.body = {{"played", true}, {"bytes", bytes}, {"mode", "stub"}};
@@ -110,22 +108,25 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "audiod.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("audiod")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("audiod"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
-  if (lfd < 0) return 1;
+  if (lfd < 0)
+    return 1;
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "audiod: listening on " << sock
-            << " (PipeWire stub; mic owned by voiced)\n";
+  std::cout << "audiod: listening on " << sock << " (PipeWire stub; mic owned by voiced)\n";
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -153,7 +154,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2 || std::string(argv[1]) != "serve") {
@@ -161,6 +162,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   return CmdServe(args);
 }

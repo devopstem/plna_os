@@ -39,16 +39,16 @@ std::string Lower(std::string_view in) {
 bool HasDenyToken(std::string_view intent_id) {
   const auto low = Lower(intent_id);
   for (const char* bad : kDeny) {
-    if (low.find(bad) != std::string::npos) return true;
+    if (low.find(bad) != std::string::npos)
+      return true;
   }
   return false;
 }
 
-}
+}  // namespace
 
 const std::vector<IntentInfo>& BuiltinIntents() {
-  static const std::vector<IntentInfo> kVec(std::begin(kIntents),
-                                            std::end(kIntents));
+  static const std::vector<IntentInfo> kVec(std::begin(kIntents), std::end(kIntents));
   return kVec;
 }
 
@@ -58,20 +58,24 @@ bool IntentKnown(std::string_view intent_id) {
 
 std::optional<IntentInfo> FindIntent(std::string_view intent_id) {
   for (const auto& i : kIntents) {
-    if (i.id == intent_id) return i;
+    if (i.id == intent_id)
+      return i;
   }
   return std::nullopt;
 }
 
 bool IntentAllowed(std::string_view intent_id) {
-  if (intent_id.rfind("plna.intent.", 0) != 0) return false;
-  if (HasDenyToken(intent_id)) return false;
+  if (intent_id.rfind("plna.intent.", 0) != 0)
+    return false;
+  if (HasDenyToken(intent_id))
+    return false;
   return IntentKnown(intent_id);
 }
 
 std::optional<std::string> IntentToCommand(std::string_view intent_id) {
   const auto info = FindIntent(intent_id);
-  if (!info || !info->actuator || info->command.empty()) return std::nullopt;
+  if (!info || !info->actuator || info->command.empty())
+    return std::nullopt;
   return std::string(info->command);
 }
 
@@ -79,11 +83,12 @@ std::string IntentGrammarAlternation() {
   std::ostringstream oss;
   bool first = true;
   for (const auto& i : kIntents) {
-    if (!first) oss << " | ";
+    if (!first)
+      oss << " | ";
     first = false;
     oss << "\"" << i.id << "\"";
   }
   return oss.str();
 }
 
-}
+}  // namespace plna::catalog

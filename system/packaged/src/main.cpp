@@ -1,15 +1,13 @@
-#include <fcntl.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
+#include <chrono>
 #include <cstdlib>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
-
-#include <chrono>
 
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
@@ -21,14 +19,13 @@ namespace fs = std::filesystem;
 namespace {
 
 void Usage() {
-  std::cerr
-      << "packaged — PLNA package manager\n"
-      << "Usage:\n"
-      << "  packaged verify <dir> --pubkey <publisher.pub>\n"
-      << "  packaged install <dir> --pubkey <publisher.pub> --root <sysroot>\n"
-      << "  packaged remove <package> --root <sysroot>\n"
-      << "  packaged list --root <sysroot>\n"
-      << "  packaged inspect <pkg> --root <sysroot>\n";
+  std::cerr << "packaged — PLNA package manager\n"
+            << "Usage:\n"
+            << "  packaged verify <dir> --pubkey <publisher.pub>\n"
+            << "  packaged install <dir> --pubkey <publisher.pub> --root <sysroot>\n"
+            << "  packaged remove <package> --root <sysroot>\n"
+            << "  packaged list --root <sysroot>\n"
+            << "  packaged inspect <pkg> --root <sysroot>\n";
 }
 
 std::string ReadText(const fs::path& p) {
@@ -36,11 +33,11 @@ std::string ReadText(const fs::path& p) {
   if (!in) {
     throw std::runtime_error("cannot read " + p.string());
   }
-  return std::string((std::istreambuf_iterator<char>(in)),
-                     std::istreambuf_iterator<char>());
+  return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
 }
 
-bool VerifyPackageDir(const fs::path& dir, const fs::path& pubkey_path,
+bool VerifyPackageDir(const fs::path& dir,
+                      const fs::path& pubkey_path,
                       plna::manifest::Manifest* out_m = nullptr) {
   std::vector<uint8_t> pubkey;
   if (!plna::crypto::LoadPublicKeyRaw(pubkey_path.string(), pubkey)) {
@@ -60,13 +57,11 @@ bool VerifyPackageDir(const fs::path& dir, const fs::path& pubkey_path,
     }
   }
 
-  if (!plna::crypto::VerifyFileDetached(manifest_path.string(),
-                                        manifest_sig.string(), pubkey)) {
+  if (!plna::crypto::VerifyFileDetached(manifest_path.string(), manifest_sig.string(), pubkey)) {
     std::cerr << "error: manifest signature invalid\n";
     return false;
   }
-  if (!plna::crypto::VerifyFileDetached(content_path.string(),
-                                        content_sig.string(), pubkey)) {
+  if (!plna::crypto::VerifyFileDetached(content_path.string(), content_sig.string(), pubkey)) {
     std::cerr << "error: content signature invalid\n";
     return false;
   }
@@ -89,8 +84,7 @@ bool VerifyPackageDir(const fs::path& dir, const fs::path& pubkey_path,
     return false;
   }
 
-  std::cout << "OK  " << m.package << "  v" << m.version
-            << "  (" << m.runtime << ")\n";
+  std::cout << "OK  " << m.package << "  v" << m.version << "  (" << m.runtime << ")\n";
   if (out_m) {
     *out_m = std::move(m);
   }
@@ -142,8 +136,7 @@ int CmdInstall(const std::vector<std::string>& args) {
   if (!plna::manifest::AbiAllowsInstall(m.abi, host_abi)) {
     std::cerr << "DENIED: ABI mismatch"
               << " package=" << (m.abi ? *m.abi : std::string{"unset"})
-              << " host=" << (host_abi ? *host_abi : std::string{"unknown"})
-              << "\n";
+              << " host=" << (host_abi ? *host_abi : std::string{"unknown"}) << "\n";
     return 1;
   }
 
@@ -153,15 +146,14 @@ int CmdInstall(const std::vector<std::string>& args) {
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
                          std::chrono::system_clock::now().time_since_epoch())
                          .count();
-    const auto er = plna::harden::CheckPackageSecurityEpoch(
-        root, m.package, m.min_security_epoch);
+    const auto er = plna::harden::CheckPackageSecurityEpoch(root, m.package, m.min_security_epoch);
     if (!er.ok) {
       std::cerr << er.error << " (have watermark=" << er.watermark
                 << " package_epoch=" << m.min_security_epoch << ")\n";
       return 1;
     }
-    const auto rr = plna::harden::RaisePackageSecurityEpoch(
-        root, m.package, m.min_security_epoch, now);
+    const auto rr =
+        plna::harden::RaisePackageSecurityEpoch(root, m.package, m.min_security_epoch, now);
     if (!rr.ok) {
       std::cerr << rr.error << "\n";
       return 1;
@@ -179,9 +171,9 @@ int CmdInstall(const std::vector<std::string>& args) {
   fs::create_directories(registry);
 
   const auto image_dst = images / (m.package + ".sqfs");
-  fs::copy_file(dir / "content.sqfs", image_dst,
-                fs::copy_options::overwrite_existing);
-  fs::copy_file(dir / "manifest.json", registry / (m.package + ".json"),
+  fs::copy_file(dir / "content.sqfs", image_dst, fs::copy_options::overwrite_existing);
+  fs::copy_file(dir / "manifest.json",
+                registry / (m.package + ".json"),
                 fs::copy_options::overwrite_existing);
 
   // Host scaffold: extract SquashFS to apps/<pkg>/rootfs (device: loop-mount).
@@ -232,8 +224,10 @@ int CmdInspect(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   std::string package;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (package.empty()) package = args[i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (package.empty())
+      package = args[i];
   }
   if (package.empty()) {
     Usage();
@@ -252,8 +246,10 @@ int CmdRemove(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   std::string package;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (package.empty()) package = args[i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (package.empty())
+      package = args[i];
   }
   if (package.empty() || package.find('/') != std::string::npos ||
       package.find("..") != std::string::npos) {
@@ -290,7 +286,7 @@ int CmdList(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -303,11 +299,16 @@ int main(int argc, char** argv) {
     args.emplace_back(argv[i]);
   }
   try {
-    if (cmd == "verify") return CmdVerify(args);
-    if (cmd == "install") return CmdInstall(args);
-    if (cmd == "remove") return CmdRemove(args);
-    if (cmd == "list") return CmdList(args);
-    if (cmd == "inspect") return CmdInspect(args);
+    if (cmd == "verify")
+      return CmdVerify(args);
+    if (cmd == "install")
+      return CmdInstall(args);
+    if (cmd == "remove")
+      return CmdRemove(args);
+    if (cmd == "list")
+      return CmdList(args);
+    if (cmd == "inspect")
+      return CmdInspect(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

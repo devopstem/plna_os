@@ -10,4 +10,4 @@ namespace plna::sandbox {
 // device images may later replace it with a full syscall allowlist.
 bool ApplySeccompProfile(std::string_view profile, std::string& error);
 
-}
+}  // namespace plna::sandbox

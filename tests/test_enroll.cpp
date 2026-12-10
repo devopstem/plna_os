@@ -8,14 +8,15 @@
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/catalog/intents.hpp"
 #include "plna/crypto/ed25519.hpp"
+
 #include "test_tmpdir.hpp"
 
 int main() {
   assert(plna::catalog::DeviceRoleKnown("club.room"));
   assert(!plna::catalog::DeviceRoleKnown("evil.root"));
 
-  auto draft = plna::catalog::MakeEnrollDraft(
-      "club.room", "neon-arena", "vip-12", "VIP №12", 2'000'000'000);
+  auto draft =
+      plna::catalog::MakeEnrollDraft("club.room", "neon-arena", "vip-12", "VIP №12", 2'000'000'000);
   draft["nonce"] = std::string(32, 'a');
   auto ok = plna::catalog::ValidateEnrollProfile(draft);
   assert(ok.ok);
@@ -63,8 +64,7 @@ int main() {
     std::string eff;
     assert(plna::catalog::EnforceEnrollScope(bind, "", 1'900'000'000, &eff).ok);
     assert(eff == "vip-12");
-    assert(!plna::catalog::EnforceEnrollScope(bind, "other", 1'900'000'000, &eff)
-                .ok);
+    assert(!plna::catalog::EnforceEnrollScope(bind, "other", 1'900'000'000, &eff).ok);
     assert(!plna::catalog::EnforceEnrollScope(bind, "", 2'000'000'001, &eff).ok);
 
     assert(!plna::catalog::EnforceEnrollIotCap(bind, "vip-12").ok);  // empty caps
@@ -100,8 +100,7 @@ int main() {
   assert(kp.public_key.size() == 32 && kp.private_key.size() == 32);
   assert(plna::catalog::SignEnrollProfile(draft, kp.private_key));
   assert(draft["sig"].get<std::string>() != "UNSIGNED");
-  auto signed_ok =
-      plna::catalog::VerifyEnrollSigned(draft, kp.public_key, 1'900'000'000);
+  auto signed_ok = plna::catalog::VerifyEnrollSigned(draft, kp.public_key, 1'900'000'000);
   assert(signed_ok.ok);
 
   const auto qr = plna::catalog::EnrollQrPayload(draft);
@@ -133,8 +132,7 @@ int main() {
   }
 
   draft["scope"] = "tampered";
-  assert(!plna::catalog::VerifyEnrollSigned(draft, kp.public_key, 1'900'000'000)
-              .ok);
+  assert(!plna::catalog::VerifyEnrollSigned(draft, kp.public_key, 1'900'000'000).ok);
 
   std::cout << "test_enroll ok\n";
   return 0;

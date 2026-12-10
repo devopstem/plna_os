@@ -5,6 +5,7 @@
 #include <iostream>
 
 #include "plna/harden/security_epoch.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -24,20 +25,16 @@ int main() {
   auto c0 = plna::harden::CheckPackageSecurityEpoch(root, "com.plna.demo.hello", 0);
   assert(c0.ok);
 
-  auto r2 = plna::harden::RaisePackageSecurityEpoch(
-      root, "com.plna.demo.hello", 2, now);
+  auto r2 = plna::harden::RaisePackageSecurityEpoch(root, "com.plna.demo.hello", 2, now);
   assert(r2.ok && r2.watermark == 2);
 
-  auto deny1 = plna::harden::CheckPackageSecurityEpoch(
-      root, "com.plna.demo.hello", 1);
+  auto deny1 = plna::harden::CheckPackageSecurityEpoch(root, "com.plna.demo.hello", 1);
   assert(!deny1.ok);
 
-  auto ok2 = plna::harden::CheckPackageSecurityEpoch(
-      root, "com.plna.demo.hello", 2);
+  auto ok2 = plna::harden::CheckPackageSecurityEpoch(root, "com.plna.demo.hello", 2);
   assert(ok2.ok);
 
-  auto r3 = plna::harden::RaisePackageSecurityEpoch(
-      root, "com.plna.demo.hello", 3, now);
+  auto r3 = plna::harden::RaisePackageSecurityEpoch(root, "com.plna.demo.hello", 3, now);
   assert(r3.ok && r3.watermark == 3);
   assert(plna::harden::GetPackageSecurityEpoch(root, "com.plna.demo.hello") == 3);
 
@@ -46,15 +43,11 @@ int main() {
 
   // Corrupt store must fail closed (not reset watermark to 0).
   {
-    std::ofstream o(root / "data" / "system" / "security_epoch.json",
-                    std::ios::trunc);
+    std::ofstream o(root / "data" / "system" / "security_epoch.json", std::ios::trunc);
     o << "{not-json";
   }
-  assert(!plna::harden::CheckPackageSecurityEpoch(root, "com.plna.demo.hello", 99)
-              .ok);
-  assert(!plna::harden::RaisePackageSecurityEpoch(
-              root, "com.plna.demo.hello", 99, now)
-              .ok);
+  assert(!plna::harden::CheckPackageSecurityEpoch(root, "com.plna.demo.hello", 99).ok);
+  assert(!plna::harden::RaisePackageSecurityEpoch(root, "com.plna.demo.hello", 99, now).ok);
 
   std::cout << "test_security_epoch ok\n";
   return 0;

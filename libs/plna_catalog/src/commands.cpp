@@ -21,8 +21,7 @@ constexpr CommandInfo kCommands[] = {
     {"plna.cmd.media.scan.barcode", "camerad", "plna.permission.CAMERA_SCAN"},
     {"plna.cmd.media.capture.still", "camerad", "plna.permission.CAMERA"},
     {"plna.cmd.peripheral.scale.read", "usbd", "plna.permission.USB_PERIPHERAL"},
-    {"plna.cmd.peripheral.fiscal.print", "usbd",
-     "plna.permission.USB_PERIPHERAL"},
+    {"plna.cmd.peripheral.fiscal.print", "usbd", "plna.permission.USB_PERIPHERAL"},
     {"plna.cmd.system.network.get", "netd", "plna.permission.NETWORK"},
     {"plna.cmd.system.power.get", "powerd", "plna.permission.POWER_READ"},
     {"plna.cmd.packaged.install", "packaged", "plna.permission.SYSTEM_UPDATE"},
@@ -49,17 +48,19 @@ const std::unordered_map<std::string, std::string>& ShortToFull(std::string_view
       {"session.pc.stop", "plna.cmd.session.pc.stop"},
   };
   static const std::unordered_map<std::string, std::string> kEmpty;
-  if (broker == "iotd") return kIotd;
-  if (broker == "gpiod") return kGpiod;
-  if (broker == "datad") return kDatad;
+  if (broker == "iotd")
+    return kIotd;
+  if (broker == "gpiod")
+    return kGpiod;
+  if (broker == "datad")
+    return kDatad;
   return kEmpty;
 }
 
-}
+}  // namespace
 
 const std::vector<CommandInfo>& BuiltinCommands() {
-  static const std::vector<CommandInfo> kVec(std::begin(kCommands),
-                                             std::end(kCommands));
+  static const std::vector<CommandInfo> kVec(std::begin(kCommands), std::end(kCommands));
   return kVec;
 }
 
@@ -69,27 +70,29 @@ bool CommandKnown(std::string_view command_id) {
 
 std::optional<CommandInfo> FindCommand(std::string_view command_id) {
   for (const auto& c : kCommands) {
-    if (c.id == command_id) return c;
+    if (c.id == command_id)
+      return c;
   }
   return std::nullopt;
 }
 
-bool CommandBelongsToBroker(std::string_view command_id,
-                            std::string_view broker) {
+bool CommandBelongsToBroker(std::string_view command_id, std::string_view broker) {
   const auto info = FindCommand(command_id);
   return info && info->broker == broker;
 }
 
 std::optional<std::string> ResolveCommandId(std::string_view broker,
-                                             std::string_view method,
-                                             std::string_view body_command) {
+                                            std::string_view method,
+                                            std::string_view body_command) {
   if (!body_command.empty()) {
-    if (!CommandBelongsToBroker(body_command, broker)) return std::nullopt;
+    if (!CommandBelongsToBroker(body_command, broker))
+      return std::nullopt;
     return std::string(body_command);
   }
 
   if (method.rfind("plna.cmd.", 0) == 0) {
-    if (!CommandBelongsToBroker(method, broker)) return std::nullopt;
+    if (!CommandBelongsToBroker(method, broker))
+      return std::nullopt;
     return std::string(method);
   }
 
@@ -99,8 +102,9 @@ std::optional<std::string> ResolveCommandId(std::string_view broker,
 
   const auto& map = ShortToFull(broker);
   const auto it = map.find(std::string(method));
-  if (it == map.end()) return std::nullopt;
+  if (it == map.end())
+    return std::nullopt;
   return it->second;
 }
 
-}
+}  // namespace plna::catalog

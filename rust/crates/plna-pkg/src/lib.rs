@@ -180,7 +180,10 @@ impl HubCatalog {
                 return Err(PkgError::Denied("catalog entry incomplete"));
             }
             if p.sha256_sqfs.len() != 64
-                || !p.sha256_sqfs.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f'))
+                || !p
+                    .sha256_sqfs
+                    .chars()
+                    .all(|c| matches!(c, '0'..='9' | 'a'..='f'))
             {
                 return Err(PkgError::Denied("catalog sha256_sqfs invalid"));
             }
@@ -202,9 +205,7 @@ pub fn package_dir_name(id: &str, version: &str) -> String {
 }
 
 pub fn hub_pkg_path(hub_store: &Path, id: &str, version: &str) -> PathBuf {
-    hub_store
-        .join("pkgs")
-        .join(package_dir_name(id, version))
+    hub_store.join("pkgs").join(package_dir_name(id, version))
 }
 
 #[cfg(test)]

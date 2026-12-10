@@ -1,5 +1,3 @@
-#include <sys/socket.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
@@ -7,11 +5,12 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
 
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -20,7 +19,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 struct InputState {
   std::mutex mu;
@@ -34,7 +35,8 @@ InputState g_in;
 
 void Load(const fs::path& root) {
   const auto p = root / "data" / "system" / "input_calib.json";
-  if (!fs::exists(p)) return;
+  if (!fs::exists(p))
+    return;
   std::ifstream in(p);
   auto j = nlohmann::json::parse(in);
   g_in.calib_scale_x = j.value("scale_x", 1.0);
@@ -53,8 +55,7 @@ void Save(const fs::path& root) {
   out << j.dump(2) << "\n";
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& root) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -99,22 +100,26 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   Load(root);
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "inputd.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("inputd")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("inputd"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
-  if (lfd < 0) return 1;
+  if (lfd < 0)
+    return 1;
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
   std::cout << "inputd: listening on " << sock << " (multitouch calib stub)\n";
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -142,7 +147,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2 || std::string(argv[1]) != "serve") {
@@ -150,6 +155,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   return CmdServe(args);
 }

@@ -29,11 +29,10 @@ struct SelfCheckReport {
 // If that file exists and contains selfcheck=fail while require_assets, the
 // boot_contract check fails (fail closed). Software TPM is reported as a
 // probe only — it is not an attestation quote.
-SelfCheckReport RunSelfCheck(const std::string& root,
-                             bool require_assets = false);
+SelfCheckReport RunSelfCheck(const std::string& root, bool require_assets = false);
 
 // True only when run/plna-init.boot exists, contains selfcheck=pass, and
 // does not contain selfcheck=fail. detail explains a refusal.
 bool BootSelfCheckPassed(const std::string& root, std::string& detail);
 
-}
+}  // namespace plna::harden

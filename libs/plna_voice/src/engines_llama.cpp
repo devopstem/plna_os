@@ -1,13 +1,13 @@
-#include "plna/voice/engines.hpp"
-
 #include <mutex>
 #include <string>
 #include <vector>
 
 #include <nlohmann/json.hpp>
-#include "llama.h"
 
 #include "plna/catalog/intents.hpp"
+#include "plna/voice/engines.hpp"
+
+#include "llama.h"
 
 namespace plna::voice {
 namespace {
@@ -24,7 +24,8 @@ bool Ensure(const std::string& path, std::string& err) {
     llama_backend_init();
     g_backend = true;
   }
-  if (g_model && g_path == path && g_ctx) return true;
+  if (g_model && g_path == path && g_ctx)
+    return true;
   if (g_ctx) {
     llama_free(g_ctx);
     g_ctx = nullptr;
@@ -58,7 +59,8 @@ bool Ensure(const std::string& path, std::string& err) {
 std::string Prompt(std::string_view transcript) {
   std::string allowed;
   for (const auto& i : plna::catalog::BuiltinIntents()) {
-    if (!allowed.empty()) allowed += ", ";
+    if (!allowed.empty())
+      allowed += ", ";
     allowed += i.id;
   }
   return std::string(
@@ -74,22 +76,25 @@ std::string Prompt(std::string_view transcript) {
 
 }  // namespace
 
-EngineResult CompleteIntentLlm(const std::string& model_path,
-                               std::string_view transcript) {
+EngineResult CompleteIntentLlm(const std::string& model_path, std::string_view transcript) {
   EngineResult out;
   if (model_path.empty() || transcript.empty()) {
     out.error = "model and transcript required";
     return out;
   }
   std::lock_guard lock(g_mu);
-  if (!Ensure(model_path, out.error)) return out;
+  if (!Ensure(model_path, out.error))
+    return out;
 
   const std::string prompt = Prompt(transcript);
   std::vector<llama_token> tokens(512);
-  const int n = llama_tokenize(g_vocab, prompt.c_str(),
+  const int n = llama_tokenize(g_vocab,
+                               prompt.c_str(),
                                static_cast<int32_t>(prompt.size()),
-                               tokens.data(), static_cast<int32_t>(tokens.size()),
-                               true, true);
+                               tokens.data(),
+                               static_cast<int32_t>(tokens.size()),
+                               true,
+                               true);
   if (n <= 0 || n > 480) {
     out.error = "tokenize failed";
     return out;
@@ -137,8 +142,7 @@ EngineResult CompleteIntentLlm(const std::string& model_path,
 
   auto sparams = llama_sampler_chain_default_params();
   llama_sampler* smpl = llama_sampler_chain_init(sparams);
-  llama_sampler* gram =
-      llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root");
+  llama_sampler* gram = llama_sampler_init_grammar(g_vocab, grammar.c_str(), "root");
   if (!gram) {
     llama_sampler_free(smpl);
     llama_batch_ext_free(batch);
@@ -154,7 +158,8 @@ EngineResult CompleteIntentLlm(const std::string& model_path,
   bool started = false;
   for (int step = 0; step < 128; ++step) {
     const llama_token id = llama_sampler_sample(smpl, g_ctx, -1);
-    if (llama_vocab_is_eog(g_vocab, id)) break;
+    if (llama_vocab_is_eog(g_vocab, id))
+      break;
     char buf[64];
     const int np = llama_token_to_piece(g_vocab, id, buf, sizeof(buf), 0, true);
     if (np > 0) {
@@ -173,8 +178,10 @@ EngineResult CompleteIntentLlm(const std::string& model_path,
     llama_pos pos = pos_n++;
     llama_batch_ext_set_pos(batch, idx, &pos);
     llama_batch_ext_set_output_logits(batch, idx, true);
-    if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0) break;
-    if (started && depth <= 0) break;
+    if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch) != 0)
+      break;
+    if (started && depth <= 0)
+      break;
   }
   llama_sampler_free(smpl);
   llama_batch_ext_free(batch);

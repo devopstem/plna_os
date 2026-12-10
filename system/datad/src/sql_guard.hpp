@@ -9,7 +9,8 @@ namespace plna::datad {
 inline std::string Upper(std::string_view s) {
   std::string out;
   out.reserve(s.size());
-  for (char c : s) out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+  for (char c : s)
+    out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
   return out;
 }
 
@@ -19,12 +20,12 @@ inline bool IsSqlAllowed(std::string_view sql, std::string& reason) {
   trimmed.reserve(sql.size());
   bool seen = false;
   for (char c : sql) {
-    if (!seen && std::isspace(static_cast<unsigned char>(c))) continue;
+    if (!seen && std::isspace(static_cast<unsigned char>(c)))
+      continue;
     seen = true;
     trimmed.push_back(c);
   }
-  while (!trimmed.empty() &&
-         std::isspace(static_cast<unsigned char>(trimmed.back()))) {
+  while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) {
     trimmed.pop_back();
   }
   if (trimmed.empty()) {
@@ -44,9 +45,18 @@ inline bool IsSqlAllowed(std::string_view sql, std::string& reason) {
 
   const auto u = Upper(trimmed);
   const char* banned[] = {
-      "ATTACH",         "DETACH",         "PRAGMA",       "VACUUM",
-      "REINDEX",        "LOAD_EXTENSION", "INTO OUTFILE", "SQLITE_DBPAGE",
-      "SQLITE_DBPTR",   "SQLITE_SCHEMA",  "SQLITE_TEMP_", "SQLITE_MASTER",
+      "ATTACH",
+      "DETACH",
+      "PRAGMA",
+      "VACUUM",
+      "REINDEX",
+      "LOAD_EXTENSION",
+      "INTO OUTFILE",
+      "SQLITE_DBPAGE",
+      "SQLITE_DBPTR",
+      "SQLITE_SCHEMA",
+      "SQLITE_TEMP_",
+      "SQLITE_MASTER",
       "AS SELECT",
   };
   for (const char* b : banned) {
@@ -55,9 +65,9 @@ inline bool IsSqlAllowed(std::string_view sql, std::string& reason) {
       return false;
     }
   }
-  if (!(u.rfind("SELECT", 0) == 0 || u.rfind("INSERT", 0) == 0 ||
-        u.rfind("UPDATE", 0) == 0 || u.rfind("DELETE", 0) == 0 ||
-        u.rfind("CREATE TABLE", 0) == 0 || u.rfind("CREATE INDEX", 0) == 0)) {
+  if (!(u.rfind("SELECT", 0) == 0 || u.rfind("INSERT", 0) == 0 || u.rfind("UPDATE", 0) == 0 ||
+        u.rfind("DELETE", 0) == 0 || u.rfind("CREATE TABLE", 0) == 0 ||
+        u.rfind("CREATE INDEX", 0) == 0)) {
     reason = "only SELECT/INSERT/UPDATE/DELETE/CREATE TABLE|INDEX allowed";
     return false;
   }
@@ -70,16 +80,17 @@ inline std::string TrimSql(std::string_view sql) {
   trimmed.reserve(sql.size());
   bool seen = false;
   for (char c : sql) {
-    if (!seen && std::isspace(static_cast<unsigned char>(c))) continue;
+    if (!seen && std::isspace(static_cast<unsigned char>(c)))
+      continue;
     seen = true;
     trimmed.push_back(c);
   }
-  while (!trimmed.empty() &&
-         std::isspace(static_cast<unsigned char>(trimmed.back()))) {
+  while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) {
     trimmed.pop_back();
   }
-  if (!trimmed.empty() && trimmed.back() == ';') trimmed.pop_back();
+  if (!trimmed.empty() && trimmed.back() == ';')
+    trimmed.pop_back();
   return trimmed;
 }
 
-}
+}  // namespace plna::datad

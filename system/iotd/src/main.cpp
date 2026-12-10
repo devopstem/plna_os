@@ -1,5 +1,3 @@
-#include <sys/socket.h>
-
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
@@ -7,6 +5,7 @@
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <sys/socket.h>
 #include <unordered_map>
 #include <vector>
 
@@ -22,7 +21,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Scoped venue devices (light/door/HVAC). Apps never open MQTT/GPIO raw —
 // they call catalogued plna.cmd.iot.* via this broker (ADR-012).
@@ -42,12 +43,9 @@ IotState g_iot;
 
 void SeedDevices() {
   g_iot.devices = {
-      {"light-main",
-       Device{"light-main", "light", "default", {{"on", false}, {"brightness", 0}}}},
-      {"door-entry",
-       Device{"door-entry", "door", "default", {{"locked", true}}}},
-      {"hvac-1",
-       Device{"hvac-1", "hvac", "default", {{"mode", "off"}, {"celsius", 22}}}},
+      {"light-main", Device{"light-main", "light", "default", {{"on", false}, {"brightness", 0}}}},
+      {"door-entry", Device{"door-entry", "door", "default", {{"locked", true}}}},
+      {"hvac-1", Device{"hvac-1", "hvac", "default", {{"mode", "off"}, {"celsius", 22}}}},
   };
 }
 
@@ -61,7 +59,8 @@ nlohmann::json ListCatalogMethods() {
       // short method after plna.cmd.iot.
       const std::string id(c.id);
       const auto pos = id.rfind("plna.cmd.iot.");
-      if (pos == 0) arr.push_back(id.substr(std::string("plna.cmd.iot.").size()));
+      if (pos == 0)
+        arr.push_back(id.substr(std::string("plna.cmd.iot.").size()));
     }
   }
   return arr;
@@ -79,9 +78,12 @@ plna::ipc::Response ApplyCommand(const std::string& command,
   auto find_dev = [&](const std::string& kind) -> Device* {
     if (!device_id.empty()) {
       auto it = g_iot.devices.find(device_id);
-      if (it == g_iot.devices.end()) return nullptr;
-      if (it->second.scope != scope) return nullptr;
-      if (kind != "relay" && it->second.kind != kind) return nullptr;
+      if (it == g_iot.devices.end())
+        return nullptr;
+      if (it->second.scope != scope)
+        return nullptr;
+      if (kind != "relay" && it->second.kind != kind)
+        return nullptr;
       return &it->second;
     }
     Device* hit = nullptr;
@@ -92,7 +94,8 @@ plna::ipc::Response ApplyCommand(const std::string& command,
         ++n;
       }
     }
-    if (n != 1) return nullptr;
+    if (n != 1)
+      return nullptr;
     return hit;
   };
 
@@ -104,9 +107,9 @@ plna::ipc::Response ApplyCommand(const std::string& command,
       return resp;
     }
     d->state["on"] = body.value("on", true);
-    if (body.contains("brightness")) d->state["brightness"] = body.at("brightness");
-    std::cout << "iotd: light.set scope=" << scope << " id=" << d->id
-              << " by " << package << "\n";
+    if (body.contains("brightness"))
+      d->state["brightness"] = body.at("brightness");
+    std::cout << "iotd: light.set scope=" << scope << " id=" << d->id << " by " << package << "\n";
     resp.ok = true;
     resp.body = {{"command", command}, {"device_id", d->id}, {"state", d->state}};
     return resp;
@@ -122,8 +125,7 @@ plna::ipc::Response ApplyCommand(const std::string& command,
     resp.body = {{"command", command}, {"device_id", d->id}, {"state", d->state}};
     return resp;
   }
-  if (command == "plna.cmd.iot.door.lock" ||
-      command == "plna.cmd.iot.door.unlock") {
+  if (command == "plna.cmd.iot.door.lock" || command == "plna.cmd.iot.door.unlock") {
     Device* d = find_dev("door");
     if (!d) {
       resp.ok = false;
@@ -132,9 +134,8 @@ plna::ipc::Response ApplyCommand(const std::string& command,
     }
     const bool lock_it = (command == "plna.cmd.iot.door.lock");
     d->state["locked"] = lock_it;
-    std::cout << "iotd: door." << (lock_it ? "lock" : "unlock")
-              << " scope=" << scope << " id=" << d->id << " by " << package
-              << "\n";
+    std::cout << "iotd: door." << (lock_it ? "lock" : "unlock") << " scope=" << scope
+              << " id=" << d->id << " by " << package << "\n";
     resp.ok = true;
     resp.body = {{"command", command},
                  {"device_id", d->id},
@@ -149,8 +150,10 @@ plna::ipc::Response ApplyCommand(const std::string& command,
       resp.error = "unknown hvac device in scope";
       return resp;
     }
-    if (body.contains("mode")) d->state["mode"] = body.at("mode");
-    if (body.contains("celsius")) d->state["celsius"] = body.at("celsius");
+    if (body.contains("mode"))
+      d->state["mode"] = body.at("mode");
+    if (body.contains("celsius"))
+      d->state["celsius"] = body.at("celsius");
     resp.ok = true;
     resp.body = {{"command", command}, {"device_id", d->id}, {"state", d->state}};
     return resp;
@@ -180,7 +183,8 @@ plna::ipc::Response ApplyCommand(const std::string& command,
     }
     // Stub: toggle lights in scope for any scene id.
     for (auto& [_, d] : g_iot.devices) {
-      if (d.scope == scope && d.kind == "light") d.state["on"] = true;
+      if (d.scope == scope && d.kind == "light")
+        d.state["on"] = true;
     }
     resp.ok = true;
     resp.body = {{"command", command}, {"scope", scope}, {"scene_id", scene}};
@@ -192,8 +196,7 @@ plna::ipc::Response ApplyCommand(const std::string& command,
   return resp;
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& root) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -214,10 +217,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       std::lock_guard lock(g_iot.mu);
       nlohmann::json arr = nlohmann::json::array();
       for (const auto& [_, d] : g_iot.devices) {
-        arr.push_back({{"id", d.id},
-                       {"kind", d.kind},
-                       {"scope", d.scope},
-                       {"state", d.state}});
+        arr.push_back({{"id", d.id}, {"kind", d.kind}, {"scope", d.scope}, {"state", d.state}});
       }
       resp.ok = true;
       resp.body = {{"devices", arr}};
@@ -235,8 +235,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       return resp;
     }
     std::string scope;
-    auto sc = plna::catalog::EnforceEnrollScope(
-        bind, req.body.value("scope", ""), now, &scope);
+    auto sc = plna::catalog::EnforceEnrollScope(bind, req.body.value("scope", ""), now, &scope);
     if (!sc.ok) {
       resp.ok = false;
       resp.error = sc.error;
@@ -249,10 +248,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       return resp;
     }
 
-    const std::string body_cmd =
-        req.body.value("command", req.body.value("cmd", ""));
-    const auto resolved =
-        plna::catalog::ResolveCommandId("iotd", req.method, body_cmd);
+    const std::string body_cmd = req.body.value("command", req.body.value("cmd", ""));
+    const auto resolved = plna::catalog::ResolveCommandId("iotd", req.method, body_cmd);
     if (!resolved) {
       resp.ok = false;
       resp.error = "DENIED: unknown or non-catalog iot command";
@@ -273,19 +270,22 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   SeedDevices();
   {
     plna::catalog::EnrollBind bind;
     if (plna::catalog::LoadEnrollBind(root, &bind).ok && bind.present) {
       std::lock_guard lock(g_iot.mu);
-      for (auto& [_, d] : g_iot.devices) d.scope = bind.scope;
+      for (auto& [_, d] : g_iot.devices)
+        d.scope = bind.scope;
     }
   }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "iotd.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("iotd")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("iotd"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -294,13 +294,13 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "iotd: listening on " << sock
-            << " (catalogued plna.cmd.iot.* only)\n";
+  std::cout << "iotd: listening on " << sock << " (catalogued plna.cmd.iot.* only)\n";
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -336,9 +336,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "iotd serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

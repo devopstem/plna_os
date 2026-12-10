@@ -17,20 +17,19 @@ json LoadTheme(const fs::path& root, const std::string& name) {
   const auto p = root / "plna" / "themes" / (name + ".json");
   std::ifstream in(p);
   if (!in) {
-    return json{{"name", name},
-                {"accent", "#39FF14"},
-                {"blur_px", 24}};
+    return json{{"name", name}, {"accent", "#39FF14"}, {"blur_px", 24}};
   }
   return json::parse(in);
 }
 
 void NeonLine(char c = '=') {
   std::cout << "\033[38;2;57;255;20m";
-  for (int i = 0; i < 56; ++i) std::cout << c;
+  for (int i = 0; i < 56; ++i)
+    std::cout << c;
   std::cout << "\033[0m\n";
 }
 
-}
+}  // namespace
 
 int RunTtyHud(const std::string& root, const std::string& theme_name) {
   auto theme = LoadTheme(root, theme_name);
@@ -77,8 +76,7 @@ int RunTtyHud(const std::string& root, const std::string& theme_name) {
   std::cout << "  services:\n";
   for (const auto& s : socks) {
     const bool up = fs::exists(s.path);
-    std::cout << "    " << (up ? "\033[32m●\033[0m" : "\033[31m○\033[0m") << " "
-              << s.name;
+    std::cout << "    " << (up ? "\033[32m●\033[0m" : "\033[31m○\033[0m") << " " << s.name;
     if (std::string(s.name) == "voiced" && up) {
       std::cout << "  (Daemon orb)";
     }
@@ -92,8 +90,8 @@ int RunTtyHud(const std::string& root, const std::string& theme_name) {
       if (e.path().extension() == ".json") {
         std::ifstream in(e.path());
         auto m = json::parse(in);
-        std::cout << "    · " << m.value("package", "?") << "  v"
-                  << m.value("version", "?") << "\n";
+        std::cout << "    · " << m.value("package", "?") << "  v" << m.value("version", "?")
+                  << "\n";
       }
     }
   } else {
@@ -103,4 +101,4 @@ int RunTtyHud(const std::string& root, const std::string& theme_name) {
   return 0;
 }
 
-}
+}  // namespace plna::shell

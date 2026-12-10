@@ -5,11 +5,17 @@ Agent / AI-assisted changes must pass the same (or stricter) gate as human commi
 
 ## Pipelines (GitHub Actions)
 
-| Workflow | What it enforces |
-|----------|------------------|
-| `.github/workflows/ci.yml` | CMake+Ninja build, `ctest`, Rust Store (`scripts/ci_rust_store.sh` / `plna-stored`), `scripts/ci_static_gates.sh`, SonarCloud Quality Gate (`qualitygate.wait=true`) |
-| `.github/workflows/codeql.yml` | CodeQL C/C++ `security-and-quality` **+** `security-extended` on every PR/push + weekly cron. Job success = analysis finished; **findings do not fail the workflow** — enforce via GitHub code-scanning / branch protection |
-| `.github/dependabot.yml` | Weekly GitHub Actions dependency bumps |
+| Workflow / job | What it enforces |
+|----------------|------------------|
+| `Build + tests` | CMake+Ninja, `ctest`, Rust Store (`rustfmt` + `clippy -D warnings` + `cargo deny` + tests), `scripts/ci_static_gates.sh` |
+| `Style (clang-format Google)` | `scripts/ci_style.sh` — Google-based `.clang-format`, pinned `clang-format==23.1.5`, dry-run `-Werror` |
+| `Semgrep Zero Trust` | `ci/semgrep/plna-zero-trust.yml` — apps no raw net/devices, no weak MAC, no strcmp in IPC TCB, no hard-coded allow overrides |
+| `Secrets scan (gitleaks)` | No committed secrets |
+| `SonarCloud quality gate` | `sonar.qualitygate.wait=true` (AI Code Assurance) |
+| `Analyze C/C++` (CodeQL) | `security-and-quality` **+** `security-extended`; vendor paths ignored via `.github/codeql/codeql-config.yml`. Job success = analysis uploaded — **block merge via repo Security / rulesets** |
+| Dependabot | Weekly GitHub Actions dependency bumps (squash-merge as maintainer) |
+
+Contributor policy: [CONTRIBUTING.md](../CONTRIBUTING.md), [`.github/CODEOWNERS`](../.github/CODEOWNERS), PR template.
 
 ## One-time SonarCloud setup
 
@@ -51,7 +57,7 @@ Prefer **Sonar way for agentic AI** as the org/project gate. If you customize, k
 
 Until coverage reports are uploaded from CI, do **not** enable the coverage condition (missing data is treated as 0% and would false-fail). Default **Sonar way** includes “Coverage on New Code ≥ 80%” — either switch the project to **PLNA Hard Gate AI** / agentic AI gate **without** coverage, or keep `sonar.coverage.exclusions=**/*` until `llvm-cov`/`gcov` is wired. Track real coverage as a follow-up; document the 80% target now.
 
-**New Code tip:** CI sets `sonar.projectVersion` (currently **0.20.0**, aligned with `CMakeLists.txt` / `rust/Cargo.toml`). Bump when you want the `previous_version` leak period to reset so the gate evaluates only the delta.
+**New Code tip:** CI sets `sonar.projectVersion` (currently **0.20.1** for leak reset after style baseline). Bump when you want the `previous_version` period to reset so the gate evaluates only the delta.
 
 **On Overall Code (keep debt from rotting):**
 
@@ -75,17 +81,21 @@ Sonar must **not** gate on vendor trees or multi‑GB offline weights. Enforced 
 
 Do not “fix” vendor headers in-tree to silence Sonar.
 
-## GitHub branch protection (recommended)
+## GitHub branch protection / rulesets (mandatory before public contributors)
 
-On `main`:
+On `main` (Settings → Rules → Rulesets, or classic Branch protection):
 
-- Require pull request before merge
-- Require status checks:
+- Require pull request before merge; **require CODEOWNER review**
+- Dismiss stale reviews; no admin bypass on production releases
+- Require status checks to pass:
   - `Build + tests`
+  - `Style (clang-format Google)`
+  - `Semgrep Zero Trust`
   - `Secrets scan (gitleaks)`
   - `Analyze C/C++` (CodeQL)
-  - `SonarCloud quality gate` (after `ENABLE_SONARCLOUD=true`)
-- Do not allow bypass for admins on production releases
+  - `SonarCloud quality gate`
+- **Security → Code scanning**: enable *Block pull requests* that introduce High/Critical alerts (or worse)
+- Squash merge preferred; Dependabot merged by maintainer identity (keeps Contributors clean)
 
 ## Local pre-push
 
@@ -93,14 +103,22 @@ On `main`:
 # CI uses system wayland-scanner (libwayland-bin). Vendored host-sdk scanner
 # needs libxml2.so.16 and may not run on Ubuntu 24.04 runners.
 sudo apt-get install -y libwayland-bin libxkbcommon-dev   # Debian/Ubuntu CI hosts
+pipx install 'clang-format==23.1.5'   # must match CI pin
+pipx install semgrep
+
 cmake -S . -B build -G Ninja -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo
 cmake --build build
 # tests/ force -UNDEBUG so <cassert> suites still run under RelWithDebInfo.
 ctest --test-dir build --output-on-failure
+bash scripts/ci_style.sh
 bash scripts/ci_static_gates.sh
+bash scripts/ci_rust_store.sh
+semgrep --config ci/semgrep/plna-zero-trust.yml --error --metrics=off
 ```
+
+See also [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 ## Cursor / agent rule
 
-`.cursor/rules/plna-zero-trust-ci.mdc` is `alwaysApply` — agents must not weaken Zero Trust, landlock, HMAC tokens, or broker mediation. Sonar AI Code Assurance + CodeQL are part of the same review surface.
+`.cursor/rules/plna-zero-trust-ci.mdc` is `alwaysApply` — agents must not weaken Zero Trust, landlock, HMAC tokens, or broker mediation. Sonar AI Code Assurance + CodeQL + Semgrep + clang-format are part of the same review surface.

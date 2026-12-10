@@ -54,8 +54,7 @@ int main() {
   const auto host = plna::manifest::HostAbi();
   assert(host.has_value());
   assert(*host == "x86_64" || *host == "aarch64");
-  const std::optional<std::string> foreign =
-      (*host == "x86_64") ? arm : x86;
+  const std::optional<std::string> foreign = (*host == "x86_64") ? arm : x86;
   assert(plna::manifest::AbiAllowsInstall(host, host));
   assert(plna::manifest::AbiAllowsInstall(any, host));
   assert(!plna::manifest::AbiAllowsInstall(foreign, host));

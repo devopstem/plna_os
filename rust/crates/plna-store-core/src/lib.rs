@@ -7,7 +7,7 @@ use plna_crypto::{
 };
 use plna_net::{HubEndpoint, HubOnlyTransport, NetError, NetdHttpGetHub, Transport};
 use plna_pkg::{
-    hub_pkg_path, host_abi, package_dir_name, Abi, CatalogEntry, HubCatalog, PackageDir,
+    host_abi, hub_pkg_path, package_dir_name, Abi, CatalogEntry, HubCatalog, PackageDir,
     PackageManifest, PkgError,
 };
 use serde::{Deserialize, Serialize};
@@ -90,9 +90,8 @@ impl StoreConfig {
     /// Path must resolve under staging (fail closed).
     pub fn assert_under_staging(&self, path: &Path) -> Result<PathBuf, StoreError> {
         let staging = self.ensure_staging_quarantine()?;
-        let canon = fs::canonicalize(path).map_err(|_| {
-            StoreError::Denied("staging path missing".into())
-        })?;
+        let canon = fs::canonicalize(path)
+            .map_err(|_| StoreError::Denied("staging path missing".into()))?;
         if !canon.starts_with(&staging) {
             return Err(StoreError::Denied(
                 "path escapes store-staging quarantine".into(),
@@ -162,9 +161,7 @@ pub fn fetch_from_hub(
     }
     let dest = staging.join(&name);
     if dest.parent() != Some(staging.as_path()) {
-        return Err(StoreError::Denied(
-            "staging path escapes quarantine".into(),
-        ));
+        return Err(StoreError::Denied("staging path escapes quarantine".into()));
     }
     replace_staging_dir(&dest)?;
     if let Err(e) = unpack_plna1_dir(&bytes, &dest) {
@@ -183,8 +180,8 @@ fn enforce_host_abi(manifest: &PackageManifest) -> Result<(), StoreError> {
     if abi == Abi::Any {
         return Ok(());
     }
-    let host = host_abi()
-        .map_err(|_| StoreError::Denied("ABI mismatch: host ABI unknown".into()))?;
+    let host =
+        host_abi().map_err(|_| StoreError::Denied("ABI mismatch: host ABI unknown".into()))?;
     if abi != host {
         return Err(StoreError::Denied("ABI mismatch".into()));
     }
@@ -328,7 +325,8 @@ pub fn verify_store_package_gates(
 
     // 1 — layout (+ size cap before any read — OOM fail closed)
     let src = real_dir(package_path).map_err(|_| gate_err(1, "layout", "package root denied"))?;
-    let staged_names = list_package_members(&src).map_err(|_| gate_err(1, "layout", "members denied"))?;
+    let staged_names =
+        list_package_members(&src).map_err(|_| gate_err(1, "layout", "members denied"))?;
     let expect = [
         "content.sqfs",
         "content.sqfs.sig",
@@ -432,15 +430,12 @@ pub fn verify_store_package_gates(
 }
 
 /// Sign hub `index.json` with site/hub private seed → `index.json.sig`.
-pub fn sign_hub_catalog_index(
-    index_path: &Path,
-    site_priv32: &Path,
-) -> Result<(), StoreError> {
+pub fn sign_hub_catalog_index(index_path: &Path, site_priv32: &Path) -> Result<(), StoreError> {
     let seed = load_private_key_raw(site_priv32)?;
     // Validate JSON shape before signing.
     let raw = fs::read_to_string(index_path)?;
-    let cat: HubCatalog = serde_json::from_str(&raw)
-        .map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
+    let cat: HubCatalog =
+        serde_json::from_str(&raw).map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
     cat.validate()?;
     sign_detached_file(index_path, &seed)?;
     Ok(())
@@ -454,8 +449,8 @@ pub fn verify_hub_catalog_index(
     let key = load_public_key_raw(site_pub32)?;
     verify_detached_file(index_path, &key)?;
     let raw = fs::read_to_string(index_path)?;
-    let cat: HubCatalog = serde_json::from_str(&raw)
-        .map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
+    let cat: HubCatalog =
+        serde_json::from_str(&raw).map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
     cat.validate()?;
     Ok(cat)
 }
@@ -518,7 +513,9 @@ pub fn hub_local_package(
     version: &str,
 ) -> Result<PathBuf, StoreError> {
     if cfg.mode != StoreMode::Hub {
-        return Err(StoreError::Denied("hub_local_package only in Hub mode".into()));
+        return Err(StoreError::Denied(
+            "hub_local_package only in Hub mode".into(),
+        ));
     }
     let path = hub_pkg_path(&cfg.hub_store, package_id, version);
     if !path.is_dir() {
@@ -532,7 +529,9 @@ pub fn hub_local_package(
 
 pub fn ensure_hub_layout(cfg: &StoreConfig) -> Result<(), StoreError> {
     if cfg.mode != StoreMode::Hub {
-        return Err(StoreError::Denied("ensure_hub_layout only in Hub mode".into()));
+        return Err(StoreError::Denied(
+            "ensure_hub_layout only in Hub mode".into(),
+        ));
     }
     fs::create_dir_all(cfg.hub_store.join("pkgs"))?;
     fs::create_dir_all(cfg.hub_store.join("publishers"))?;
@@ -592,8 +591,8 @@ pub fn load_hub_catalog(hub_store: &Path) -> Result<HubCatalog, StoreError> {
     if raw.is_empty() {
         return Err(StoreError::Denied("index.json empty".into()));
     }
-    let cat: HubCatalog = serde_json::from_slice(&raw)
-        .map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
+    let cat: HubCatalog =
+        serde_json::from_slice(&raw).map_err(|e| StoreError::Denied(format!("index.json: {e}")))?;
     cat.validate()?;
     for entry in &cat.packages {
         catalog_entry_ok(entry)?;
@@ -827,7 +826,10 @@ pub fn seed_wishlist_ingest_and_install(
     let seed_obj = seed
         .as_object()
         .ok_or_else(|| StoreError::Denied("domain_seed.json denied".into()))?;
-    match seed_obj.get("plna_domain_seed_format").and_then(|v| v.as_u64()) {
+    match seed_obj
+        .get("plna_domain_seed_format")
+        .and_then(|v| v.as_u64())
+    {
         Some(1) => {}
         _ => return Err(StoreError::Denied("domain_seed.json denied".into())),
     }
@@ -844,7 +846,10 @@ pub fn seed_wishlist_ingest_and_install(
         let obj = wish
             .as_object()
             .ok_or_else(|| StoreError::Denied("wishlist.json denied".into()))?;
-        match obj.get("plna_store_wishlist_format").and_then(|v| v.as_u64()) {
+        match obj
+            .get("plna_store_wishlist_format")
+            .and_then(|v| v.as_u64())
+        {
             Some(1) => {}
             _ => return Err(StoreError::Denied("wishlist.json denied".into())),
         }
@@ -875,7 +880,11 @@ pub fn seed_wishlist_ingest_and_install(
     let mut jobs: Vec<SeedJob> = Vec::new();
     for item in hub_packages {
         let (id, version, required) = parse_pkg_ref(item, true)?;
-        let install = if required_only_install { required } else { true };
+        let install = if required_only_install {
+            required
+        } else {
+            true
+        };
         push_job(&mut jobs, id, version, install, required, required);
     }
     let mut extra: Vec<(String, String)> = Vec::new();
@@ -1015,9 +1024,8 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 }
 
 fn real_dir(path: &Path) -> Result<PathBuf, StoreError> {
-    let meta = fs::symlink_metadata(path).map_err(|_| {
-        StoreError::Denied(format!("directory missing: {}", path.display()))
-    })?;
+    let meta = fs::symlink_metadata(path)
+        .map_err(|_| StoreError::Denied(format!("directory missing: {}", path.display())))?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(StoreError::Denied("directory symlink denied".into()));
     }
@@ -1047,8 +1055,8 @@ fn open_nofollow(path: &Path) -> Result<fs::File, StoreError> {
 }
 
 fn read_key32_nofollow(path: &Path, what: &str) -> Result<[u8; 32], StoreError> {
-    let meta = fs::symlink_metadata(path)
-        .map_err(|_| StoreError::Denied(format!("{what} missing")))?;
+    let meta =
+        fs::symlink_metadata(path).map_err(|_| StoreError::Denied(format!("{what} missing")))?;
     let ft = meta.file_type();
     if ft.is_symlink() || !ft.is_file() || meta.len() != 32 {
         return Err(StoreError::Denied(format!("{what} denied")));
@@ -1122,10 +1130,7 @@ fn write_index_atomic(hub: &Path, catalog: &HubCatalog) -> Result<(), StoreError
     Ok(())
 }
 
-fn load_verified_hub_catalog(
-    hub_store: &Path,
-    site_priv: &Path,
-) -> Result<HubCatalog, StoreError> {
+fn load_verified_hub_catalog(hub_store: &Path, site_priv: &Path) -> Result<HubCatalog, StoreError> {
     let seed = read_key32_nofollow(site_priv, "site private key")?;
     let pub_key = public_key_from_seed(&seed);
     let hub = real_dir(hub_store)?;
@@ -1497,8 +1502,7 @@ pub fn pack_plna1_dir(dir: &Path) -> Result<Vec<u8>, StoreError> {
         names.push(name);
     }
     names.sort();
-    if !names.iter().any(|n| n == "manifest.json") || !names.iter().any(|n| n == "content.sqfs")
-    {
+    if !names.iter().any(|n| n == "manifest.json") || !names.iter().any(|n| n == "content.sqfs") {
         return Err(StoreError::Denied(
             "manifest.json and content.sqfs required".into(),
         ));
@@ -1510,9 +1514,10 @@ pub fn pack_plna1_dir(dir: &Path) -> Result<Vec<u8>, StoreError> {
         if name.len() > 255 {
             return Err(StoreError::Denied("package name denied".into()));
         }
-        let path_len = u32::try_from(name.len()).map_err(|_| StoreError::Denied("bundle".into()))?;
-        let file_len =
-            u32::try_from(bytes.len()).map_err(|_| StoreError::Denied("bundle too large".into()))?;
+        let path_len =
+            u32::try_from(name.len()).map_err(|_| StoreError::Denied("bundle".into()))?;
+        let file_len = u32::try_from(bytes.len())
+            .map_err(|_| StoreError::Denied("bundle too large".into()))?;
         out.extend_from_slice(&path_len.to_be_bytes());
         out.extend_from_slice(name.as_bytes());
         out.extend_from_slice(&file_len.to_be_bytes());
@@ -1700,7 +1705,11 @@ mod tests {
             min_plna: None,
             permissions: vec![],
         };
-        fs::write(dir.join("manifest.json"), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+        fs::write(
+            dir.join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
         fs::write(dir.join("content.sqfs"), content).unwrap();
         sign_file(&sk, &dir.join("manifest.json"));
         sign_file(&sk, &dir.join("content.sqfs"));
@@ -1801,12 +1810,17 @@ mod tests {
         sign_hub_catalog_index(&index, &priv_path).unwrap();
         verify_hub_catalog_index(&index, &pub_path).unwrap();
         // Tamper
-        fs::write(&index, serde_json::to_string(&HubCatalog {
-            plna_store_format: 1,
-            site_id: "evil".into(),
-            domain: None,
-            packages: vec![],
-        }).unwrap()).unwrap();
+        fs::write(
+            &index,
+            serde_json::to_string(&HubCatalog {
+                plna_store_format: 1,
+                site_id: "evil".into(),
+                domain: None,
+                packages: vec![],
+            })
+            .unwrap(),
+        )
+        .unwrap();
         assert!(verify_hub_catalog_index(&index, &pub_path).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -1845,7 +1859,10 @@ mod tests {
         fs::create_dir_all(&dest).unwrap();
         unpack_plna1_dir(&packed, &dest).unwrap();
         assert_eq!(fs::read(dest.join("content.sqfs")).unwrap(), b"sqfs-bytes");
-        assert_eq!(fs::read(dest.join("manifest.json.sig")).unwrap(), vec![9u8; 64]);
+        assert_eq!(
+            fs::read(dest.join("manifest.json.sig")).unwrap(),
+            vec![9u8; 64]
+        );
 
         fs::write(src.join("evil.sh"), b"nope").unwrap();
         assert!(pack_plna1_dir(&src).is_err());
@@ -1959,11 +1976,7 @@ mod tests {
         assert_eq!(entry.path, "pkgs/com.plna.hub.dashboard-0.1.0.plna");
         assert_eq!(entry.sha256_sqfs.len(), 64);
 
-        let stored = hub_pkg_path(
-            &cfg.hub_store,
-            "com.plna.hub.dashboard",
-            "0.1.0",
-        );
+        let stored = hub_pkg_path(&cfg.hub_store, "com.plna.hub.dashboard", "0.1.0");
         assert!(stored.join("content.sqfs").is_file());
         assert!(stored.join("content.sqfs.sig").is_file());
         assert!(stored.join("manifest.json").is_file());
@@ -2005,15 +2018,25 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let (cfg, priv_path, publisher) = init_hub(&root, Some("game_club"));
         let src = root.join("src.plna");
-        write_pkg(&src, &publisher, "com.plna.hub.dashboard", "0.1.0", Abi::Any);
+        write_pkg(
+            &src,
+            &publisher,
+            "com.plna.hub.dashboard",
+            "0.1.0",
+            Abi::Any,
+        );
 
         let mut term = cfg.clone();
         term.mode = StoreMode::Terminal;
-        let err = ingest_local(&term, &src, &priv_path).unwrap_err().to_string();
+        let err = ingest_local(&term, &src, &priv_path)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("Hub mode"), "{err}");
 
         fs::write(src.join("evil.sh"), b"nope").unwrap();
-        let err = ingest_local(&cfg, &src, &priv_path).unwrap_err().to_string();
+        let err = ingest_local(&cfg, &src, &priv_path)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("DENIED"), "{err}");
         let _ = fs::remove_file(src.join("evil.sh"));
         assert!(!hub_pkg_path(&cfg.hub_store, "com.plna.hub.dashboard", "0.1.0").exists());
@@ -2022,7 +2045,9 @@ mod tests {
         let mut tampered = bytes.clone();
         tampered[0] ^= 0xff;
         fs::write(src.join("content.sqfs"), &tampered).unwrap();
-        let err = ingest_local(&cfg, &src, &priv_path).unwrap_err().to_string();
+        let err = ingest_local(&cfg, &src, &priv_path)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("DENIED"), "{err}");
         fs::write(src.join("content.sqfs"), &bytes).unwrap();
         assert!(!hub_pkg_path(&cfg.hub_store, "com.plna.hub.dashboard", "0.1.0").exists());
@@ -2049,7 +2074,9 @@ mod tests {
         let other = SigningKey::from_bytes(&[9u8; 32]);
         let other_priv = root.join("other.priv");
         fs::write(&other_priv, other.to_bytes()).unwrap();
-        let err = ingest_local(&cfg, &src, &other_priv).unwrap_err().to_string();
+        let err = ingest_local(&cfg, &src, &other_priv)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("DENIED"), "{err}");
         assert!(!cfg.hub_store.join("publishers/devopstem.pub").exists());
         assert!(!hub_pkg_path(&cfg.hub_store, "com.plna.hub.dashboard", "0.1.0").exists());
@@ -2057,7 +2084,9 @@ mod tests {
         let bare = StoreConfig::for_sysroot(StoreMode::Hub, root.join("bare"));
         ensure_hub_layout(&bare).unwrap();
         trust_publisher(&bare, publisher.verifying_key().as_bytes());
-        let err = ingest_local(&bare, &src, &priv_path).unwrap_err().to_string();
+        let err = ingest_local(&bare, &src, &priv_path)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("index.json"), "{err}");
 
         let bad_index = cfg.hub_store.join("index.json");
@@ -2180,7 +2209,10 @@ mod tests {
         let script = root.join("packaged");
         fs::write(
             &script,
-            format!("#!/bin/sh\nprintf '%s\\n' \"$2\" >> {}\nexit 0\n", log.display()),
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$2\" >> {}\nexit 0\n",
+                log.display()
+            ),
         )
         .unwrap();
         #[cfg(unix)]

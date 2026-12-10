@@ -24,22 +24,23 @@ constexpr std::array<std::string_view, 10> kOemRestricted = {
 
 bool IsOemRestrictedPermission(std::string_view perm) {
   for (auto p : kOemRestricted) {
-    if (p == perm) return true;
+    if (p == perm)
+      return true;
   }
   return false;
 }
 
 bool OemPermAllowedForPackage(std::string_view package, std::string_view perm) {
   // Hub admin console only: store mutate + OTA + enroll mint (securityd).
-  if (package != "com.plna.hub.dashboard") return false;
-  return perm == "plna.permission.STORE_WRITE" ||
-         perm == "plna.permission.SYSTEM_UPDATE" ||
+  if (package != "com.plna.hub.dashboard")
+    return false;
+  return perm == "plna.permission.STORE_WRITE" || perm == "plna.permission.SYSTEM_UPDATE" ||
          perm == "plna.permission.ENROLL_MINT";
 }
 
-std::string CheckMintPermissions(const std::vector<std::string>& perms,
-                                 bool oem_allow) {
-  if (oem_allow) return {};
+std::string CheckMintPermissions(const std::vector<std::string>& perms, bool oem_allow) {
+  if (oem_allow)
+    return {};
   for (const auto& p : perms) {
     if (IsOemRestrictedPermission(p)) {
       return "OEM-restricted permission denied without --oem-allow: " + p;
@@ -48,4 +49,4 @@ std::string CheckMintPermissions(const std::vector<std::string>& perms,
   return {};
 }
 
-}
+}  // namespace plna::harden

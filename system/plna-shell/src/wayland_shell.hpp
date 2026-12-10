@@ -36,4 +36,4 @@ struct ShellOptions {
 // Opens host Wayland window with glass/neon HUD (+ nested compositor).
 int RunWaylandShell(const ShellOptions& opt);
 
-}
+}  // namespace plna::shell

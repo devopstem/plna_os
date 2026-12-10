@@ -11,6 +11,12 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "==> rustfmt --check (Google/Apple-grade: no style drift)"
+cargo fmt --all -- --check
+
+echo "==> clippy -D warnings (fail closed)"
+cargo clippy --workspace --locked --all-targets -- -D warnings
+
 echo "==> cargo deny check (advisories / licenses / bans / sources)"
 # Pin to a release that builds on CI rustc 1.88 (dtolnay/rust-toolchain@1.88.0).
 # cargo-deny >=0.22 needs rustc 1.95+.

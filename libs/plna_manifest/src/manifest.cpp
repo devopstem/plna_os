@@ -1,9 +1,8 @@
 #include "plna/manifest/manifest.hpp"
 
-#include <sys/utsname.h>
-
 #include <stdexcept>
 #include <string_view>
+#include <sys/utsname.h>
 
 #include <nlohmann/json.hpp>
 
@@ -29,7 +28,7 @@ std::optional<std::string> NormalizeMachine(std::string_view machine) {
   return std::nullopt;
 }
 
-}
+}  // namespace
 
 Manifest Parse(const std::string& json_text) {
   json j = json::parse(json_text);
@@ -208,4 +207,4 @@ bool AbiAllowsInstall(const std::optional<std::string>& package_abi,
   return *package_abi == *host_abi;
 }
 
-}
+}  // namespace plna::manifest

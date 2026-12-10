@@ -1,15 +1,14 @@
 #include "plna/catalog/enroll_mint.hpp"
 
-#include <fcntl.h>
-#include <strings.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <cctype>
+#include <fcntl.h>
 #include <fstream>
 #include <mutex>
 #include <regex>
 #include <span>
+#include <strings.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/ed25519.hpp"
@@ -33,11 +32,12 @@ using plna::harden::JoinUnder;
 using plna::harden::WriteJsonAtomic0600;
 
 bool ReadSeed32(const fs::path& seed_path, std::vector<uint8_t>* out) {
-  if (!out) return false;
-  const int fd =
-      ::open(seed_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) return false;
-  struct stat st {};
+  if (!out)
+    return false;
+  const int fd = ::open(seed_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return false;
+  struct stat st{};
   if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 32 ||
       (st.st_mode & 077) != 0) {
     ::close(fd);
@@ -52,21 +52,26 @@ bool ReadSeed32(const fs::path& seed_path, std::vector<uint8_t>* out) {
 std::string RandomNonceHex() {
   std::vector<uint8_t> raw(16);
   const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return {};
+  if (fd < 0)
+    return {};
   const ssize_t n = ::read(fd, raw.data(), raw.size());
   ::close(fd);
-  if (n != static_cast<ssize_t>(raw.size())) return {};
+  if (n != static_cast<ssize_t>(raw.size()))
+    return {};
   return plna::crypto::ToHex(raw);
 }
 
 nlohmann::json LoadJsonFile(const fs::path& path) {
   std::error_code ec;
-  if (!fs::is_regular_file(path, ec)) return nlohmann::json::object();
+  if (!fs::is_regular_file(path, ec))
+    return nlohmann::json::object();
   std::ifstream in(path);
-  if (!in) return nlohmann::json::object();
+  if (!in)
+    return nlohmann::json::object();
   try {
     auto j = nlohmann::json::parse(in);
-    if (!j.is_object()) return nlohmann::json::object();
+    if (!j.is_object())
+      return nlohmann::json::object();
     return j;
   } catch (...) {
     return nlohmann::json::object();
@@ -74,7 +79,8 @@ nlohmann::json LoadJsonFile(const fs::path& path) {
 }
 
 void ScrubSeed(std::vector<uint8_t>* seed) {
-  if (!seed || seed->empty()) return;
+  if (!seed || seed->empty())
+    return;
   explicit_bzero(seed->data(), seed->size());
   seed->clear();
   seed->shrink_to_fit();
@@ -93,7 +99,7 @@ bool ScopeOk(std::string_view s) {
   return std::regex_match(std::string(s), kScopeRe);
 }
 
-}
+}  // namespace
 
 bool EnrollNonceFormatOk(std::string_view nonce_hex) {
   if (nonce_hex.size() < static_cast<size_t>(kEnrollNonceHexMin) ||
@@ -140,18 +146,17 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
     return r;
   }
   if (!std::regex_match(req.device_role, kRolePathRe) || !ScopeOk(req.scope) ||
-      req.site_id.empty() || req.site_id.size() > 128 ||
-      req.room_name.size() > 256) {
+      req.site_id.empty() || req.site_id.size() > 128 || req.room_name.size() > 256) {
     r.error = "DENIED: mint fields";
     return r;
   }
-  if (req.site_id.find("..") != std::string::npos ||
-      req.scope.find('/') != std::string::npos) {
+  if (req.site_id.find("..") != std::string::npos || req.scope.find('/') != std::string::npos) {
     r.error = "DENIED: mint fields";
     return r;
   }
   std::int64_t ttl = req.ttl_sec;
-  if (ttl <= 0) ttl = kEnrollMintTtlDefaultSec;
+  if (ttl <= 0)
+    ttl = kEnrollMintTtlDefaultSec;
   if (ttl > kEnrollMintTtlMaxSec) {
     r.error = "DENIED: ttl_sec exceeds max";
     return r;
@@ -160,15 +165,12 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
   std::vector<uint8_t> seed;
   {
     std::string uerr;
-    if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", seed, uerr) &&
-        seed.size() == 32) {
+    if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", seed, uerr) && seed.size() == 32) {
       // Prefer sealed material when present.
     } else {
       ScrubSeed(&seed);
       fs::path seed_path;
-      if (!JoinUnder(sysroot,
-                     fs::path("data") / "hub" / "keys" / "site-hub.seed",
-                     &seed_path) ||
+      if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
           !ReadSeed32(seed_path, &seed)) {
         r.error = "DENIED: site-hub.seed";
         return r;
@@ -183,15 +185,11 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
     return r;
   }
   const std::int64_t exp = now_unix + ttl;
-  auto draft = MakeEnrollDraft(req.device_role, req.site_id, req.scope,
-                               req.room_name, exp);
+  auto draft = MakeEnrollDraft(req.device_role, req.site_id, req.scope, req.room_name, exp);
   draft["nonce"] = nonce;
-  if (!req.hub_id.empty() && !req.hub_ipv4.empty() && req.hub_port > 0 &&
-      req.hub_port <= 65535) {
-    draft["hub"] = nlohmann::json{{"id", req.hub_id},
-                                  {"ipv4", req.hub_ipv4},
-                                  {"port", req.hub_port},
-                                  {"tls", req.hub_tls}};
+  if (!req.hub_id.empty() && !req.hub_ipv4.empty() && req.hub_port > 0 && req.hub_port <= 65535) {
+    draft["hub"] = nlohmann::json{
+        {"id", req.hub_id}, {"ipv4", req.hub_ipv4}, {"port", req.hub_port}, {"tls", req.hub_tls}};
   }
   if (!SignEnrollProfile(draft, seed)) {
     ScrubSeed(&seed);
@@ -223,8 +221,7 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
     return r;
   }
   fs::path out_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "enrolls" / leaf,
-                 &out_path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "enrolls" / leaf, &out_path)) {
     r.error = "DENIED: out path";
     return r;
   }
@@ -236,17 +233,14 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
   {
     std::lock_guard lock(g_nonce_mu);
     fs::path store;
-    if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll_nonces.json",
-                   &store)) {
+    if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll_nonces.json", &store)) {
       r.error = "DENIED: nonce store path";
       return r;
     }
     auto store_j = LoadJsonFile(store);
     EnsureNonceBuckets(store_j);
-    store_j["pending"][nonce] = nlohmann::json{{"exp", exp},
-                                               {"scope", req.scope},
-                                               {"role", req.device_role},
-                                               {"minted_at", now_unix}};
+    store_j["pending"][nonce] = nlohmann::json{
+        {"exp", exp}, {"scope", req.scope}, {"role", req.device_role}, {"minted_at", now_unix}};
     if (!WriteJsonAtomic0600(store, store_j)) {
       r.error = "DENIED: persist nonce";
       return r;
@@ -267,8 +261,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
     r.error = "DENIED: nonce";
     return r;
   }
-  if (!req.device_pub_hex.empty() &&
-      !std::regex_match(req.device_pub_hex, kPubHexRe)) {
+  if (!req.device_pub_hex.empty() && !std::regex_match(req.device_pub_hex, kPubHexRe)) {
     r.error = "DENIED: device_pub";
     return r;
   }
@@ -279,8 +272,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
 
   std::lock_guard lock(g_nonce_mu);
   fs::path store;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll_nonces.json",
-                 &store)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll_nonces.json", &store)) {
     r.error = "DENIED: nonce store";
     return r;
   }
@@ -315,8 +307,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
   }
   if (!req.scope.empty()) {
     const auto expect_scope = pend.value("scope", "");
-    if (!expect_scope.empty() &&
-        !plna::crypto::SecureEqual(expect_scope, req.scope)) {
+    if (!expect_scope.empty() && !plna::crypto::SecureEqual(expect_scope, req.scope)) {
       r.error = "DENIED: scope mismatch";
       return r;
     }
@@ -327,8 +318,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
   fs::path binds;
   const bool do_bind = !req.device_pub_hex.empty() && !req.scope.empty();
   if (do_bind) {
-    if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json",
-                   &binds)) {
+    if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json", &binds)) {
       r.error = "DENIED: bindings path";
       return r;
     }
@@ -339,34 +329,32 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
     const auto existing = bj["by_scope"].value(req.scope, nlohmann::json::object());
     if (existing.is_object() && existing.contains("device_pub")) {
       const auto prev = existing.value("device_pub", "");
-      if (!prev.empty() &&
-          !plna::crypto::SecureEqual(prev, req.device_pub_hex)) {
+      if (!prev.empty() && !plna::crypto::SecureEqual(prev, req.device_pub_hex)) {
         r.error = "DENIED: device binding mismatch";
         return r;
       }
     }
-    bj["by_scope"][req.scope] = nlohmann::json{{"device_pub", req.device_pub_hex},
-                                               {"nonce", req.nonce},
-                                               {"bound_at", now_unix}};
+    bj["by_scope"][req.scope] = nlohmann::json{
+        {"device_pub", req.device_pub_hex}, {"nonce", req.nonce}, {"bound_at", now_unix}};
   }
 
   store_j["pending"].erase(req.nonce);
-  store_j["consumed"][req.nonce] = nlohmann::json{
-      {"consumed_at", now_unix},
-      {"scope", req.scope.empty() ? pend.value("scope", "") : req.scope},
-      {"device_pub", req.device_pub_hex}};
+  store_j["consumed"][req.nonce] =
+      nlohmann::json{{"consumed_at", now_unix},
+                     {"scope", req.scope.empty() ? pend.value("scope", "") : req.scope},
+                     {"device_pub", req.device_pub_hex}};
   if (store_j["consumed"].size() > 4096) {
     std::string oldest_k;
     std::int64_t oldest_t = now_unix + 1;
-    for (auto it = store_j["consumed"].begin(); it != store_j["consumed"].end();
-         ++it) {
+    for (auto it = store_j["consumed"].begin(); it != store_j["consumed"].end(); ++it) {
       const auto t = it.value().value("consumed_at", static_cast<std::int64_t>(0));
       if (oldest_k.empty() || t < oldest_t) {
         oldest_t = t;
         oldest_k = it.key();
       }
     }
-    if (!oldest_k.empty()) store_j["consumed"].erase(oldest_k);
+    if (!oldest_k.empty())
+      store_j["consumed"].erase(oldest_k);
   }
   if (do_bind && !WriteJsonAtomic0600(binds, bj)) {
     r.error = "DENIED: persist binding";
@@ -381,16 +369,14 @@ EnrollConsumeResult ConsumeEnrollNonce(const fs::path& sysroot,
   return r;
 }
 
-EnrollValidation LockEnrollNonceLocal(const fs::path& sysroot,
-                                      std::string_view nonce) {
+EnrollValidation LockEnrollNonceLocal(const fs::path& sysroot, std::string_view nonce) {
   EnrollValidation v;
   if (!EnrollNonceFormatOk(nonce)) {
     v.error = "DENIED: nonce";
     return v;
   }
   fs::path lock_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.nonce.lock",
-                 &lock_path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.nonce.lock", &lock_path)) {
     v.error = "DENIED: lock path";
     return v;
   }
@@ -400,8 +386,7 @@ EnrollValidation LockEnrollNonceLocal(const fs::path& sysroot,
     std::ifstream in(lock_path);
     std::string existing;
     std::getline(in, existing);
-    while (!existing.empty() &&
-           (existing.back() == '\n' || existing.back() == '\r')) {
+    while (!existing.empty() && (existing.back() == '\n' || existing.back() == '\r')) {
       existing.pop_back();
     }
     if (!plna::crypto::SecureEqual(existing, std::string(nonce))) {
@@ -448,8 +433,7 @@ EnrollValidation LoadDeviceBinding(const fs::path& sysroot,
     return v;
   }
   fs::path binds;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json",
-                 &binds)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json", &binds)) {
     v.error = "DENIED: bindings path";
     return v;
   }
@@ -469,8 +453,7 @@ EnrollValidation LoadDeviceBinding(const fs::path& sysroot,
   return v;
 }
 
-EnrollValidation EnforceDeviceBinding(const DeviceBinding& bind,
-                                      std::string_view device_pub_hex) {
+EnrollValidation EnforceDeviceBinding(const DeviceBinding& bind, std::string_view device_pub_hex) {
   EnrollValidation v;
   if (!bind.present) {
     v.ok = true;
@@ -495,82 +478,89 @@ bool SignRevokeDoc(nlohmann::json& doc, std::span<const uint8_t> seed) {
 }
 
 bool LoadHubSeed(const fs::path& sysroot, std::vector<uint8_t>* seed) {
-  if (!seed) return false;
+  if (!seed)
+    return false;
   std::string uerr;
-  if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", *seed, uerr) &&
-      seed->size() == 32) {
+  if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", *seed, uerr) && seed->size() == 32) {
     return true;
   }
   ScrubSeed(seed);
   fs::path seed_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed",
-                 &seed_path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path)) {
     return false;
   }
   return ReadSeed32(seed_path, seed);
 }
 
 bool LoadHubPub32(const fs::path& sysroot, std::vector<uint8_t>* pub) {
-  if (!pub) return false;
+  if (!pub)
+    return false;
   fs::path pub_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.pub",
-                 &pub_path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.pub", &pub_path)) {
     return false;
   }
-  return plna::crypto::LoadPublicKeyRaw(pub_path.string(), *pub) &&
-         pub->size() == 32;
+  return plna::crypto::LoadPublicKeyRaw(pub_path.string(), *pub) && pub->size() == 32;
 }
 
 // Fail closed: present revoke list must verify under hub pub.
 bool VerifyRevokeDoc(const fs::path& sysroot, const nlohmann::json& doc) {
-  if (!doc.is_object() || doc.value("plna_revoke_format", 0) != 1) return false;
-  if (!doc.contains("revoked") || !doc["revoked"].is_array()) return false;
-  if (!doc.contains("sig") || !doc["sig"].is_string()) return false;
+  if (!doc.is_object() || doc.value("plna_revoke_format", 0) != 1)
+    return false;
+  if (!doc.contains("revoked") || !doc["revoked"].is_array())
+    return false;
+  if (!doc.contains("sig") || !doc["sig"].is_string())
+    return false;
   const auto sig_b64 = doc["sig"].get<std::string>();
-  if (sig_b64.empty() || sig_b64 == "UNSIGNED") return false;
+  if (sig_b64.empty() || sig_b64 == "UNSIGNED")
+    return false;
   std::vector<uint8_t> hub_pub;
-  if (!LoadHubPub32(sysroot, &hub_pub)) return false;
+  if (!LoadHubPub32(sysroot, &hub_pub))
+    return false;
   std::vector<uint8_t> sig;
   try {
     sig = plna::crypto::Base64Decode(sig_b64);
   } catch (...) {
     return false;
   }
-  if (sig.size() != 64) return false;
+  if (sig.size() != 64)
+    return false;
   const auto payload = EnrollCanonicalPayload(doc);
   return plna::crypto::VerifyEd25519(
-      std::span<const uint8_t>(
-          reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
-      sig, hub_pub);
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+      sig,
+      hub_pub);
 }
 
 }  // namespace
 
 nlohmann::json LoadRevokeList(const fs::path& sysroot) {
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json",
-                 &path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json", &path)) {
     return nlohmann::json::object();
   }
   return LoadJsonFile(path);
 }
 
 bool IsDeviceRevoked(const fs::path& sysroot, std::string_view device_pub_hex) {
-  if (!std::regex_match(std::string(device_pub_hex), kPubHexRe)) return false;
+  if (!std::regex_match(std::string(device_pub_hex), kPubHexRe))
+    return false;
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json",
-                 &path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json", &path)) {
     return false;
   }
   std::error_code ec;
-  if (!fs::is_regular_file(path, ec)) return false;
+  if (!fs::is_regular_file(path, ec))
+    return false;
   const auto doc = LoadJsonFile(path);
   // Corrupt/unsigned CRL → fail closed (deny consume / treat as revoked).
-  if (!VerifyRevokeDoc(sysroot, doc)) return true;
+  if (!VerifyRevokeDoc(sysroot, doc))
+    return true;
   for (const auto& e : doc["revoked"]) {
-    if (!e.is_object()) continue;
+    if (!e.is_object())
+      continue;
     const auto pub = e.value("device_pub", "");
-    if (plna::crypto::SecureEqual(pub, std::string(device_pub_hex))) return true;
+    if (plna::crypto::SecureEqual(pub, std::string(device_pub_hex)))
+      return true;
   }
   return false;
 }
@@ -600,17 +590,14 @@ EnrollRevokeResult RevokeDevice(const fs::path& sysroot,
   }
 
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json",
-                 &path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json", &path)) {
     ScrubSeed(&seed);
     r.error = "DENIED: revoke path";
     return r;
   }
   auto doc = LoadJsonFile(path);
-  if (fs::is_regular_file(path) && !doc.empty() &&
-      doc.contains("sig") && doc["sig"].is_string() &&
-      doc["sig"].get<std::string>() != "UNSIGNED" &&
-      !VerifyRevokeDoc(sysroot, doc)) {
+  if (fs::is_regular_file(path) && !doc.empty() && doc.contains("sig") && doc["sig"].is_string() &&
+      doc["sig"].get<std::string>() != "UNSIGNED" && !VerifyRevokeDoc(sysroot, doc)) {
     ScrubSeed(&seed);
     r.error = "DENIED: revoke list corrupt";
     return r;
@@ -621,11 +608,10 @@ EnrollRevokeResult RevokeDevice(const fs::path& sysroot,
   if (!doc.contains("revoked") || !doc["revoked"].is_array()) {
     doc["revoked"] = nlohmann::json::array();
   }
-  doc["revoked"].push_back(nlohmann::json{
-      {"device_pub", req.device_pub_hex},
-      {"scope", req.scope},
-      {"reason", req.reason.empty() ? "operator" : req.reason},
-      {"revoked_at", now_unix}});
+  doc["revoked"].push_back(nlohmann::json{{"device_pub", req.device_pub_hex},
+                                          {"scope", req.scope},
+                                          {"reason", req.reason.empty() ? "operator" : req.reason},
+                                          {"revoked_at", now_unix}});
   doc["exp"] = now_unix + 10L * 365L * 24L * 3600L;
   doc["sig"] = "UNSIGNED";
   if (!SignRevokeDoc(doc, seed)) {
@@ -642,8 +628,7 @@ EnrollRevokeResult RevokeDevice(const fs::path& sysroot,
   // Mark binding revoked when scope known.
   if (!req.scope.empty()) {
     fs::path binds;
-    if (JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json",
-                  &binds)) {
+    if (JoinUnder(sysroot, fs::path("data") / "hub" / "device_bindings.json", &binds)) {
       auto bj = LoadJsonFile(binds);
       if (bj.contains("by_scope") && bj["by_scope"].is_object() &&
           bj["by_scope"].contains(req.scope)) {
@@ -664,8 +649,7 @@ EnrollValidation WipeIfDeviceRevoked(const fs::path& terminal_root,
   (void)now_unix;
   EnrollValidation v;
   fs::path pub_path;
-  if (!JoinUnder(terminal_root, fs::path("data") / "system" / "device.pub",
-                 &pub_path)) {
+  if (!JoinUnder(terminal_root, fs::path("data") / "system" / "device.pub", &pub_path)) {
     v.ok = true;  // no local device key yet
     return v;
   }
@@ -675,8 +659,7 @@ EnrollValidation WipeIfDeviceRevoked(const fs::path& terminal_root,
     return v;
   }
   fs::path crl_path;
-  if (JoinUnder(hub_root, fs::path("data") / "hub" / "device_revoke.json",
-                &crl_path) &&
+  if (JoinUnder(hub_root, fs::path("data") / "hub" / "device_revoke.json", &crl_path) &&
       fs::is_regular_file(crl_path, ec)) {
     const auto doc = LoadJsonFile(crl_path);
     if (!VerifyRevokeDoc(hub_root, doc)) {
@@ -697,9 +680,13 @@ EnrollValidation WipeIfDeviceRevoked(const fs::path& terminal_root,
     return v;
   }
   // Wipe enroll cell to blank (fail closed stolen device).
-  for (const char* leaf :
-       {"enroll.json", "enroll.hub.pub", "device_role", "device.seed",
-        "device.pub", "enroll.nonce.lock", "kiosk.json"}) {
+  for (const char* leaf : {"enroll.json",
+                           "enroll.hub.pub",
+                           "device_role",
+                           "device.seed",
+                           "device.pub",
+                           "enroll.nonce.lock",
+                           "kiosk.json"}) {
     fs::path p;
     if (JoinUnder(terminal_root, fs::path("data") / "system" / leaf, &p)) {
       fs::remove(p, ec);

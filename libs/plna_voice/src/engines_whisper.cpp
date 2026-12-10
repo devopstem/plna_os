@@ -1,7 +1,7 @@
-#include "plna/voice/engines.hpp"
-
 #include <mutex>
 #include <string>
+
+#include "plna/voice/engines.hpp"
 
 #include "whisper.h"
 
@@ -13,7 +13,8 @@ whisper_context* g_ctx = nullptr;
 std::string g_path;
 
 whisper_context* Context(const std::string& path, std::string& err) {
-  if (g_ctx && g_path == path) return g_ctx;
+  if (g_ctx && g_path == path)
+    return g_ctx;
   if (g_ctx) {
     whisper_free(g_ctx);
     g_ctx = nullptr;
@@ -31,8 +32,7 @@ whisper_context* Context(const std::string& path, std::string& err) {
 
 }  // namespace
 
-EngineResult TranscribePcm(const std::string& model_path, const float* pcm,
-                           int n_samples) {
+EngineResult TranscribePcm(const std::string& model_path, const float* pcm, int n_samples) {
   EngineResult out;
   if (model_path.empty() || pcm == nullptr || n_samples <= 0) {
     out.error = "pcm required";
@@ -40,7 +40,8 @@ EngineResult TranscribePcm(const std::string& model_path, const float* pcm,
   }
   std::lock_guard lock(g_mu);
   auto* ctx = Context(model_path, out.error);
-  if (!ctx) return out;
+  if (!ctx)
+    return out;
 
   auto wparams = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
   wparams.n_threads = 4;
@@ -62,8 +63,10 @@ EngineResult TranscribePcm(const std::string& model_path, const float* pcm,
   std::string text;
   for (int i = 0; i < n; ++i) {
     const char* seg = whisper_full_get_segment_text(ctx, i);
-    if (!seg) continue;
-    if (!text.empty()) text.push_back(' ');
+    if (!seg)
+      continue;
+    if (!text.empty())
+      text.push_back(' ');
     text += seg;
   }
   while (!text.empty() && (text.front() == ' ' || text.front() == '\n')) {

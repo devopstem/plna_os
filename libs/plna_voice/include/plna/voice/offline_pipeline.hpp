@@ -8,12 +8,12 @@
 namespace plna::voice {
 
 struct ModelPaths {
-  std::string root;          // sysroot
-  std::string asr_model;     // .../plna/voice/asr/ggml-base.bin
-  std::string llm_model;     // .../plna/voice/llm/*.gguf (first found)
-  std::string tts_onnx;      // .../plna/voice/tts/voices/*.onnx
-  std::string tts_json;      // matching .onnx.json
-  std::string policy;        // .../plna/voice/POLICY.json
+  std::string root;       // sysroot
+  std::string asr_model;  // .../plna/voice/asr/ggml-base.bin
+  std::string llm_model;  // .../plna/voice/llm/*.gguf (first found)
+  std::string tts_onnx;   // .../plna/voice/tts/voices/*.onnx
+  std::string tts_json;   // matching .onnx.json
+  std::string policy;     // .../plna/voice/POLICY.json
 };
 
 ModelPaths ResolveModelPaths(std::string_view sysroot);
@@ -34,4 +34,4 @@ nlohmann::json InferIntentRules(std::string_view transcript);
 // True iff intent is in schemas/intents.catalog.json builtins (fail closed).
 bool IntentAllowed(std::string_view intent_id);
 
-}
+}  // namespace plna::voice

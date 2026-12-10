@@ -41,13 +41,11 @@ PinResult MintRecoverySecret(std::string_view root, std::string* plaintext_out);
 // Shamir 3-of-5: mint master → persist HMAC → return 5 typed share strings.
 // Share format (normalized): "<index 1-5>" + base32(y). Display with dashes OK.
 // Caller must scrub each share after custody handoff.
-PinResult MintRecoveryShares(std::string_view root,
-                             std::vector<std::string>* shares_out);
+PinResult MintRecoveryShares(std::string_view root, std::vector<std::string>* shares_out);
 
 // Parse one typed/QR share into index + body. Accepts dashes/spaces/lowercase,
 // optional "PLNA-RSHARE:1:i/5:" prefix, optional "i/5:" prefix.
-PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out,
-                             std::string* body_out);
+PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out, std::string* body_out);
 
 // Group base32 for display: N: XXXX-XXXX-...
 std::string FormatRecoveryShareDisplay(uint8_t index, std::string_view body);
@@ -68,8 +66,7 @@ PinResult RecoverOwnerPinFromShares(std::string_view root,
 PinResult ClearRecoverySecret(std::string_view root);
 
 // Atomic recovery with master secret (tests / combine result). Prefer shares API.
-PinResult RecoverOwnerPin(std::string_view root, std::string_view secret,
-                          std::string_view new_pin);
+PinResult RecoverOwnerPin(std::string_view root, std::string_view secret, std::string_view new_pin);
 
 // Deprecated name kept for callers: clears recovery only (not owner PIN).
 PinResult ConsumeRecoveryAndClearPin(std::string_view root);

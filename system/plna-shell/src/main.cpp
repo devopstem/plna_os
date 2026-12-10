@@ -1,36 +1,33 @@
 #include <cairo/cairo.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
-#include <cstring>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <strings.h>
 #include <iostream>
 #include <string>
+#include <strings.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
+
+#include "plna/harden/owner_pin.hpp"
 
 #include "hub_claim.hpp"
 #include "oobe.hpp"
 #include "tty_hud.hpp"
 #include "wayland_shell.hpp"
 
-#include "plna/harden/owner_pin.hpp"
-
 namespace fs = std::filesystem;
 
 namespace {
 
 int DumpPng(const std::string& path) {
-  cairo_surface_t* s =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 960, 640);
+  cairo_surface_t* s = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 960, 640);
   cairo_t* cr = cairo_create(s);
   cairo_set_source_rgb(cr, 0.027, 0.039, 0.059);
   cairo_paint(cr);
   cairo_set_source_rgb(cr, 0.22, 1.0, 0.08);
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
-                         CAIRO_FONT_WEIGHT_BOLD);
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
   cairo_set_font_size(cr, 48);
   cairo_move_to(cr, 48, 78);
   cairo_show_text(cr, "PLNA");
@@ -41,12 +38,13 @@ int DumpPng(const std::string& path) {
   const cairo_status_t st = cairo_surface_write_to_png(s, path.c_str());
   cairo_destroy(cr);
   cairo_surface_destroy(s);
-  if (st != CAIRO_STATUS_SUCCESS) return 1;
+  if (st != CAIRO_STATUS_SUCCESS)
+    return 1;
   std::cout << "wrote " << path << "\n";
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   plna::shell::ShellOptions opt;
@@ -67,37 +65,56 @@ int main(int argc, char** argv) {
 
   for (int i = 1; i < argc; ++i) {
     std::string a = argv[i];
-    if (a == "--root" && i + 1 < argc) opt.root = argv[++i];
-    else if (a == "--theme" && i + 1 < argc) opt.theme = argv[++i];
-    else if (a == "--wayland") mode = "wayland";
-    else if (a == "--tty") mode = "tty";
-    else if (a == "--no-nested") nested = false;
-    else if (a == "--kiosk") opt.kiosk = true;
-    else if (a == "--oobe") force_oobe = true;
-    else if (a == "--seed-hub-home") seed_hub_home = true;
-    else if (a == "--oobe-apply") oobe_apply = true;
-    else if (a == "--enroll-profile" && i + 1 < argc) enroll_profile = argv[++i];
-    else if (a == "--hub-pub" && i + 1 < argc) hub_pub = argv[++i];
-    else if (a == "--hub-store" && i + 1 < argc) hub_store = argv[++i];
-    else if (a == "--enroll-bin" && i + 1 < argc) enroll_bin = argv[++i];
-    else if (a == "--packaged" && i + 1 < argc) packaged_bin = argv[++i];
-    else if (a == "--seed-packages" && i + 1 < argc) seed_packages_dir = argv[++i];
-    else if (a == "--securityd-bin" && i + 1 < argc) securityd_bin = argv[++i];
-    else if (a == "--owner-pin" && i + 1 < argc) owner_pin = argv[++i];
-    else if (a == "--socket" && i + 1 < argc) opt.nested_socket = argv[++i];
-    else if (a == "--launch" && i + 1 < argc) opt.launch.push_back(argv[++i]);
-    else if (a == "--dump-png" && i + 1 < argc) dump_png = argv[++i];
+    if (a == "--root" && i + 1 < argc)
+      opt.root = argv[++i];
+    else if (a == "--theme" && i + 1 < argc)
+      opt.theme = argv[++i];
+    else if (a == "--wayland")
+      mode = "wayland";
+    else if (a == "--tty")
+      mode = "tty";
+    else if (a == "--no-nested")
+      nested = false;
+    else if (a == "--kiosk")
+      opt.kiosk = true;
+    else if (a == "--oobe")
+      force_oobe = true;
+    else if (a == "--seed-hub-home")
+      seed_hub_home = true;
+    else if (a == "--oobe-apply")
+      oobe_apply = true;
+    else if (a == "--enroll-profile" && i + 1 < argc)
+      enroll_profile = argv[++i];
+    else if (a == "--hub-pub" && i + 1 < argc)
+      hub_pub = argv[++i];
+    else if (a == "--hub-store" && i + 1 < argc)
+      hub_store = argv[++i];
+    else if (a == "--enroll-bin" && i + 1 < argc)
+      enroll_bin = argv[++i];
+    else if (a == "--packaged" && i + 1 < argc)
+      packaged_bin = argv[++i];
+    else if (a == "--seed-packages" && i + 1 < argc)
+      seed_packages_dir = argv[++i];
+    else if (a == "--securityd-bin" && i + 1 < argc)
+      securityd_bin = argv[++i];
+    else if (a == "--owner-pin" && i + 1 < argc)
+      owner_pin = argv[++i];
+    else if (a == "--socket" && i + 1 < argc)
+      opt.nested_socket = argv[++i];
+    else if (a == "--launch" && i + 1 < argc)
+      opt.launch.push_back(argv[++i]);
+    else if (a == "--dump-png" && i + 1 < argc)
+      dump_png = argv[++i];
     else if (a == "--help") {
-      std::cerr
-          << "plna-shell — PLNA system UI + nested compositor\n"
-          << "  plna-shell --wayland --root <sysroot> [--kiosk] [--launch <app>]...\n"
-          << "  plna-shell --tty --root <sysroot> [--oobe] [--hub-pub <pub>]\n"
-          << "  plna-shell --oobe-apply --root <sysroot> --enroll-profile <json> "
-             "--hub-pub <pub> [--hub-store <dir>]\n"
-          << "  plna-shell --dump-png <file.png>\n"
-          << "  plna-shell --wayland --seed-hub-home --root <sysroot>"
-             " [--packaged <bin>] [--seed-packages <dir>]  (demo home)\n"
-          << "Blank device (no enroll.json) → OOBE: lang → wifi stub → enroll.\n";
+      std::cerr << "plna-shell — PLNA system UI + nested compositor\n"
+                << "  plna-shell --wayland --root <sysroot> [--kiosk] [--launch <app>]...\n"
+                << "  plna-shell --tty --root <sysroot> [--oobe] [--hub-pub <pub>]\n"
+                << "  plna-shell --oobe-apply --root <sysroot> --enroll-profile <json> "
+                   "--hub-pub <pub> [--hub-store <dir>]\n"
+                << "  plna-shell --dump-png <file.png>\n"
+                << "  plna-shell --wayland --seed-hub-home --root <sysroot>"
+                   " [--packaged <bin>] [--seed-packages <dir>]  (demo home)\n"
+                << "Blank device (no enroll.json) → OOBE: lang → wifi stub → enroll.\n";
       return 0;
     }
   }
@@ -123,7 +140,8 @@ int main(int argc, char** argv) {
   }
 
   try {
-    if (!dump_png.empty()) return DumpPng(dump_png);
+    if (!dump_png.empty())
+      return DumpPng(dump_png);
 
     if (seed_hub_home) {
       // Demo/debug only — never default-on in production images.
@@ -180,9 +198,8 @@ int main(int argc, char** argv) {
         std::cerr << err << "\n";
         return 1;
       }
-      if (!plna::shell::ApplyEnrollFromFile(opt.root, enroll_bin, enroll_profile,
-                                           hub_pub, hub_store, packaged_bin,
-                                           &err)) {
+      if (!plna::shell::ApplyEnrollFromFile(
+              opt.root, enroll_bin, enroll_profile, hub_pub, hub_store, packaged_bin, &err)) {
         std::cerr << err << "\n";
         return 1;
       }
@@ -208,8 +225,8 @@ int main(int argc, char** argv) {
         return 2;
       }
       if (blank) {
-        return plna::shell::RunOobeTty(opt.root, enroll_bin, hub_pub, hub_store,
-                                      packaged_bin, securityd_bin);
+        return plna::shell::RunOobeTty(
+            opt.root, enroll_bin, hub_pub, hub_store, packaged_bin, securityd_bin);
       }
       return plna::shell::RunTtyHud(opt.root, opt.theme);
     }

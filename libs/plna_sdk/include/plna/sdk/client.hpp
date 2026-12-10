@@ -30,8 +30,10 @@ class Client {
 
   const std::string& root() const { return root_; }
 
-  Result Call(std::string_view service, std::string_view method,
-              std::string_view need_perm, const nlohmann::json& body = {});
+  Result Call(std::string_view service,
+              std::string_view method,
+              std::string_view need_perm,
+              const nlohmann::json& body = {});
 
   // Typed helpers (map 1:1 to brokers + permissions).
   Result Notify(std::string_view title, std::string_view body);
@@ -39,11 +41,11 @@ class Client {
   Result DataExec(std::string_view sql, const nlohmann::json& params = {});
   Result DataQuery(std::string_view sql);
   Result NetResolve(std::string_view host);
-  Result NetHttpGet(std::string_view host, std::string_view path = "/",
-                    int max_bytes = 65536);
+  Result NetHttpGet(std::string_view host, std::string_view path = "/", int max_bytes = 65536);
   Result WifiStatus();
   Result CameraCaptureStill(int width = 640, int height = 480);
-  Result VoicePushIntent(std::string_view transcript, std::string_view intent,
+  Result VoicePushIntent(std::string_view transcript,
+                         std::string_view intent,
                          const nlohmann::json& slots = {});
   Result VoiceLastIntent();
   Result BleNearest();
@@ -67,4 +69,4 @@ class Client {
   std::uint64_t seq_ = 0;
 };
 
-}
+}  // namespace plna::sdk

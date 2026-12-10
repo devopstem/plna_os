@@ -9,6 +9,7 @@
 
 #include "plna/catalog/enroll.hpp"
 #include "plna/crypto/ed25519.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -22,8 +23,10 @@ static void Require(bool ok, const char* msg) {
 
 static int Run(const std::string& cmd) {
   const int rc = std::system(cmd.c_str());
-  if (rc == -1) return 127;
-  if (!WIFEXITED(rc)) return 127;
+  if (rc == -1)
+    return 127;
+  if (!WIFEXITED(rc))
+    return 127;
   return WEXITSTATUS(rc);
 }
 
@@ -36,11 +39,9 @@ static std::int64_t Now() {
 int main() {
   const char* shell_env = std::getenv("PLNA_SHELL_BIN");
   const char* enroll_env = std::getenv("PLNA_ENROLL_BIN");
-  const fs::path shell =
-      shell_env ? fs::path(shell_env) : fs::path("system/plna-shell/plna-shell");
-  const fs::path enroll = enroll_env
-                              ? fs::path(enroll_env)
-                              : fs::path("tools/plna-enroll/plna-enroll");
+  const fs::path shell = shell_env ? fs::path(shell_env) : fs::path("system/plna-shell/plna-shell");
+  const fs::path enroll =
+      enroll_env ? fs::path(enroll_env) : fs::path("tools/plna-enroll/plna-enroll");
   if (!fs::exists(shell) || !fs::exists(enroll)) {
     std::cerr << "SKIP: plna-shell or plna-enroll missing\n";
     return 77;
@@ -57,17 +58,14 @@ int main() {
   auto kp = plna::crypto::GenerateEd25519KeyPair();
   const auto priv = tmp / "hub.priv";
   const auto pub = tmp / "hub.pub";
-  Require(plna::crypto::WriteKeyPairPem(kp, priv.string(), pub.string()),
-          "keys");
+  Require(plna::crypto::WriteKeyPairPem(kp, priv.string(), pub.string()), "keys");
 
   const auto profile = tmp / "enroll.json";
   {
     std::ostringstream cmd;
-    cmd << enroll.string()
-        << " mint --role club.room --site neon --scope vip-12 --name VIP "
+    cmd << enroll.string() << " mint --role club.room --site neon --scope vip-12 --name VIP "
         << "--exp " << (Now() + 86400) << " --priv " << priv.string()
-        << " --hub-id neon --hub-ipv4 192.168.1.10 --hub-port 8743 -o "
-        << profile.string();
+        << " --hub-id neon --hub-ipv4 192.168.1.10 --hub-port 8743 -o " << profile.string();
     Require(Run(cmd.str()) == 0, "mint");
   }
 
@@ -89,13 +87,12 @@ int main() {
 
   {
     std::ostringstream cmd;
-    cmd << shell.string() << " --oobe-apply --root " << root.string()
-        << " --enroll-profile " << profile.string() << " --hub-pub "
-        << pub.string() << " --enroll-bin " << enroll.string()
-        << " --hub-store " << hub_store.string()
-        << " --owner-pin 'NeonClub7!'";
+    cmd << shell.string() << " --oobe-apply --root " << root.string() << " --enroll-profile "
+        << profile.string() << " --hub-pub " << pub.string() << " --enroll-bin " << enroll.string()
+        << " --hub-store " << hub_store.string() << " --owner-pin 'NeonClub7!'";
     const char* sec = std::getenv("PLNA_SECURITYD_BIN");
-    if (sec) cmd << " --securityd-bin " << sec;
+    if (sec)
+      cmd << " --securityd-bin " << sec;
     Require(Run(cmd.str()) == 0, "oobe-apply");
   }
 
@@ -104,8 +101,7 @@ int main() {
   Require(fs::exists(root / "data" / "system" / "kiosk.json"), "kiosk.json");
   Require(fs::exists(root / "data" / "system" / "wifi_profiles.json"), "wifi");
   Require(fs::exists(root / "data" / "system" / "owner_pin.json"), "owner pin");
-  Require(fs::exists(root / "data" / "system" / "store_terminal.json"),
-          "store terminal cfg");
+  Require(fs::exists(root / "data" / "system" / "store_terminal.json"), "store terminal cfg");
   Require(fs::is_regular_file(root / "data" / "system" / "hub.tls.crt") &&
               !fs::is_symlink(root / "data" / "system" / "hub.tls.crt"),
           "hub.tls.crt installed");
@@ -133,14 +129,12 @@ int main() {
   fs::create_directories(root2);
   {
     std::ostringstream cmd;
-    cmd << shell.string() << " --oobe-apply --root " << root2.string()
-        << " --enroll-profile " << profile.string() << " --hub-pub "
-        << pub.string() << " --enroll-bin " << enroll.string()
+    cmd << shell.string() << " --oobe-apply --root " << root2.string() << " --enroll-profile "
+        << profile.string() << " --hub-pub " << pub.string() << " --enroll-bin " << enroll.string()
         << " --owner-pin 'NeonClub7!' >/dev/null 2>&1";
     Require(Run(cmd.str()) != 0, "tamper deny");
   }
-  Require(!fs::exists(root2 / "data" / "system" / "enroll.json"),
-          "no enroll on deny");
+  Require(!fs::exists(root2 / "data" / "system" / "enroll.json"), "no enroll on deny");
 
   std::cout << "test_oobe OK\n";
   return 0;

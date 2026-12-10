@@ -46,8 +46,7 @@ std::string SerializeResponse(const Response& r) {
       {"v", r.v},
       {"id", r.id},
       {"ok", r.ok},
-      {"error", r.error.has_value() ? nlohmann::json(*r.error)
-                                    : nlohmann::json(nullptr)},
+      {"error", r.error.has_value() ? nlohmann::json(*r.error) : nlohmann::json(nullptr)},
       {"body", r.body},
   };
   return j.dump();
@@ -77,4 +76,4 @@ std::string SerializeBackendRequest(const BackendRequest& r) {
   return j.dump();
 }
 
-}
+}  // namespace plna::ipc

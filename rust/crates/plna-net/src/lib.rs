@@ -501,13 +501,9 @@ mod tests {
         );
 
         // preimage plna-gw|req1|com.plna.stored|http_get_hub key plna-dev-secret
-        let mac = mint_backend_gateway(
-            "req1",
-            "com.plna.stored",
-            "http_get_hub",
-            "plna-dev-secret",
-        )
-        .unwrap();
+        let mac =
+            mint_backend_gateway("req1", "com.plna.stored", "http_get_hub", "plna-dev-secret")
+                .unwrap();
         assert_eq!(
             mac,
             "bf5e7960d7bc29b30bec9f9a26006acc9e92d7e454ffc6a1ec615f27fdc8733c5a5eaafd7e05f8d43cee31cb858a4b0081c3b3f57aa26342bb6b1aa858b99925"

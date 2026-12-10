@@ -33,13 +33,12 @@ bool XkbInputLoadKeymapFd(XkbInput* in, int fd, uint32_t size);
 // Offline appliance fallback: us,ru with Alt+Shift group toggle.
 bool XkbInputLoadFallbackUsRu(XkbInput* in);
 
-void XkbInputModifiers(XkbInput* in, uint32_t depressed, uint32_t latched,
-                       uint32_t locked, uint32_t group);
+void XkbInputModifiers(
+    XkbInput* in, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group);
 
 // wayland_key = wl_keyboard key (linux evdev − 8).
-bool XkbInputKey(XkbInput* in, uint32_t wayland_key, bool pressed,
-                 XkbKeyResult* out);
+bool XkbInputKey(XkbInput* in, uint32_t wayland_key, bool pressed, XkbKeyResult* out);
 
 bool XkbInputReady(const XkbInput& in);
 
-}
+}  // namespace plna::shell

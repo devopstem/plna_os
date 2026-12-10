@@ -70,12 +70,10 @@ int main() {
     bp.brightness = 90;
     bp.font_scale = "medium";
     std::string berr;
-    Require(plna::shell::SaveUiPrefs(bare.path.string(), bp, &berr),
-            berr.c_str());
+    Require(plna::shell::SaveUiPrefs(bare.path.string(), bp, &berr), berr.c_str());
     Require(fs::is_regular_file(bare.path / "data" / "system" / "ui_prefs.json"),
             "ui_prefs written without themes dir");
-    Require(fs::is_regular_file(bare.path / "data" / "system" / "locale.json"),
-            "locale written");
+    Require(fs::is_regular_file(bare.path / "data" / "system" / "locale.json"), "locale written");
     bp.theme = "graphite";
     Require(!plna::shell::SaveUiPrefs(bare.path.string(), bp, &berr),
             "non-builtin missing theme deny");

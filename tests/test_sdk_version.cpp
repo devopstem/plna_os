@@ -11,8 +11,7 @@ int main() {
   static_assert(PLNA_SDK_ABI_LEVEL == 1);
 
   if (plna::sdk::Client::Version() != "1.0.0") {
-    std::cerr << "Client::Version mismatch: " << plna::sdk::Client::Version()
-              << "\n";
+    std::cerr << "Client::Version mismatch: " << plna::sdk::Client::Version() << "\n";
     return 1;
   }
   if (std::strcmp(plna_sdk_version(), "1.0.0") != 0) {

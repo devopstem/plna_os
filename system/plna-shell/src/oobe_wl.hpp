@@ -1,9 +1,9 @@
 #pragma once
 
-#include "oobe.hpp"
-
 #include <cstdint>
 #include <string>
+
+#include "oobe.hpp"
 
 namespace plna::shell {
 
@@ -30,15 +30,24 @@ void OobeUiInit(OobeUi* ui, const std::string& root);
 void OobeUiPaintHints(OobeUi* ui, const std::string& root);
 
 // Click at (x,y) in surface coords. Returns true if UI dirty.
-bool OobeUiClick(OobeUi* ui, const std::string& root, double x, double y,
-                 const std::string& enroll_bin, const std::string& hub_pub,
-                 const std::string& hub_store, const std::string& packaged_bin,
+bool OobeUiClick(OobeUi* ui,
+                 const std::string& root,
+                 double x,
+                 double y,
+                 const std::string& enroll_bin,
+                 const std::string& hub_pub,
+                 const std::string& hub_store,
+                 const std::string& packaged_bin,
                  const std::string& securityd_bin);
 
 // UTF-8 text / special keys. keysym: 0=text, 65293=Return, 65288=BackSpace.
-bool OobeUiKey(OobeUi* ui, const std::string& root, uint32_t keysym,
-               const std::string& utf8, const std::string& enroll_bin,
-               const std::string& hub_pub, const std::string& hub_store,
+bool OobeUiKey(OobeUi* ui,
+               const std::string& root,
+               uint32_t keysym,
+               const std::string& utf8,
+               const std::string& enroll_bin,
+               const std::string& hub_pub,
+               const std::string& hub_store,
                const std::string& packaged_bin,
                const std::string& securityd_bin);
 

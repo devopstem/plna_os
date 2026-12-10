@@ -37,8 +37,8 @@ struct EnrollMintRequest {
 struct EnrollMintResult {
   bool ok = false;
   std::string error;
-  std::string path;          // relative under sysroot, e.g. data/hub/enrolls/…
-  nlohmann::json profile;    // signed profile (no priv material)
+  std::string path;        // relative under sysroot, e.g. data/hub/enrolls/…
+  nlohmann::json profile;  // signed profile (no priv material)
 };
 
 // Read site-hub.seed in-process, mint short-TTL signed enroll + pending nonce.
@@ -66,8 +66,7 @@ EnrollConsumeResult ConsumeEnrollNonce(const std::filesystem::path& sysroot,
 
 // Terminal offline path: claim nonce locally once. Residual multi-device risk
 // until hub online consume (documented in SECURITY.md).
-EnrollValidation LockEnrollNonceLocal(const std::filesystem::path& sysroot,
-                                      std::string_view nonce);
+EnrollValidation LockEnrollNonceLocal(const std::filesystem::path& sysroot, std::string_view nonce);
 
 // Load binding for scope (TOFU). present=false if none.
 struct DeviceBinding {
@@ -83,8 +82,7 @@ EnrollValidation LoadDeviceBinding(const std::filesystem::path& sysroot,
                                    DeviceBinding* out);
 
 // Fail closed when a binding exists and pub mismatches.
-EnrollValidation EnforceDeviceBinding(const DeviceBinding& bind,
-                                      std::string_view device_pub_hex);
+EnrollValidation EnforceDeviceBinding(const DeviceBinding& bind, std::string_view device_pub_hex);
 
 struct EnrollRevokeRequest {
   std::string device_pub_hex;
@@ -103,8 +101,7 @@ EnrollRevokeResult RevokeDevice(const std::filesystem::path& sysroot,
                                 const EnrollRevokeRequest& req,
                                 std::int64_t now_unix);
 
-bool IsDeviceRevoked(const std::filesystem::path& sysroot,
-                     std::string_view device_pub_hex);
+bool IsDeviceRevoked(const std::filesystem::path& sysroot, std::string_view device_pub_hex);
 
 nlohmann::json LoadRevokeList(const std::filesystem::path& sysroot);
 

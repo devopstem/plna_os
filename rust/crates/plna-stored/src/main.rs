@@ -10,9 +10,7 @@ mod peer;
 mod hub_http;
 mod ipc;
 
-use plna_net::{
-    ipc_secret_or_default, scaffold_ipc_secret_allowed, HubEndpoint,
-};
+use plna_net::{ipc_secret_or_default, scaffold_ipc_secret_allowed, HubEndpoint};
 use plna_store_core::{
     ensure_hub_layout, ingest_local, seed_wishlist_ingest_and_install, StoreConfig, StoreMode,
 };
@@ -183,9 +181,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                     return Err("duplicate --seed-packages".into());
                 }
                 i += 1;
-                seed_packages = Some(PathBuf::from(
-                    args.get(i).ok_or("missing --seed-packages")?,
-                ));
+                seed_packages = Some(PathBuf::from(args.get(i).ok_or("missing --seed-packages")?));
             }
             "-h" | "--help" => {
                 usage();
@@ -211,16 +207,10 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                 if let Ok(j) = serde_json::from_str::<serde_json::Value>(&raw) {
                     if let Some(hub) = j.get("hub") {
                         if hub_id.is_none() {
-                            hub_id = hub
-                                .get("id")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string);
+                            hub_id = hub.get("id").and_then(|v| v.as_str()).map(str::to_string);
                         }
                         if hub_host.is_none() {
-                            hub_host = hub
-                                .get("host")
-                                .and_then(|v| v.as_str())
-                                .map(str::to_string);
+                            hub_host = hub.get("host").and_then(|v| v.as_str()).map(str::to_string);
                         }
                         if hub_ipv4.is_none() {
                             hub_ipv4 = hub
@@ -237,9 +227,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
                 }
             }
         }
-        let id = hub_id.ok_or(
-            "terminal requires --hub-id or data/system/store_terminal.json",
-        )?;
+        let id = hub_id.ok_or("terminal requires --hub-id or data/system/store_terminal.json")?;
         let ep = HubEndpoint {
             id,
             host: hub_host,

@@ -4,9 +4,10 @@
 #include <iostream>
 #include <unistd.h>
 
+#include "plna/harden/owner_pin.hpp"
+
 #include "hub_claim.hpp"
 #include "recovery_qr.hpp"
-#include "plna/harden/owner_pin.hpp"
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -20,7 +21,8 @@ int main() {
   assert(qr.size >= 21);
   assert(static_cast<int>(qr.modules.size()) == qr.size * qr.size);
   int dark = 0;
-  for (auto m : qr.modules) dark += m ? 1 : 0;
+  for (auto m : qr.modules)
+    dark += m ? 1 : 0;
   assert(dark > 20);
 
   // Claim → mint shares → share QR → recover with 3 shares.

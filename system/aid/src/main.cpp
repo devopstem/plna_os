@@ -1,10 +1,9 @@
-#include <sys/socket.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
 
 #include "plna/catalog/intents.hpp"
@@ -20,13 +19,14 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Local LLM worker (ADR-010). Scaffold: rule NLU when GGUF absent.
 // When PLNA_WITH_VOICE_ENGINES lands, llama.cpp loads /plna/voice/llm/*.gguf
 // and must still emit allowlisted plna.intent.* JSON only — never shell/apt.
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& root) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   const auto paths = plna::voice::ResolveModelPaths(root.string());
@@ -38,22 +38,23 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"service", "aid"},
           {"version", 1},
           {"role", "offline-llm-intent"},
-          {"engine", plna::voice::VoiceEnginesLinked() && presence.llm
-                         ? "gguf"
-                         : (presence.llm ? "gguf-pending-link" : "rules-fallback")},
+          {"engine",
+           plna::voice::VoiceEnginesLinked() && presence.llm
+               ? "gguf"
+               : (presence.llm ? "gguf-pending-link" : "rules-fallback")},
           {"engines_linked", plna::voice::VoiceEnginesLinked()},
-          {"models", {{"asr", presence.asr},
-                      {"llm", presence.llm},
-                      {"tts", presence.tts},
-                      {"detail", presence.detail}}},
+          {"models",
+           {{"asr", presence.asr},
+            {"llm", presence.llm},
+            {"tts", presence.tts},
+            {"detail", presence.detail}}},
           {"llm_path", paths.llm_model},
           {"raw_shell", false},
           {"intent_catalog", plna::catalog::BuiltinIntents().size()},
           {"methods", {"status", "complete_intent"}},
       };
     } else if (req.method == "complete_intent") {
-      const std::string transcript =
-          req.body.value("transcript", std::string());
+      const std::string transcript = req.body.value("transcript", std::string());
       if (transcript.empty()) {
         resp.ok = false;
         resp.error = "transcript required";
@@ -62,8 +63,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       nlohmann::json out = plna::voice::InferIntentRules(transcript);
       out["llm_weights"] = presence.llm;
       if (plna::voice::VoiceEnginesLinked() && presence.llm) {
-        const auto eng =
-            plna::voice::CompleteIntentLlm(paths.llm_model, transcript);
+        const auto eng = plna::voice::CompleteIntentLlm(paths.llm_model, transcript);
         if (eng.ok) {
           try {
             auto parsed = nlohmann::json::parse(eng.text);
@@ -71,21 +71,20 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
               out = std::move(parsed);
               out["engine"] = "gguf";
               out["transcript"] = transcript;
-              if (!out.contains("slots")) out["slots"] = nlohmann::json::object();
-              if (!out.contains("reply")) out["reply"] = "";
+              if (!out.contains("slots"))
+                out["slots"] = nlohmann::json::object();
+              if (!out.contains("reply"))
+                out["reply"] = "";
             }
           } catch (const std::exception& ex) {
-            out["note"] = std::string("llm JSON rejected: ") + ex.what() +
-                          " raw=" + eng.text.substr(0, 180);
+            out["note"] =
+                std::string("llm JSON rejected: ") + ex.what() + " raw=" + eng.text.substr(0, 180);
           }
         } else {
-          out["note"] = eng.error.empty()
-                            ? "llm failed; used rules-fallback"
-                            : eng.error;
+          out["note"] = eng.error.empty() ? "llm failed; used rules-fallback" : eng.error;
         }
       } else if (presence.llm) {
-        out["note"] =
-            "GGUF present but engine not linked; used rules-fallback";
+        out["note"] = "GGUF present but engine not linked; used rules-fallback";
       }
       const std::string intent = out.value("intent", "");
       if (!plna::voice::IntentAllowed(intent)) {
@@ -114,12 +113,14 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "plna" / "voice" / "llm");
   const auto sock = (root / "run" / "plna-ipc" / "aid.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("aid")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("aid"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -130,13 +131,13 @@ int CmdServe(const std::vector<std::string>& args) {
   std::signal(SIGTERM, OnSignal);
   const auto paths = plna::voice::ResolveModelPaths(root.string());
   const auto presence = plna::voice::ProbeModels(paths);
-  std::cout << "aid: listening on " << sock << " (" << presence.detail << ")"
-            << std::endl;
+  std::cout << "aid: listening on " << sock << " (" << presence.detail << ")" << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -164,7 +165,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -172,9 +173,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "aid serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

@@ -19,7 +19,6 @@ bool WriteRoManifest(std::string_view root, std::string& error);
 bool VerifyRoManifest(std::string_view root, std::string& detail);
 
 // Minimal mount_policy.json checks (written by plna-init).
-bool MountPolicyOk(std::string_view root, bool require_assets,
-                   std::string& detail);
+bool MountPolicyOk(std::string_view root, bool require_assets, std::string& detail);
 
-}
+}  // namespace plna::harden

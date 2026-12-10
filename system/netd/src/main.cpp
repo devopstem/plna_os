@@ -1,41 +1,39 @@
+#include <algorithm>
 #include <arpa/inet.h>
+#include <chrono>
+#include <csignal>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <memory>
+#include <mutex>
 #include <netdb.h>
+#include <openssl/ssl.h>
+#include <optional>
 #include <poll.h>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
-
-#include <openssl/ssl.h>
-
-#include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include <memory>
-#include <csignal>
-#include <cstdint>
-#include <cstdlib>
-#include <cstring>
-#include <strings.h>
-#include <filesystem>
-#include <fstream>
-#include <iostream>
-#include <mutex>
-#include <optional>
-#include <sstream>
-#include <stdexcept>
-#include <string>
-#include <string_view>
 #include <vector>
 
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/hash.hpp"
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -44,7 +42,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Trusted SSID allowlist + mediated nmcli associate (apps never own radio).
 struct WifiState {
@@ -67,29 +67,36 @@ bool DemoModeExact() {
 }
 
 bool SsidSafe(std::string_view ssid) {
-  if (ssid.empty() || ssid.size() > 32) return false;
+  if (ssid.empty() || ssid.size() > 32)
+    return false;
   for (unsigned char c : ssid) {
-    if (c < 32 || c > 126) return false;
+    if (c < 32 || c > 126)
+      return false;
   }
   return true;
 }
 
 // fork/exec — never build an nmcli shell string (injection).
 int RunArgv(const std::vector<std::string>& argv) {
-  if (argv.empty()) return 127;
+  if (argv.empty())
+    return 127;
   const pid_t pid = ::fork();
-  if (pid < 0) return 127;
+  if (pid < 0)
+    return 127;
   if (pid == 0) {
     std::vector<char*> av;
     av.reserve(argv.size() + 1);
-    for (const auto& a : argv) av.push_back(const_cast<char*>(a.c_str()));
+    for (const auto& a : argv)
+      av.push_back(const_cast<char*>(a.c_str()));
     av.push_back(nullptr);
     ::execvp(av[0], av.data());
     _exit(127);
   }
   int st = 0;
-  if (::waitpid(pid, &st, 0) < 0) return 127;
-  if (WIFEXITED(st)) return WEXITSTATUS(st);
+  if (::waitpid(pid, &st, 0) < 0)
+    return 127;
+  if (WIFEXITED(st))
+    return WEXITSTATUS(st);
   return 127;
 }
 
@@ -98,18 +105,17 @@ bool NmcliPresent() {
 }
 
 // Associate via NetworkManager. Open nets: no password. Secured: psk required.
-bool WifiAssociateNmcli(const std::string& ssid, const std::string& psk,
-                        std::string* detail) {
+bool WifiAssociateNmcli(const std::string& ssid, const std::string& psk, std::string* detail) {
   std::vector<std::string> argv = {"nmcli", "device", "wifi", "connect", ssid};
   if (!psk.empty()) {
     argv.push_back("password");
     argv.push_back(psk);
   }
   const int rc = RunArgv(argv);
-  if (rc == 0) return true;
+  if (rc == 0)
+    return true;
   if (detail) {
-    *detail = psk.empty() ? "nmcli connect failed (open or missing PSK)"
-                          : "nmcli connect failed";
+    *detail = psk.empty() ? "nmcli connect failed (open or missing PSK)" : "nmcli connect failed";
   }
   return false;
 }
@@ -156,22 +162,25 @@ void SaveWifiProfiles(const fs::path& root) {
   fs::create_directories(path.parent_path());
   // May contain optional psk — mode 0600, O_NOFOLLOW.
   std::error_code ec;
-  if (fs::is_symlink(path, ec)) fs::remove(path, ec);
-  else if (fs::exists(path)) fs::remove(path, ec);
+  if (fs::is_symlink(path, ec))
+    fs::remove(path, ec);
+  else if (fs::exists(path))
+    fs::remove(path, ec);
   const std::string text = j.dump(2) + "\n";
-  const int fd =
-      ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
-             0600);
-  if (fd < 0) return;
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0)
+    return;
   const ssize_t n = ::write(fd, text.data(), text.size());
   ::close(fd);
-  if (n != static_cast<ssize_t>(text.size())) fs::remove(path, ec);
+  if (n != static_cast<ssize_t>(text.size()))
+    fs::remove(path, ec);
 }
 
 // Reload disk under lock (shell may have appended trusted before connect).
 void ReloadWifiProfilesLocked(const fs::path& root) {
   const auto p = WifiProfilesPath(root);
-  if (!fs::exists(p)) return;
+  if (!fs::exists(p))
+    return;
   try {
     std::ifstream in(p);
     auto j = nlohmann::json::parse(in);
@@ -184,13 +193,15 @@ void ReloadWifiProfilesLocked(const fs::path& root) {
 
 std::string LowerAscii(std::string s) {
   for (char& c : s) {
-    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    if (c >= 'A' && c <= 'Z')
+      c = static_cast<char>(c - 'A' + 'a');
   }
   return s;
 }
 
 bool HostNameBlocked(const std::string& host) {
-  if (host.empty()) return true;
+  if (host.empty())
+    return true;
   const auto h = LowerAscii(host);
   if (h == "localhost" || h == "metadata" || h.rfind("metadata.", 0) == 0) {
     return true;
@@ -202,17 +213,24 @@ bool Ipv4Blocked(std::uint32_t be) {
   const std::uint32_t ip = ntohl(be);
   const std::uint8_t a = static_cast<std::uint8_t>((ip >> 24) & 0xff);
   const std::uint8_t b = static_cast<std::uint8_t>((ip >> 16) & 0xff);
-  if (a == 0) return true;                 // 0.0.0.0/8
-  if (a == 127) return true;               // loopback
-  if (a == 10) return true;                // 10/8
-  if (a == 169 && b == 254) return true;   // link-local / metadata
-  if (a == 192 && b == 168) return true;   // 192.168/16
-  if (a == 172 && b >= 16 && b <= 31) return true;
+  if (a == 0)
+    return true;  // 0.0.0.0/8
+  if (a == 127)
+    return true;  // loopback
+  if (a == 10)
+    return true;  // 10/8
+  if (a == 169 && b == 254)
+    return true;  // link-local / metadata
+  if (a == 192 && b == 168)
+    return true;  // 192.168/16
+  if (a == 172 && b >= 16 && b <= 31)
+    return true;
   return false;
 }
 
 bool IpLiteralBlocked(const std::string& ip_in) {
-  if (ip_in.empty()) return true;
+  if (ip_in.empty())
+    return true;
   const auto ip = LowerAscii(ip_in);
   in_addr a4{};
   if (::inet_pton(AF_INET, ip.c_str(), &a4) == 1) {
@@ -221,10 +239,10 @@ bool IpLiteralBlocked(const std::string& ip_in) {
   in6_addr a6{};
   if (::inet_pton(AF_INET6, ip.c_str(), &a6) == 1) {
     // ULA fc00::/7 — not always available as IN6_IS_ADDR_UNIQUELOCAL.
-    if ((a6.s6_addr[0] & 0xfe) == 0xfc) return true;
-    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) ||
-        IN6_IS_ADDR_LINKLOCAL(&a6) || IN6_IS_ADDR_SITELOCAL(&a6) ||
-        IN6_IS_ADDR_MULTICAST(&a6)) {
+    if ((a6.s6_addr[0] & 0xfe) == 0xfc)
+      return true;
+    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) || IN6_IS_ADDR_LINKLOCAL(&a6) ||
+        IN6_IS_ADDR_SITELOCAL(&a6) || IN6_IS_ADDR_MULTICAST(&a6)) {
       return true;
     }
     if (IN6_IS_ADDR_V4MAPPED(&a6)) {
@@ -246,10 +264,10 @@ bool SockAddrBlocked(const sockaddr* sa) {
   if (sa->sa_family == AF_INET6) {
     const auto* in6 = reinterpret_cast<const sockaddr_in6*>(sa);
     const auto& a6 = in6->sin6_addr;
-    if ((a6.s6_addr[0] & 0xfe) == 0xfc) return true;
-    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) ||
-        IN6_IS_ADDR_LINKLOCAL(&a6) || IN6_IS_ADDR_SITELOCAL(&a6) ||
-        IN6_IS_ADDR_MULTICAST(&a6)) {
+    if ((a6.s6_addr[0] & 0xfe) == 0xfc)
+      return true;
+    if (IN6_IS_ADDR_UNSPECIFIED(&a6) || IN6_IS_ADDR_LOOPBACK(&a6) || IN6_IS_ADDR_LINKLOCAL(&a6) ||
+        IN6_IS_ADDR_SITELOCAL(&a6) || IN6_IS_ADDR_MULTICAST(&a6)) {
       return true;
     }
     if (IN6_IS_ADDR_V4MAPPED(&a6)) {
@@ -263,39 +281,51 @@ bool SockAddrBlocked(const sockaddr* sa) {
 }
 
 bool PathSafe(const std::string& path) {
-  if (path.empty() || path[0] != '/') return false;
-  if (path.find("://") != std::string::npos) return false;
+  if (path.empty() || path[0] != '/')
+    return false;
+  if (path.find("://") != std::string::npos)
+    return false;
   for (char c : path) {
-    if (c == '\r' || c == '\n' || c == '\0') return false;
+    if (c == '\r' || c == '\n' || c == '\0')
+      return false;
   }
   return true;
 }
 
 // Hub store paths only (ADR-013). No arbitrary GET against the hub port.
 bool HubStorePathSafe(const std::string& path) {
-  if (!PathSafe(path)) return false;
-  if (path == "/v1/catalog" || path == "/v1/catalog.sig") return true;
+  if (!PathSafe(path))
+    return false;
+  if (path == "/v1/catalog" || path == "/v1/catalog.sig")
+    return true;
   // /v1/pkgs/<id>/<version>/bundle
   constexpr const char* kPref = "/v1/pkgs/";
-  if (path.rfind(kPref, 0) != 0) return false;
-  if (path.size() < sizeof("/v1/pkgs/a/b/bundle")) return false;
-  if (path.find("..") != std::string::npos) return false;
+  if (path.rfind(kPref, 0) != 0)
+    return false;
+  if (path.size() < sizeof("/v1/pkgs/a/b/bundle"))
+    return false;
+  if (path.find("..") != std::string::npos)
+    return false;
   const auto rest = path.substr(std::strlen(kPref));
   const auto slash1 = rest.find('/');
-  if (slash1 == std::string::npos || slash1 == 0) return false;
+  if (slash1 == std::string::npos || slash1 == 0)
+    return false;
   const auto rest2 = rest.substr(slash1 + 1);
   const auto slash2 = rest2.find('/');
-  if (slash2 == std::string::npos || slash2 == 0) return false;
-  if (rest2.substr(slash2) != "/bundle") return false;
+  if (slash2 == std::string::npos || slash2 == 0)
+    return false;
+  if (rest2.substr(slash2) != "/bundle")
+    return false;
   const auto id = rest.substr(0, slash1);
   const auto ver = rest2.substr(0, slash2);
   auto ok_seg = [](const std::string& s) {
-    if (s.empty() || s.size() > 128) return false;
+    if (s.empty() || s.size() > 128)
+      return false;
     for (unsigned char c : s) {
-      const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                      (c >= '0' && c <= '9') || c == '.' || c == '_' ||
-                      c == '-';
-      if (!ok) return false;
+      const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '.' || c == '_' || c == '-';
+      if (!ok)
+        return false;
     }
     return true;
   };
@@ -306,17 +336,23 @@ bool HubStorePathSafe(const std::string& path) {
 bool HubIpv4NeverAllowed(std::uint32_t be) {
   const std::uint32_t ip = ntohl(be);
   const std::uint8_t a = static_cast<std::uint8_t>((ip >> 24) & 0xff);
-  if (a == 0) return true;    // 0.0.0.0/8
-  if (a == 127) return true;  // loopback
-  if (a == 169 && ((ip >> 16) & 0xff) == 254) return true;  // link-local
-  if (a >= 224) return true;  // multicast / reserved
+  if (a == 0)
+    return true;  // 0.0.0.0/8
+  if (a == 127)
+    return true;  // loopback
+  if (a == 169 && ((ip >> 16) & 0xff) == 254)
+    return true;  // link-local
+  if (a >= 224)
+    return true;  // multicast / reserved
   return false;
 }
 
 bool HubHostNameSafe(const std::string& host) {
-  if (host.empty() || HostNameBlocked(host)) return false;
+  if (host.empty() || HostNameBlocked(host))
+    return false;
   for (unsigned char c : host) {
-    if (c <= 32 || c == '/' || c == ':' || c == '\\' || c == '@') return false;
+    if (c <= 32 || c == '/' || c == ':' || c == '\\' || c == '@')
+      return false;
   }
   return true;
 }
@@ -335,11 +371,12 @@ struct HubEndpoint {
 };
 
 bool HubPinHex(const std::string& pin) {
-  if (pin.size() != 64) return false;
+  if (pin.size() != 64)
+    return false;
   for (unsigned char c : pin) {
-    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') ||
-                     (c >= 'A' && c <= 'F');
-    if (!hex) return false;
+    const bool hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!hex)
+      return false;
   }
   return true;
 }
@@ -350,8 +387,10 @@ HubEndpoint LoadEnrolledHubEndpoint(const fs::path& root) {
                        .count();
   plna::catalog::EnrollBind bind;
   const auto v = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
-  if (!v.ok) throw std::runtime_error(v.error);
-  if (!bind.present) throw std::runtime_error("DENIED: enroll missing");
+  if (!v.ok)
+    throw std::runtime_error(v.error);
+  if (!bind.present)
+    throw std::runtime_error("DENIED: enroll missing");
   if (!bind.raw.contains("hub") || !bind.raw["hub"].is_object()) {
     throw std::runtime_error("DENIED: enroll hub missing");
   }
@@ -430,7 +469,8 @@ bool WantHubTls(const nlohmann::json& body, const HubEndpoint& ep) {
 std::string Utf8Preview(const std::string& body) {
   const size_t n = body.size() > 512 ? 512 : body.size();
   for (size_t i = 0; i < n; ++i) {
-    if (static_cast<unsigned char>(body[i]) >= 0x80) return {};
+    if (static_cast<unsigned char>(body[i]) >= 0x80)
+      return {};
   }
   return body.substr(0, n);
 }
@@ -438,7 +478,8 @@ std::string Utf8Preview(const std::string& body) {
 struct Socket {
   int fd = -1;
   ~Socket() {
-    if (fd >= 0) ::close(fd);
+    if (fd >= 0)
+      ::close(fd);
   }
   Socket() = default;
   Socket(const Socket&) = delete;
@@ -456,8 +497,10 @@ struct HubTlsSession {
   SSL_CTX* ctx = nullptr;
   SSL* ssl = nullptr;
   ~HubTlsSession() {
-    if (ssl) SSL_free(ssl);
-    if (ctx) SSL_CTX_free(ctx);
+    if (ssl)
+      SSL_free(ssl);
+    if (ctx)
+      SSL_CTX_free(ctx);
   }
   HubTlsSession() = default;
   HubTlsSession(const HubTlsSession&) = delete;
@@ -466,7 +509,8 @@ struct HubTlsSession {
 
 std::vector<uint8_t> X509Der(X509* cert) {
   const int len = i2d_X509(cert, nullptr);
-  if (len <= 0) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (len <= 0)
+    throw std::runtime_error("DENIED: hub tls verify failed");
   std::vector<uint8_t> der(static_cast<size_t>(len));
   unsigned char* p = der.data();
   if (i2d_X509(cert, &p) != len) {
@@ -481,30 +525,31 @@ bool CertMatches(X509* cert, const HubTlsTrust& trust) {
     const auto hex = plna::crypto::Sha256Hex(der);
     return plna::crypto::SecureEqual(hex, trust.pin_hex);
   }
-  if (der.size() != trust.der.size()) return false;
-  const std::string_view got(reinterpret_cast<const char*>(der.data()),
-                             der.size());
-  const std::string_view expect(
-      reinterpret_cast<const char*>(trust.der.data()), trust.der.size());
+  if (der.size() != trust.der.size())
+    return false;
+  const std::string_view got(reinterpret_cast<const char*>(der.data()), der.size());
+  const std::string_view expect(reinterpret_cast<const char*>(trust.der.data()), trust.der.size());
   return plna::crypto::SecureEqual(got, expect);
 }
 
 int HubTlsTrustIdx() {
-  static const int idx =
-      SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
+  static const int idx = SSL_get_ex_new_index(0, nullptr, nullptr, nullptr, nullptr);
   return idx;
 }
 
 int HubTlsVerify(int, X509_STORE_CTX* store) {
-  if (!store || X509_STORE_CTX_get_error_depth(store) != 0) return 0;
+  if (!store || X509_STORE_CTX_get_error_depth(store) != 0)
+    return 0;
   X509* cert = X509_STORE_CTX_get_current_cert(store);
-  if (!cert) return 0;
-  auto* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(
-      store, SSL_get_ex_data_X509_STORE_CTX_idx()));
-  if (!ssl) return 0;
-  auto* trust =
-      static_cast<HubTlsTrust*>(SSL_get_ex_data(ssl, HubTlsTrustIdx()));
-  if (!trust) return 0;
+  if (!cert)
+    return 0;
+  auto* ssl =
+      static_cast<SSL*>(X509_STORE_CTX_get_ex_data(store, SSL_get_ex_data_X509_STORE_CTX_idx()));
+  if (!ssl)
+    return 0;
+  auto* trust = static_cast<HubTlsTrust*>(SSL_get_ex_data(ssl, HubTlsTrustIdx()));
+  if (!trust)
+    return 0;
   try {
     return CertMatches(cert, *trust) ? 1 : 0;
   } catch (...) {
@@ -520,10 +565,10 @@ std::vector<uint8_t> LoadHubTrustDer(const fs::path& path) {
     throw std::runtime_error("DENIED: hub tls trust missing");
   }
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) throw std::runtime_error("DENIED: hub tls trust missing");
-  struct stat st {};
-  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
-      st.st_size > 65536) {
+  if (fd < 0)
+    throw std::runtime_error("DENIED: hub tls trust missing");
+  struct stat st{};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 65536) {
     ::close(fd);
     throw std::runtime_error("DENIED: hub tls trust missing");
   }
@@ -532,20 +577,24 @@ std::vector<uint8_t> LoadHubTrustDer(const fs::path& path) {
   while (off < buf.size()) {
     const ssize_t n = ::read(fd, buf.data() + off, buf.size() - off);
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       ::close(fd);
       throw std::runtime_error("DENIED: hub tls trust missing");
     }
-    if (n == 0) break;
+    if (n == 0)
+      break;
     off += static_cast<size_t>(n);
   }
   ::close(fd);
   buf.resize(off);
   BIO* bio = BIO_new_mem_buf(buf.data(), static_cast<int>(buf.size()));
-  if (!bio) throw std::runtime_error("DENIED: hub tls trust missing");
+  if (!bio)
+    throw std::runtime_error("DENIED: hub tls trust missing");
   X509* x = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
   BIO_free(bio);
-  if (!x) throw std::runtime_error("DENIED: hub tls trust missing");
+  if (!x)
+    throw std::runtime_error("DENIED: hub tls trust missing");
   struct FreeX {
     void operator()(X509* p) const { X509_free(p); }
   };
@@ -568,21 +617,21 @@ HubTlsTrust LoadHubTlsTrust(const HubEndpoint& ep, const fs::path& root) {
   return trust;
 }
 
-void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
-                     HubTlsSession* session) {
+void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust, HubTlsSession* session) {
   if (HubTlsTrustIdx() < 0) {
     throw std::runtime_error("DENIED: hub tls verify failed");
   }
   session->ctx = SSL_CTX_new(TLS_client_method());
-  if (!session->ctx) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (!session->ctx)
+    throw std::runtime_error("DENIED: hub tls verify failed");
   SSL_CTX_set_min_proto_version(session->ctx, TLS1_2_VERSION);
   SSL_CTX_set_options(session->ctx,
-                      SSL_OP_NO_COMPRESSION | SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 |
-                          SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 |
-                          SSL_OP_IGNORE_UNEXPECTED_EOF);
+                      SSL_OP_NO_COMPRESSION | SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 |
+                          SSL_OP_NO_TLSv1_1 | SSL_OP_IGNORE_UNEXPECTED_EOF);
   SSL_CTX_set_verify(session->ctx, SSL_VERIFY_PEER, HubTlsVerify);
   session->ssl = SSL_new(session->ctx);
-  if (!session->ssl) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (!session->ssl)
+    throw std::runtime_error("DENIED: hub tls verify failed");
   if (SSL_set_fd(session->ssl, fd) != 1) {
     throw std::runtime_error("DENIED: hub tls verify failed");
   }
@@ -616,7 +665,8 @@ void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
     throw std::runtime_error("DENIED: hub tls verify failed");
   }
   X509* peer = SSL_get1_peer_certificate(session->ssl);
-  if (!peer) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (!peer)
+    throw std::runtime_error("DENIED: hub tls verify failed");
   bool ok = false;
   try {
     ok = CertMatches(peer, *trust);
@@ -625,7 +675,8 @@ void HandshakeHubTls(int fd, const HubEndpoint& ep, HubTlsTrust* trust,
     throw;
   }
   X509_free(peer);
-  if (!ok) throw std::runtime_error("DENIED: hub tls verify failed");
+  if (!ok)
+    throw std::runtime_error("DENIED: hub tls verify failed");
 }
 
 bool IoWrite(SSL* ssl, int fd, const char* data, size_t n) {
@@ -634,15 +685,18 @@ bool IoWrite(SSL* ssl, int fd, const char* data, size_t n) {
     if (ssl) {
       const int chunk = static_cast<int>(std::min<size_t>(n - off, 1 << 20));
       const int w = SSL_write(ssl, data + off, chunk);
-      if (w <= 0) return false;
+      if (w <= 0)
+        return false;
       off += static_cast<size_t>(w);
     } else {
       const ssize_t w = ::send(fd, data + off, n - off, MSG_NOSIGNAL);
       if (w < 0) {
-        if (errno == EINTR) continue;
+        if (errno == EINTR)
+          continue;
         return false;
       }
-      if (w == 0) return false;
+      if (w == 0)
+        return false;
       off += static_cast<size_t>(w);
     }
   }
@@ -656,20 +710,23 @@ ssize_t IoRead(SSL* ssl, int fd, char* buf, size_t cap) {
   }
   for (;;) {
     const ssize_t n = ::recv(fd, buf, cap, 0);
-    if (n < 0 && errno == EINTR) continue;
+    if (n < 0 && errno == EINTR)
+      continue;
     return n;
   }
 }
 
 // Does not close fd. Caller owns the socket (and optional SSL session).
-nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
-                            const std::string& path, size_t max_bytes,
+nlohmann::json HttpExchange(int fd,
+                            SSL* ssl,
+                            const std::string& host_header,
+                            const std::string& path,
+                            size_t max_bytes,
                             const fs::path& root) {
   std::string hub_tok;
   {
     const fs::path tok_path = root / "data" / "system" / "hub.site.token";
-    const int tfd =
-        ::open(tok_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    const int tfd = ::open(tok_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (tfd >= 0) {
       char tbuf[512];
       const ssize_t tn = ::read(tfd, tbuf, sizeof(tbuf) - 1);
@@ -677,8 +734,7 @@ nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
       if (tn > 0) {
         hub_tok.assign(tbuf, static_cast<size_t>(tn));
         while (!hub_tok.empty() &&
-               (hub_tok.back() == '\n' || hub_tok.back() == '\r' ||
-                hub_tok.back() == ' ')) {
+               (hub_tok.back() == '\n' || hub_tok.back() == '\r' || hub_tok.back() == ' ')) {
           hub_tok.pop_back();
         }
       }
@@ -701,16 +757,17 @@ nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
   char buf[4096];
   while (raw.size() < max_bytes + 8192) {
     const ssize_t n = IoRead(ssl, fd, buf, sizeof(buf));
-    if (n <= 0) break;
+    if (n <= 0)
+      break;
     raw.append(buf, static_cast<size_t>(n));
-    if (raw.size() > max_bytes + 65536) break;
+    if (raw.size() > max_bytes + 65536)
+      break;
   }
   const auto hdr_end = raw.find("\r\n\r\n");
-  std::string headers =
-      hdr_end == std::string::npos ? raw : raw.substr(0, hdr_end);
-  std::string body =
-      hdr_end == std::string::npos ? std::string() : raw.substr(hdr_end + 4);
-  if (body.size() > max_bytes) body.resize(max_bytes);
+  std::string headers = hdr_end == std::string::npos ? raw : raw.substr(0, hdr_end);
+  std::string body = hdr_end == std::string::npos ? std::string() : raw.substr(hdr_end + 4);
+  if (body.size() > max_bytes)
+    body.resize(max_bytes);
   int status = 0;
   {
     std::istringstream hs(headers);
@@ -725,8 +782,7 @@ nlohmann::json HttpExchange(int fd, SSL* ssl, const std::string& host_header,
       {"bytes", body.size()},
       {"truncated", body.size() >= max_bytes},
       {"body_utf8_preview", Utf8Preview(body)},
-      {"body_b64",
-       plna::crypto::Base64Encode(std::span<const uint8_t>(b, body.size()))},
+      {"body_b64", plna::crypto::Base64Encode(std::span<const uint8_t>(b, body.size()))},
       {"via", "http_get_hub"},
   };
 }
@@ -739,11 +795,12 @@ void SetSocketTimeouts(int fd) {
   ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
 }
 
-bool ConnectWithTimeout(int fd, const sockaddr* addr, socklen_t len,
-                        int timeout_ms) {
+bool ConnectWithTimeout(int fd, const sockaddr* addr, socklen_t len, int timeout_ms) {
   const int flags = ::fcntl(fd, F_GETFL, 0);
-  if (flags < 0) return false;
-  if (::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0) return false;
+  if (flags < 0)
+    return false;
+  if (::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0)
+    return false;
   const int rc = ::connect(fd, addr, len);
   if (rc == 0) {
     ::fcntl(fd, F_SETFL, flags);
@@ -774,8 +831,11 @@ bool ConnectWithTimeout(int fd, const sockaddr* addr, socklen_t len,
 // Hub-only GET: RFC1918 allowed solely for enrolled endpoint.
 // TLS after connect when use_tls (default). Pin or hub.tls.crt required;
 // checked before connect so a missing anchor does not open a socket.
-nlohmann::json HttpGetHub(const HubEndpoint& ep, const std::string& path,
-                          size_t max_bytes, bool use_tls, const fs::path& root) {
+nlohmann::json HttpGetHub(const HubEndpoint& ep,
+                          const std::string& path,
+                          size_t max_bytes,
+                          bool use_tls,
+                          const fs::path& root) {
   if (!HubStorePathSafe(path)) {
     throw std::runtime_error("path blocked by netd policy");
   }
@@ -790,14 +850,15 @@ nlohmann::json HttpGetHub(const HubEndpoint& ep, const std::string& path,
   constexpr int kConnectTimeoutMs = 1500;
   Socket sock;
   sock.fd = ::socket(AF_INET, SOCK_STREAM, 0);
-  if (sock.fd < 0) throw std::runtime_error("socket failed");
+  if (sock.fd < 0)
+    throw std::runtime_error("socket failed");
   SetSocketTimeouts(sock.fd);
   sockaddr_in sa{};
   sa.sin_family = AF_INET;
   sa.sin_port = htons(static_cast<uint16_t>(ep.port));
   sa.sin_addr = ep.connect_ipv4;
-  if (!ConnectWithTimeout(sock.fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa),
-                          kConnectTimeoutMs)) {
+  if (!ConnectWithTimeout(
+          sock.fd, reinterpret_cast<sockaddr*>(&sa), sizeof(sa), kConnectTimeoutMs)) {
     throw std::runtime_error("connect failed");
   }
   if (use_tls) {
@@ -830,8 +891,10 @@ nlohmann::json ResolveHost(const std::string& host) {
     } else if (p->ai_family == AF_INET6) {
       addr = &reinterpret_cast<sockaddr_in6*>(p->ai_addr)->sin6_addr;
     }
-    if (!addr) continue;
-    if (!::inet_ntop(p->ai_family, addr, buf, sizeof(buf))) continue;
+    if (!addr)
+      continue;
+    if (!::inet_ntop(p->ai_family, addr, buf, sizeof(buf)))
+      continue;
     if (IpLiteralBlocked(buf) || SockAddrBlocked(p->ai_addr)) {
       continue;  // skip blocked A/AAAA; do not return them to apps
     }
@@ -846,8 +909,10 @@ nlohmann::json ResolveHost(const std::string& host) {
 }
 
 // Minimal HTTP/1.1 GET — apps never open sockets themselves.
-nlohmann::json HttpGet(const std::string& host, const std::string& path,
-                       int port, size_t max_bytes) {
+nlohmann::json HttpGet(const std::string& host,
+                       const std::string& path,
+                       int port,
+                       size_t max_bytes) {
   if (HostNameBlocked(host) || IpLiteralBlocked(host)) {
     throw std::runtime_error("host blocked by netd policy");
   }
@@ -864,15 +929,19 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
   }
   int fd = -1;
   for (auto* p = res; p; p = p->ai_next) {
-    if (SockAddrBlocked(p->ai_addr)) continue;
+    if (SockAddrBlocked(p->ai_addr))
+      continue;
     fd = ::socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-    if (fd < 0) continue;
-    if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0) break;
+    if (fd < 0)
+      continue;
+    if (::connect(fd, p->ai_addr, p->ai_addrlen) == 0)
+      break;
     ::close(fd);
     fd = -1;
   }
   ::freeaddrinfo(res);
-  if (fd < 0) throw std::runtime_error("connect failed (no allowed address)");
+  if (fd < 0)
+    throw std::runtime_error("connect failed (no allowed address)");
 
   std::ostringstream req;
   req << "GET " << (path.empty() ? "/" : path) << " HTTP/1.1\r\n"
@@ -889,17 +958,19 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
   char buf[4096];
   while (raw.size() < max_bytes + 8192) {
     const ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
-    if (n <= 0) break;
+    if (n <= 0)
+      break;
     raw.append(buf, static_cast<size_t>(n));
-    if (raw.size() > max_bytes + 65536) break;
+    if (raw.size() > max_bytes + 65536)
+      break;
   }
   ::close(fd);
 
   const auto hdr_end = raw.find("\r\n\r\n");
   std::string headers = hdr_end == std::string::npos ? raw : raw.substr(0, hdr_end);
-  std::string body =
-      hdr_end == std::string::npos ? std::string() : raw.substr(hdr_end + 4);
-  if (body.size() > max_bytes) body.resize(max_bytes);
+  std::string body = hdr_end == std::string::npos ? std::string() : raw.substr(hdr_end + 4);
+  if (body.size() > max_bytes)
+    body.resize(max_bytes);
 
   int status = 0;
   {
@@ -908,8 +979,7 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
     hs >> http >> status;
   }
 
-  const auto* b =
-      reinterpret_cast<const uint8_t*>(body.data());
+  const auto* b = reinterpret_cast<const uint8_t*>(body.data());
   return nlohmann::json{
       {"host", host},
       {"path", path},
@@ -917,13 +987,11 @@ nlohmann::json HttpGet(const std::string& host, const std::string& path,
       {"bytes", body.size()},
       {"truncated", body.size() >= max_bytes},
       {"body_utf8_preview", body.size() > 512 ? body.substr(0, 512) : body},
-      {"body_b64",
-       plna::crypto::Base64Encode(std::span<const uint8_t>(b, body.size()))},
+      {"body_b64", plna::crypto::Base64Encode(std::span<const uint8_t>(b, body.size()))},
   };
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& root) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -939,16 +1007,22 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"wifi_active_ssid", g_wifi.active_ssid},
           {"ifaces", ifaces},
           {"methods",
-           {"status", "resolve", "http_get", "http_get_hub", "wifi_status",
-            "ifaces", "wifi_list_trusted", "wifi_scan", "wifi_connect_trusted",
+           {"status",
+            "resolve",
+            "http_get",
+            "http_get_hub",
+            "wifi_status",
+            "ifaces",
+            "wifi_list_trusted",
+            "wifi_scan",
+            "wifi_connect_trusted",
             "wifi_forget",
             "wifi_failover"}},
           {"hub_fetch", "enroll-bound only (ADR-013)"},
       };
     } else if (req.method == "ifaces") {
       resp.ok = true;
-      resp.body = {{"ifaces", plna::hal::ListNetworkInterfaces()},
-                   {"hal", "sysfs"}};
+      resp.body = {{"ifaces", plna::hal::ListNetworkInterfaces()}, {"hal", "sysfs"}};
     } else if (req.method == "resolve") {
       resp.body = ResolveHost(req.body.at("host").get<std::string>());
       resp.ok = true;
@@ -976,7 +1050,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       const std::string path = req.body.value("path", "/");
       size_t max_bytes = req.body.value("max_bytes", 65536);
       constexpr size_t kMax = 4u * 1024u * 1024u;
-      if (max_bytes > kMax) max_bytes = kMax;
+      if (max_bytes > kMax)
+        max_bytes = kMax;
       const bool use_tls = WantHubTls(req.body, ep);
       resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
       resp.ok = true;
@@ -1045,21 +1120,22 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         return parts;
       };
       nlohmann::json networks = nlohmann::json::array();
-      FILE* pipe = ::popen(
-          "nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
+      FILE* pipe = ::popen("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
       if (pipe) {
         char line[512];
         while (std::fgets(line, sizeof(line), pipe) && networks.size() < 24) {
           std::string row(line);
-          while (!row.empty() &&
-                 (row.back() == '\n' || row.back() == '\r')) {
+          while (!row.empty() && (row.back() == '\n' || row.back() == '\r')) {
             row.pop_back();
           }
-          if (row.empty()) continue;
+          if (row.empty())
+            continue;
           const auto parts = split_nmcli(row);
-          if (parts.empty()) continue;
+          if (parts.empty())
+            continue;
           std::string ssid = parts[0];
-          if (ssid.empty() || ssid == "--") continue;
+          if (ssid.empty() || ssid == "--")
+            continue;
           bool bad = false;
           for (unsigned char ch : ssid) {
             if (ch < 32 || ch > 126) {
@@ -1067,7 +1143,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
               break;
             }
           }
-          if (bad || ssid.size() > 32) continue;
+          if (bad || ssid.size() > 32)
+            continue;
           int signal = 0;
           std::string security;
           if (parts.size() >= 2) {
@@ -1084,15 +1161,12 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
               security += parts[i];
             }
           }
-          networks.push_back({{"ssid", ssid},
-                              {"signal", signal},
-                              {"security", security}});
+          networks.push_back({{"ssid", ssid}, {"signal", signal}, {"security", security}});
         }
         ::pclose(pipe);
       }
       resp.ok = true;
-      resp.body = {{"networks", networks},
-                   {"source", networks.empty() ? "empty" : "nmcli"}};
+      resp.body = {{"networks", networks}, {"source", networks.empty() ? "empty" : "nmcli"}};
     } else if (req.method == "wifi_connect_trusted") {
       const std::string ssid = req.body.at("ssid").get<std::string>();
       if (!SsidSafe(ssid)) {
@@ -1109,7 +1183,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           std::lock_guard lock(g_wifi.mu);
           ReloadWifiProfilesLocked(root);
           for (const auto& p : g_wifi.trusted) {
-            if (p.value("ssid", "") != ssid) continue;
+            if (p.value("ssid", "") != ssid)
+              continue;
             trusted = true;
             if (p.contains("psk") && p["psk"].is_string()) {
               psk = p["psk"].get<std::string>();
@@ -1135,10 +1210,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
             g_wifi.link = "wifi";
             SaveWifiProfiles(root);
             resp.ok = true;
-            resp.body = {{"connected", true},
-                         {"ssid", ssid},
-                         {"link", "wifi"},
-                         {"source", "nmcli"}};
+            resp.body = {
+                {"connected", true}, {"ssid", ssid}, {"link", "wifi"}, {"source", "nmcli"}};
           }
         } else if (DemoModeExact()) {
           std::lock_guard lock(g_wifi.mu);
@@ -1146,10 +1219,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           g_wifi.link = "stub-wifi";
           SaveWifiProfiles(root);
           resp.ok = true;
-          resp.body = {{"connected", true},
-                       {"ssid", ssid},
-                       {"link", "stub-wifi"},
-                       {"source", "stub-demo"}};
+          resp.body = {
+              {"connected", true}, {"ssid", ssid}, {"link", "stub-wifi"}, {"source", "stub-demo"}};
         } else {
           resp.ok = false;
           resp.error = "DENIED: nmcli unavailable";
@@ -1158,7 +1229,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       }
     } else if (req.method == "wifi_forget") {
       const bool had_nm = NmcliPresent();
-      if (had_nm) WifiDisconnectNmcliBestEffort();
+      if (had_nm)
+        WifiDisconnectNmcliBestEffort();
       std::lock_guard lock(g_wifi.mu);
       g_wifi.active_ssid.clear();
       g_wifi.link = "offline";
@@ -1192,13 +1264,15 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "data" / "system");
   LoadWifiProfiles(root);
   const auto sock = (root / "run" / "plna-ipc" / "netd.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("netd")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("netd"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -1208,13 +1282,13 @@ int CmdServe(const std::vector<std::string>& args) {
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
   std::cout << "netd: listening on " << sock
-            << (NmcliPresent() ? " (wifi=nmcli)" : " (wifi=no-nmcli)")
-            << std::endl;
+            << (NmcliPresent() ? " (wifi=nmcli)" : " (wifi=no-nmcli)") << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -1228,7 +1302,7 @@ int CmdServe(const std::vector<std::string>& args) {
       if (!plna::ipc::AuthorizeBrokerClient(cfd, req, &resp)) {
         // deny already in resp
       } else {
-          resp = Handle(req, root);
+        resp = Handle(req, root);
       }
     } catch (const std::exception& ex) {
       resp.ok = false;
@@ -1242,7 +1316,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -1250,9 +1324,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "netd serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

@@ -24,16 +24,18 @@ sqlite3* DbStore::OpenPackageDb(const std::string& package) {
     throw std::runtime_error("invalid package id");
   }
   auto it = dbs_.find(package);
-  if (it != dbs_.end()) return it->second;
+  if (it != dbs_.end())
+    return it->second;
 
   const auto path = db_root_ / (package + ".sqlite");
   sqlite3* db = nullptr;
-  if (sqlite3_open_v2(path.string().c_str(), &db,
-                      SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE |
-                          SQLITE_OPEN_FULLMUTEX,
+  if (sqlite3_open_v2(path.string().c_str(),
+                      &db,
+                      SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX,
                       nullptr) != SQLITE_OK) {
     const char* err = db ? sqlite3_errmsg(db) : "open failed";
-    if (db) sqlite3_close(db);
+    if (db)
+      sqlite3_close(db);
     throw std::runtime_error(err);
   }
   sqlite3_exec(db, "PRAGMA foreign_keys=ON;", nullptr, nullptr, nullptr);
@@ -48,11 +50,13 @@ sqlite3* DbStore::OpenPackageDb(const std::string& package) {
 }
 
 void DbStore::BindParams(sqlite3_stmt* stmt, const nlohmann::json& params) {
-  if (!params.is_object()) return;
+  if (!params.is_object())
+    return;
   for (auto it = params.begin(); it != params.end(); ++it) {
     const std::string name = std::string(":") + it.key();
     const int idx = sqlite3_bind_parameter_index(stmt, name.c_str());
-    if (idx == 0) continue;
+    if (idx == 0)
+      continue;
     const auto& v = it.value();
     if (v.is_null()) {
       sqlite3_bind_null(stmt, idx);
@@ -64,8 +68,7 @@ void DbStore::BindParams(sqlite3_stmt* stmt, const nlohmann::json& params) {
       sqlite3_bind_int(stmt, idx, v.get<bool>() ? 1 : 0);
     } else if (v.is_string()) {
       const auto s = v.get<std::string>();
-      sqlite3_bind_text(stmt, idx, s.c_str(), static_cast<int>(s.size()),
-                        SQLITE_TRANSIENT);
+      sqlite3_bind_text(stmt, idx, s.c_str(), static_cast<int>(s.size()), SQLITE_TRANSIENT);
     } else {
       throw std::runtime_error("unsupported param type for " + it.key());
     }
@@ -78,7 +81,8 @@ nlohmann::json DbStore::StepAll(sqlite3_stmt* stmt, bool return_rows) {
   while (true) {
     const int rc = sqlite3_step(stmt);
     if (rc == SQLITE_ROW) {
-      if (!return_rows) continue;
+      if (!return_rows)
+        continue;
       nlohmann::json row = nlohmann::json::object();
       const int cols = sqlite3_column_count(stmt);
       for (int i = 0; i < cols; ++i) {
@@ -91,8 +95,7 @@ nlohmann::json DbStore::StepAll(sqlite3_stmt* stmt, bool return_rows) {
             row[name] = sqlite3_column_double(stmt, i);
             break;
           case SQLITE_TEXT:
-            row[name] = reinterpret_cast<const char*>(
-                sqlite3_column_text(stmt, i));
+            row[name] = reinterpret_cast<const char*>(sqlite3_column_text(stmt, i));
             break;
           case SQLITE_NULL:
             row[name] = nullptr;
@@ -116,7 +119,8 @@ nlohmann::json DbStore::StepAll(sqlite3_stmt* stmt, bool return_rows) {
   return nlohmann::json{{"changes", changes}};
 }
 
-nlohmann::json DbStore::Exec(const std::string& package, const std::string& sql,
+nlohmann::json DbStore::Exec(const std::string& package,
+                             const std::string& sql,
                              const nlohmann::json& params) {
   std::string reason;
   if (!IsSqlAllowed(sql, reason)) {
@@ -130,8 +134,7 @@ nlohmann::json DbStore::Exec(const std::string& package, const std::string& sql,
   std::lock_guard lock(mu_);
   sqlite3* db = OpenPackageDb(package);
   sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) !=
-      SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
     throw std::runtime_error(sqlite3_errmsg(db));
   }
   try {
@@ -145,7 +148,8 @@ nlohmann::json DbStore::Exec(const std::string& package, const std::string& sql,
   }
 }
 
-nlohmann::json DbStore::Query(const std::string& package, const std::string& sql,
+nlohmann::json DbStore::Query(const std::string& package,
+                              const std::string& sql,
                               const nlohmann::json& params) {
   std::string reason;
   if (!IsSqlAllowed(sql, reason)) {
@@ -159,8 +163,7 @@ nlohmann::json DbStore::Query(const std::string& package, const std::string& sql
   std::lock_guard lock(mu_);
   sqlite3* db = OpenPackageDb(package);
   sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) !=
-      SQLITE_OK) {
+  if (sqlite3_prepare_v2(db, trimmed.c_str(), -1, &stmt, nullptr) != SQLITE_OK) {
     throw std::runtime_error(sqlite3_errmsg(db));
   }
   try {
@@ -174,8 +177,7 @@ nlohmann::json DbStore::Query(const std::string& package, const std::string& sql
   }
 }
 
-nlohmann::json DbStore::EnsureSchema(const std::string& package,
-                                     const std::string& ddl) {
+nlohmann::json DbStore::EnsureSchema(const std::string& package, const std::string& ddl) {
   std::string reason;
   if (!IsSqlAllowed(ddl, reason)) {
     throw std::runtime_error(reason);
@@ -196,4 +198,4 @@ nlohmann::json DbStore::EnsureSchema(const std::string& package,
   return nlohmann::json{{"ok", true}};
 }
 
-}
+}  // namespace plna::datad

@@ -43,4 +43,4 @@ std::string SerializeResponse(const Response& r);
 BackendRequest ParseBackendRequest(const std::string& raw);
 std::string SerializeBackendRequest(const BackendRequest& r);
 
-}
+}  // namespace plna::ipc

@@ -21,6 +21,7 @@ bool LandlockSupported();
 // Landlock unsupported when require_landlock=true.
 bool ApplyStoreStagingLandlock(const std::string& staging_dir,
                                const std::string& publisher_trust_dir,
-                               bool require_landlock, std::string& error);
+                               bool require_landlock,
+                               std::string& error);
 
-}
+}  // namespace plna::sandbox

@@ -3,10 +3,11 @@
 #include <iostream>
 #include <string>
 
-#include "session_store.hpp"
 #include "plna/catalog/commands.hpp"
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/capability.hpp"
+
+#include "session_store.hpp"
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -19,14 +20,11 @@ int main() {
   auto r = plna::catalog::ResolveCommandId("datad", "session.pc.start", "");
   assert(r && *r == "plna.cmd.session.pc.start");
 
-  auto need_get =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.get");
+  auto need_get = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.get");
   assert(need_get && *need_get == "plna.permission.SESSION_READ");
-  auto need_start =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.start");
+  auto need_start = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.start");
   assert(need_start && *need_start == "plna.permission.SESSION_WRITE");
-  auto need_stop =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.stop");
+  auto need_stop = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.stop");
   assert(need_stop && *need_stop == "plna.permission.SESSION_WRITE");
 
   {
@@ -44,11 +42,10 @@ int main() {
 
   // Body command must not escalate: resolve from method only.
   {
-    auto from_method =
-        plna::catalog::ResolveCommandId("datad", "session.pc.get", "");
+    auto from_method = plna::catalog::ResolveCommandId("datad", "session.pc.get", "");
     assert(from_method && *from_method == "plna.cmd.session.pc.get");
-    auto hijack = plna::catalog::ResolveCommandId(
-        "datad", "session.pc.get", "plna.cmd.session.pc.start");
+    auto hijack =
+        plna::catalog::ResolveCommandId("datad", "session.pc.get", "plna.cmd.session.pc.start");
     // ResolveCommandId prefers body — datad must ignore body (tested by contract
     // that get method maps to get command when body is empty).
     assert(hijack && *hijack == "plna.cmd.session.pc.start");
@@ -61,8 +58,7 @@ int main() {
   assert(!plna::datad::ValidSeatId("evil/../x"));
   assert(!plna::datad::ValidSeatId(std::string(65, 'a')));
   assert(plna::datad::ClampSessionTtl(0) == plna::datad::kSessionTtlMinSec);
-  assert(plna::datad::ClampSessionTtl(999999) ==
-         plna::datad::kSessionTtlMaxSec);
+  assert(plna::datad::ClampSessionTtl(999999) == plna::datad::kSessionTtlMaxSec);
   assert(plna::datad::ClampSessionTtl(120) == 120);
 
   plna::test::PrivateTmpDir tmpdir("plna-test-session-pc");

@@ -42,19 +42,18 @@ class SessionStore {
  public:
   explicit SessionStore(std::filesystem::path store_dir);
 
-  SessionResult Start(std::string_view scope, std::string_view seat_id,
-                      std::int64_t ttl_sec, std::int64_t now_unix);
-  SessionResult Get(std::string_view scope, std::string_view seat_id,
-                    std::int64_t now_unix);
-  SessionResult Stop(std::string_view scope, std::string_view seat_id,
-                     std::int64_t now_unix);
+  SessionResult Start(std::string_view scope,
+                      std::string_view seat_id,
+                      std::int64_t ttl_sec,
+                      std::int64_t now_unix);
+  SessionResult Get(std::string_view scope, std::string_view seat_id, std::int64_t now_unix);
+  SessionResult Stop(std::string_view scope, std::string_view seat_id, std::int64_t now_unix);
 
  private:
   void LoadLocked();
   void SaveLocked() const;
   void ExpireLocked(std::int64_t now_unix);
-  SessionRecord* FindActiveLocked(std::string_view scope,
-                                  std::string_view seat_id);
+  SessionRecord* FindActiveLocked(std::string_view scope, std::string_view seat_id);
 
   std::filesystem::path store_dir_;
   std::filesystem::path state_path_;

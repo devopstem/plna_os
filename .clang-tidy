@@ -1,0 +1,30 @@
+# PLNA OS — clang-tidy (Google-oriented + Zero Trust hygiene).
+# Security by devopstem. CI treats listed WarningsAsErrors as merge blockers.
+Checks: >
+  -*,
+  google-*,
+  -google-readability-todo,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-narrowing-conversions,
+  clang-analyzer-*,
+  misc-include-cleaner,
+  -misc-include-cleaner,
+  modernize-use-nullptr,
+  modernize-use-override,
+  performance-unnecessary-copy-initialization,
+  readability-braces-around-statements,
+  readability-else-after-return
+
+WarningsAsErrors: >
+  google-*,
+  bugprone-use-after-move,
+  bugprone-dangling-handle,
+  bugprone-undefined-memory-manipulation,
+  clang-analyzer-security*,
+  modernize-use-nullptr,
+  modernize-use-override
+
+HeaderFilterRegex: '.*(libs|system|apps|tools|tests)/.*'
+FormatStyle: file
+InheritParentConfig: false

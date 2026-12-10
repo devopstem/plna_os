@@ -10,6 +10,7 @@
 #include "plna/catalog/enroll.hpp"
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -22,8 +23,10 @@ static std::int64_t Now() {
 
 static int Run(const std::string& cmd) {
   const int rc = std::system(cmd.c_str());
-  if (rc == -1) return 127;
-  if (!WIFEXITED(rc)) return 127;
+  if (rc == -1)
+    return 127;
+  if (!WIFEXITED(rc))
+    return 127;
   return WEXITSTATUS(rc);
 }
 
@@ -36,9 +39,7 @@ static void Require(bool ok, const char* msg) {
 
 int main() {
   const char* bin_env = std::getenv("PLNA_ENROLL_BIN");
-  const fs::path bin =
-      bin_env ? fs::path(bin_env)
-              : fs::path("tools/plna-enroll/plna-enroll");
+  const fs::path bin = bin_env ? fs::path(bin_env) : fs::path("tools/plna-enroll/plna-enroll");
   if (!fs::exists(bin)) {
     std::cerr << "SKIP: plna-enroll not found at " << bin << "\n";
     return 77;
@@ -50,8 +51,7 @@ int main() {
   auto kp = plna::crypto::GenerateEd25519KeyPair();
   const auto priv = tmp / "hub.priv";
   const auto pub = tmp / "hub.pub";
-  Require(plna::crypto::WriteKeyPairPem(kp, priv.string(), pub.string()),
-          "WriteKeyPairPem");
+  Require(plna::crypto::WriteKeyPairPem(kp, priv.string(), pub.string()), "WriteKeyPairPem");
 
   const auto exp = Now() + 86400;
   const auto profile = tmp / "enroll.json";
@@ -66,22 +66,19 @@ int main() {
   Require(fs::file_size(profile) > 0, "mint wrote profile");
   {
     std::ostringstream cmd;
-    cmd << bin.string() << " verify --profile " << profile.string()
-        << " --pub " << pub.string();
+    cmd << bin.string() << " verify --profile " << profile.string() << " --pub " << pub.string();
     Require(Run(cmd.str()) == 0, "verify");
   }
   const fs::path sys = tmp / "sys";
   {
     std::ostringstream cmd;
-    cmd << bin.string() << " apply --root " << sys.string()
-        << " --profile " << profile.string() << " --pub " << pub.string();
+    cmd << bin.string() << " apply --root " << sys.string() << " --profile " << profile.string()
+        << " --pub " << pub.string();
     Require(Run(cmd.str()) == 0, "apply");
   }
   Require(fs::exists(sys / "data" / "system" / "enroll.json"), "enroll.json");
-  Require(fs::exists(sys / "data" / "system" / "enroll.hub.pub"),
-          "enroll.hub.pub");
-  Require(fs::file_size(sys / "data" / "system" / "enroll.hub.pub") == 32,
-          "hub.pub size");
+  Require(fs::exists(sys / "data" / "system" / "enroll.hub.pub"), "enroll.hub.pub");
+  Require(fs::file_size(sys / "data" / "system" / "enroll.hub.pub") == 32, "hub.pub size");
   {
     std::ifstream in(sys / "data" / "system" / "device_role");
     std::string role;
@@ -102,15 +99,13 @@ int main() {
   }
   {
     plna::catalog::EnrollBind bind;
-    Require(plna::catalog::VerifyPersistedEnroll(sys, Now(), &bind).ok,
-            "re-verify after apply");
+    Require(plna::catalog::VerifyPersistedEnroll(sys, Now(), &bind).ok, "re-verify after apply");
     Require(bind.scope == "vip-12", "re-verify scope");
   }
   const auto qr_out = tmp / "enroll.qr.txt";
   {
     std::ostringstream cmd;
-    cmd << bin.string() << " qr --profile " << profile.string() << " -o "
-        << qr_out.string();
+    cmd << bin.string() << " qr --profile " << profile.string() << " -o " << qr_out.string();
     Require(Run(cmd.str()) == 0, "qr");
   }
   Require(fs::file_size(qr_out) > 0, "qr wrote payload");
@@ -131,8 +126,8 @@ int main() {
   }
   {
     std::ostringstream cmd;
-    cmd << bin.string() << " verify --profile " << profile.string()
-        << " --pub " << pub.string() << " >/dev/null 2>&1";
+    cmd << bin.string() << " verify --profile " << profile.string() << " --pub " << pub.string()
+        << " >/dev/null 2>&1";
     Require(Run(cmd.str()) != 0, "tamper must deny");
   }
   std::cout << "test_enroll_cli OK\n";

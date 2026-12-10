@@ -1,13 +1,13 @@
 #pragma once
 
-#include "hub_claim.hpp"
-#include "oobe.hpp"
-
 #include <chrono>
 #include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "hub_claim.hpp"
+#include "oobe.hpp"
 
 namespace plna::shell {
 
@@ -66,7 +66,7 @@ struct HubOobeUi {
   bool recovery_entry = false;     // Login: enter recovery shares path
   // Collect exactly 3 shares, then new PIN + confirm.
   std::vector<std::string> recovery_share_inputs;  // size 3
-  int recovery_share_slot = 0;                    // 0..2 while phase==0
+  int recovery_share_slot = 0;                     // 0..2 while phase==0
   std::string recovery_new_pin;
   std::string recovery_new_confirm;
   int recovery_phase = 0;  // 0=shares 1=new pin 2=confirm
@@ -182,17 +182,18 @@ const char* HubOobeRoleChipLabel(const HubOobeUi& ui, int index);
 bool HubOobeRoleChipClaimable(const HubOobeUi& ui, int index);
 int HubOobeNamePresetCount(const HubOobeUi& ui);
 const char* HubOobeNamePresetLabel(const HubOobeUi& ui, int index);
-std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift,
-                                      bool caps);
+std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift, bool caps);
 
 void HubOobeUiInit(HubOobeUi* ui, const std::string& root);
 void HubOobeUiRefreshScan(HubOobeUi* ui, const std::string& root);
-bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
-                    int width);
-bool HubOobeUiKey(HubOobeUi* ui, const std::string& root, uint32_t linux_code,
-                  bool shift, std::string_view text = {});
+bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y, int width);
+bool HubOobeUiKey(HubOobeUi* ui,
+                  const std::string& root,
+                  uint32_t linux_code,
+                  bool shift,
+                  std::string_view text = {});
 bool HubOobeUiScroll(HubOobeUi* ui, int discrete_steps);
 bool HubOobeUiTick(HubOobeUi* ui);
 bool HubOobeUiAppendChar(HubOobeUi* ui, char ch);
 
-}
+}  // namespace plna::shell

@@ -6,7 +6,6 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
-
 #include <tss2/tss2_esys.h>
 #include <tss2/tss2_rc.h>
 
@@ -36,16 +35,20 @@ fs::path MarkerPath(const std::string& root, const std::string& name) {
 }  // namespace
 
 bool TpmHwAvailable() {
-  if (!fs::exists("/dev/tpmrm0") && !fs::exists("/dev/tpm0")) return false;
+  if (!fs::exists("/dev/tpmrm0") && !fs::exists("/dev/tpm0"))
+    return false;
   ESYS_CONTEXT* ctx = nullptr;
   const TSS2_RC rc = Esys_Initialize(&ctx, nullptr, nullptr);
-  if (rc != TSS2_RC_SUCCESS) return false;
+  if (rc != TSS2_RC_SUCCESS)
+    return false;
   Esys_Finalize(&ctx);
   return true;
 }
 
-bool TpmHwSeal(const std::string& root, const std::string& name,
-               const std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool TpmHwSeal(const std::string& root,
+               const std::string& name,
+               const std::vector<std::uint8_t>& plaintext,
+               std::string& error) {
   if (plaintext.empty() || plaintext.size() > 128) {
     error = "HW seal size";
     return false;
@@ -62,10 +65,10 @@ bool TpmHwSeal(const std::string& root, const std::string& name,
   bool ok = false;
   do {
     // Best-effort undefine old index.
-    if (Esys_TR_FromTPMPublic(ctx, nv_raw, ESYS_TR_NONE, ESYS_TR_NONE,
-                              ESYS_TR_NONE, &nv) == TSS2_RC_SUCCESS) {
-      (void)Esys_NV_UndefineSpace(ctx, ESYS_TR_RH_OWNER, nv, ESYS_TR_PASSWORD,
-                                  ESYS_TR_NONE, ESYS_TR_NONE);
+    if (Esys_TR_FromTPMPublic(ctx, nv_raw, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE, &nv) ==
+        TSS2_RC_SUCCESS) {
+      (void)Esys_NV_UndefineSpace(
+          ctx, ESYS_TR_RH_OWNER, nv, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE);
       Esys_FlushContext(ctx, nv);
       nv = ESYS_TR_NONE;
     }
@@ -73,15 +76,14 @@ bool TpmHwSeal(const std::string& root, const std::string& name,
     TPM2B_NV_PUBLIC pub = {};
     pub.nvPublic.nvIndex = nv_raw;
     pub.nvPublic.nameAlg = TPM2_ALG_SHA256;
-    pub.nvPublic.attributes =
-        TPMA_NV_OWNERWRITE | TPMA_NV_OWNERREAD | TPMA_NV_AUTHWRITE |
-        TPMA_NV_AUTHREAD | TPMA_NV_WRITEDEFINE;
+    pub.nvPublic.attributes = TPMA_NV_OWNERWRITE | TPMA_NV_OWNERREAD | TPMA_NV_AUTHWRITE |
+                              TPMA_NV_AUTHREAD | TPMA_NV_WRITEDEFINE;
     pub.nvPublic.dataSize = static_cast<UINT16>(plaintext.size());
     pub.size = sizeof(pub.nvPublic);
 
     TPM2B_AUTH auth = {};
-    rc = Esys_NV_DefineSpace(ctx, ESYS_TR_RH_OWNER, ESYS_TR_PASSWORD,
-                             ESYS_TR_NONE, ESYS_TR_NONE, &auth, &pub, &nv);
+    rc = Esys_NV_DefineSpace(
+        ctx, ESYS_TR_RH_OWNER, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE, &auth, &pub, &nv);
     if (rc != TSS2_RC_SUCCESS) {
       error = "NV_DefineSpace failed";
       break;
@@ -90,8 +92,7 @@ bool TpmHwSeal(const std::string& root, const std::string& name,
     TPM2B_MAX_NV_BUFFER buf = {};
     buf.size = static_cast<UINT16>(plaintext.size());
     std::memcpy(buf.buffer, plaintext.data(), plaintext.size());
-    rc = Esys_NV_Write(ctx, nv, nv, ESYS_TR_PASSWORD, ESYS_TR_NONE,
-                       ESYS_TR_NONE, &buf, 0);
+    rc = Esys_NV_Write(ctx, nv, nv, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE, &buf, 0);
     if (rc != TSS2_RC_SUCCESS) {
       error = "NV_Write failed";
       break;
@@ -105,18 +106,21 @@ bool TpmHwSeal(const std::string& root, const std::string& name,
     const std::uint32_t n = static_cast<std::uint32_t>(plaintext.size());
     out.write(reinterpret_cast<const char*>(&idx), 4);
     out.write(reinterpret_cast<const char*>(&n), 4);
-    fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write,
-                    fs::perm_options::replace);
+    fs::permissions(
+        path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
     ok = static_cast<bool>(out);
   } while (false);
 
-  if (nv != ESYS_TR_NONE) Esys_FlushContext(ctx, nv);
+  if (nv != ESYS_TR_NONE)
+    Esys_FlushContext(ctx, nv);
   Esys_Finalize(&ctx);
   return ok;
 }
 
-bool TpmHwUnseal(const std::string& root, const std::string& name,
-                 std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool TpmHwUnseal(const std::string& root,
+                 const std::string& name,
+                 std::vector<std::uint8_t>& plaintext,
+                 std::string& error) {
   const auto path = MarkerPath(root, name);
   if (!fs::exists(path)) {
     error = "seal not found";
@@ -147,15 +151,14 @@ bool TpmHwUnseal(const std::string& root, const std::string& name,
   ESYS_TR nv = ESYS_TR_NONE;
   bool ok = false;
   do {
-    rc = Esys_TR_FromTPMPublic(ctx, idx, ESYS_TR_NONE, ESYS_TR_NONE,
-                               ESYS_TR_NONE, &nv);
+    rc = Esys_TR_FromTPMPublic(ctx, idx, ESYS_TR_NONE, ESYS_TR_NONE, ESYS_TR_NONE, &nv);
     if (rc != TSS2_RC_SUCCESS) {
       error = "NV public lookup failed";
       break;
     }
     TPM2B_MAX_NV_BUFFER* out = nullptr;
-    rc = Esys_NV_Read(ctx, nv, nv, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE,
-                      static_cast<UINT16>(n), 0, &out);
+    rc = Esys_NV_Read(
+        ctx, nv, nv, ESYS_TR_PASSWORD, ESYS_TR_NONE, ESYS_TR_NONE, static_cast<UINT16>(n), 0, &out);
     if (rc != TSS2_RC_SUCCESS || !out) {
       error = "NV_Read failed";
       Esys_Free(out);
@@ -165,7 +168,8 @@ bool TpmHwUnseal(const std::string& root, const std::string& name,
     Esys_Free(out);
     ok = true;
   } while (false);
-  if (nv != ESYS_TR_NONE) Esys_FlushContext(ctx, nv);
+  if (nv != ESYS_TR_NONE)
+    Esys_FlushContext(ctx, nv);
   Esys_Finalize(&ctx);
   return ok;
 }
@@ -178,16 +182,22 @@ bool TpmHwUnseal(const std::string& root, const std::string& name,
 
 namespace plna::harden {
 
-bool TpmHwAvailable() { return false; }
+bool TpmHwAvailable() {
+  return false;
+}
 
-bool TpmHwSeal(const std::string&, const std::string&,
-               const std::vector<std::uint8_t>&, std::string& error) {
+bool TpmHwSeal(const std::string&,
+               const std::string&,
+               const std::vector<std::uint8_t>&,
+               std::string& error) {
   error = "tpm2-tss not linked";
   return false;
 }
 
-bool TpmHwUnseal(const std::string&, const std::string&,
-                 std::vector<std::uint8_t>&, std::string& error) {
+bool TpmHwUnseal(const std::string&,
+                 const std::string&,
+                 std::vector<std::uint8_t>&,
+                 std::string& error) {
   error = "tpm2-tss not linked";
   return false;
 }

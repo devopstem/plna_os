@@ -18,11 +18,16 @@ struct ShamirShare {
 
 // Split secret into n shares; any `threshold` reconstruct. n in [2..16],
 // threshold in [2..n]. Uses /dev/urandom for coefficients.
-bool ShamirSplit(std::span<const uint8_t> secret, int threshold, int n,
-                 std::vector<ShamirShare>* out, std::string* error);
+bool ShamirSplit(std::span<const uint8_t> secret,
+                 int threshold,
+                 int n,
+                 std::vector<ShamirShare>* out,
+                 std::string* error);
 
 // Reconstruct secret from >= threshold distinct shares (same y length).
-bool ShamirCombine(std::span<const ShamirShare> shares, int threshold,
-                   std::vector<uint8_t>* secret_out, std::string* error);
+bool ShamirCombine(std::span<const ShamirShare> shares,
+                   int threshold,
+                   std::vector<uint8_t>* secret_out,
+                   std::string* error);
 
 }  // namespace plna::harden

@@ -14,7 +14,6 @@ bool IsOemRestrictedPermission(std::string_view perm);
 bool OemPermAllowedForPackage(std::string_view package, std::string_view perm);
 
 // Returns empty if all perms are allowed for normal mint; otherwise error text.
-std::string CheckMintPermissions(const std::vector<std::string>& perms,
-                                 bool oem_allow);
+std::string CheckMintPermissions(const std::vector<std::string>& perms, bool oem_allow);
 
-}
+}  // namespace plna::harden

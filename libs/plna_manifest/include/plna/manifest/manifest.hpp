@@ -70,4 +70,4 @@ std::optional<std::string> HostAbi();
 bool AbiAllowsInstall(const std::optional<std::string>& package_abi,
                       const std::optional<std::string>& host_abi);
 
-}
+}  // namespace plna::manifest

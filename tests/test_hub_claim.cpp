@@ -6,13 +6,14 @@
 #include <unistd.h>
 #include <vector>
 
+#include <nlohmann/json.hpp>
+
+#include "plna/harden/owner_pin.hpp"
+
 #include "hub_claim.hpp"
 #include "hub_home_wl.hpp"
 #include "oobe.hpp"
-#include "plna/harden/owner_pin.hpp"
 #include "test_tmpdir.hpp"
-
-#include <nlohmann/json.hpp>
 
 namespace fs = std::filesystem;
 
@@ -43,8 +44,7 @@ int main() {
   }
   Require(plna::shell::IsHubPcBoard(root.string()), "site.hub board");
   Require(plna::shell::NeedsHubClaim(root.string()), "hub claim needed");
-  Require(!plna::shell::NeedsTerminalOobe(root.string()),
-          "no terminal OOBE on hub PC");
+  Require(!plna::shell::NeedsTerminalOobe(root.string()), "no terminal OOBE on hub PC");
 
   // Tablet/panel profile must never take hub claim.
   {
@@ -67,26 +67,21 @@ int main() {
   in.domain = "game_club";
   std::string err;
   std::vector<std::string> recovery;
-  Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
-          err.c_str());
+  Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery), err.c_str());
   Require(recovery.size() == 5, "recovery 3-of-5 shares");
   Require(plna::harden::RecoverySecretConfigured(root.string()), "recovery hmac");
   {
     std::string master;
-    Require(plna::harden::CombineRecoveryShares(root.string(),
-                                                {recovery[0], recovery[2],
-                                                 recovery[4]},
-                                                &master)
+    Require(plna::harden::CombineRecoveryShares(
+                root.string(), {recovery[0], recovery[2], recovery[4]}, &master)
                 .ok,
             "shares combine + hmac");
   }
   Require(!plna::shell::NeedsHubClaim(root.string()), "claim clears blank");
   Require(!plna::shell::NeedsOobe(root.string()), "NeedsOobe clear");
   Require(plna::harden::OwnerPinConfigured(root.string()), "owner pin");
-  Require(fs::is_regular_file(root / "data" / "hub" / "keys" / "site-hub.seed"),
-          "seed");
-  Require(fs::is_regular_file(root / "data" / "hub" / "keys" / "site-hub.pub"),
-          "pub");
+  Require(fs::is_regular_file(root / "data" / "hub" / "keys" / "site-hub.seed"), "seed");
+  Require(fs::is_regular_file(root / "data" / "hub" / "keys" / "site-hub.pub"), "pub");
   {
     std::ifstream in_role(root / "data" / "system" / "device_role");
     std::string role;
@@ -110,8 +105,7 @@ int main() {
     nlohmann::json sj;
     in_seed >> sj;
     Require(sj.value("seed_profile", "") == "game_club.server", "domain seed");
-    Require(sj.value("terminal_launcher", "") == "com.plna.club.room",
-            "club room launcher");
+    Require(sj.value("terminal_launcher", "") == "com.plna.club.room", "club room launcher");
   }
   {
     std::ifstream in_k(root / "data" / "system" / "kiosk.json");
@@ -121,24 +115,18 @@ int main() {
     Require(kj.value("seed_profile", "") == "game_club.server", "kiosk seed");
     Require(kj.value("allow_install", false) == true, "hub allow_install");
   }
-  Require(fs::is_regular_file(root / "data" / "hub-store" / "site.token"),
-          "site.token");
-  Require(fs::is_regular_file(root / "data" / "system" / "hub.site.token"),
-          "hub.site.token");
-  Require(fs::is_regular_file(root / "data" / "hub-store" / "index.json"),
-          "catalog index");
-  Require(fs::is_regular_file(root / "data" / "hub-store" / "index.json.sig"),
-          "catalog sig");
+  Require(fs::is_regular_file(root / "data" / "hub-store" / "site.token"), "site.token");
+  Require(fs::is_regular_file(root / "data" / "system" / "hub.site.token"), "hub.site.token");
+  Require(fs::is_regular_file(root / "data" / "hub-store" / "index.json"), "catalog index");
+  Require(fs::is_regular_file(root / "data" / "hub-store" / "index.json.sig"), "catalog sig");
   {
     std::ifstream in_w(root / "data" / "hub-store" / "wishlist.json");
     nlohmann::json wj;
     in_w >> wj;
-    Require(wj.contains("wanted") && wj["wanted"].is_array() &&
-                wj["wanted"].size() >= 2,
+    Require(wj.contains("wanted") && wj["wanted"].is_array() && wj["wanted"].size() >= 2,
             "wishlist has club packages");
   }
-  Require(!fs::exists(root / "data" / "system" / "packages" /
-                      "com.plna.hub.dashboard.json"),
+  Require(!fs::exists(root / "data" / "system" / "packages" / "com.plna.hub.dashboard.json"),
           "claim without seed does not install");
   {
     plna::shell::HubHomeUi home;
@@ -147,7 +135,8 @@ int main() {
     Require(home.lang == "ru", "locale on Home refresh");
     bool pending = false;
     for (const auto& a : home.apps) {
-      if (a == "pending · com.plna.hub.dashboard") pending = true;
+      if (a == "pending · com.plna.hub.dashboard")
+        pending = true;
     }
     Require(pending, "pending dashboard before install");
   }
@@ -155,16 +144,14 @@ int main() {
     // Launchpad friendly label from package title (not raw id only).
     fs::create_directories(root / "data" / "system" / "packages");
     {
-      std::ofstream o(root / "data" / "system" / "packages" /
-                      "com.plna.demo.app.json");
+      std::ofstream o(root / "data" / "system" / "packages" / "com.plna.demo.app.json");
       o << R"({"package":"com.plna.demo.app","title":"Demo App","version":"1"})"
         << "\n";
     }
     plna::shell::HubHomeUi home;
     plna::shell::HubHomeUiRefresh(&home, root.string());
     Require(home.launch_items.size() == 1, "launch item from packages");
-    Require(home.launch_items[0].package == "com.plna.demo.app",
-            "launch package id");
+    Require(home.launch_items[0].package == "com.plna.demo.app", "launch package id");
     Require(home.launch_items[0].label == "Demo App", "friendly launch label");
     Require(!home.launch_items[0].initials.empty(), "launch initials");
     fs::remove_all(root / "data" / "system" / "packages");
@@ -173,8 +160,7 @@ int main() {
     // Re-claim while still board=site.hub must fail closed.
     plna::shell::HubClaimInput again = in;
     again.owner_pin = "Secure99!";
-    Require(!plna::shell::CompleteHubClaim(root.string(), again, &err),
-            "re-claim denied");
+    Require(!plna::shell::CompleteHubClaim(root.string(), again, &err), "re-claim denied");
   }
   {
     // Terminal must still be refused if someone calls claim without board.
@@ -200,17 +186,14 @@ int main() {
     bad.owner_pin = "Secure9!";
     Require(!plna::shell::CompleteHubClaim(root.string(), bad, &err),
             "claim fails when kiosk blocked");
-    Require(plna::shell::NeedsHubClaim(root.string()),
-            "rollback keeps NeedsHubClaim");
+    Require(plna::shell::NeedsHubClaim(root.string()), "rollback keeps NeedsHubClaim");
     Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
             "enroll.json rolled back");
-    Require(!plna::harden::OwnerPinConfigured(root.string()),
-            "owner pin rolled back");
+    Require(!plna::harden::OwnerPinConfigured(root.string()), "owner pin rolled back");
   }
 
   {
-    Require(plna::shell::PersistPreferredWifi(root.string(), "Cafe:Guest", &err),
-            err.c_str());
+    Require(plna::shell::PersistPreferredWifi(root.string(), "Cafe:Guest", &err), err.c_str());
     Require(plna::shell::ClearPreferredWifi(root.string(), &err), err.c_str());
   }
 
@@ -230,8 +213,7 @@ int main() {
     bad.owner_pin = "Secure9!";
     Require(!plna::shell::CompleteHubClaim(root.string(), bad, &err),
             "empty seed dir must fail closed");
-    Require(plna::shell::NeedsHubClaim(root.string()),
-            "empty seed keeps claim");
+    Require(plna::shell::NeedsHubClaim(root.string()), "empty seed keeps claim");
     Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
             "empty seed rolls back enroll");
   }
@@ -253,19 +235,15 @@ int main() {
   }
   {
     fresh_hub();
-    fs::create_directories(root / "plna" / "seed-packages" /
-                           "com.plna.hub.dashboard-0.1.0.plna");
-    std::ofstream o(root / "plna" / "seed-packages" /
-                    "com.plna.hub.dashboard-0.1.0.plna" / "manifest.json");
+    fs::create_directories(root / "plna" / "seed-packages" / "com.plna.hub.dashboard-0.1.0.plna");
+    std::ofstream o(root / "plna" / "seed-packages" / "com.plna.hub.dashboard-0.1.0.plna" /
+                    "manifest.json");
     o << "{}\n";
     plna::shell::HubClaimInput bad = in;
     bad.owner_pin = "Secure9!";
-    Require(!plna::shell::CompleteHubClaim(root.string(), bad, &err),
-            "incomplete .plna denied");
-    Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
-            "bad .plna rolls back");
-    Require(!fs::exists(root / "data" / "system" / "packages" /
-                        "com.plna.hub.dashboard.json"),
+    Require(!plna::shell::CompleteHubClaim(root.string(), bad, &err), "incomplete .plna denied");
+    Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"), "bad .plna rolls back");
+    Require(!fs::exists(root / "data" / "system" / "packages" / "com.plna.hub.dashboard.json"),
             "bad .plna does not install");
   }
   {
@@ -273,10 +251,8 @@ int main() {
     fresh_hub();
     std::vector<std::string> recovery;
     in.owner_pin = "Secure9!";
-    Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
-            err.c_str());
-    Require(fs::is_regular_file(root / "data" / "system" / "enroll.json"),
-            "claimed");
+    Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery), err.c_str());
+    Require(fs::is_regular_file(root / "data" / "system" / "enroll.json"), "claimed");
     Require(!plna::shell::FactoryResetHub(root.string(), "WrongPin9!", &err),
             "bad pin reset denied");
     Require(fs::is_regular_file(root / "data" / "system" / "enroll.json"),
@@ -304,30 +280,21 @@ int main() {
     }
     fs::create_directories(root / "data" / "system" / "store-staging" / "evil.plna");
     {
-      std::ofstream o(root / "data" / "system" / "store-staging" / "evil.plna" /
-                      "manifest.json");
+      std::ofstream o(root / "data" / "system" / "store-staging" / "evil.plna" / "manifest.json");
       o << "{}\n";
     }
-    Require(plna::shell::FactoryResetHub(root.string(), "Secure9!", &err),
-            err.c_str());
-    Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"),
-            "reset cleared enroll");
+    Require(plna::shell::FactoryResetHub(root.string(), "Secure9!", &err), err.c_str());
+    Require(!fs::is_regular_file(root / "data" / "system" / "enroll.json"), "reset cleared enroll");
     Require(!fs::is_regular_file(root / "data" / "system" / "owner_pin.json"),
             "reset cleared owner pin");
-    Require(!fs::exists(root / "data" / "hub" / "enrolls"),
-            "reset wiped enroll mints");
-    Require(!fs::exists(root / "data" / "hub" / "keys"),
-            "reset wiped hub keys");
-    Require(!fs::exists(root / "data" / "hub-store"),
-            "reset wiped hub-store");
+    Require(!fs::exists(root / "data" / "hub" / "enrolls"), "reset wiped enroll mints");
+    Require(!fs::exists(root / "data" / "hub" / "keys"), "reset wiped hub keys");
+    Require(!fs::exists(root / "data" / "hub-store"), "reset wiped hub-store");
     Require(!fs::exists(root / "data" / "system" / "wifi_profiles.json"),
             "reset wiped wifi secrets");
-    Require(!fs::exists(root / "data" / "system" / "sessions"),
-            "reset wiped sessions");
-    Require(!fs::exists(root / "data" / "db" / "apps"),
-            "reset wiped datad apps");
-    Require(!fs::exists(root / "data" / "system" / "store-staging"),
-            "reset wiped store-staging");
+    Require(!fs::exists(root / "data" / "system" / "sessions"), "reset wiped sessions");
+    Require(!fs::exists(root / "data" / "db" / "apps"), "reset wiped datad apps");
+    Require(!fs::exists(root / "data" / "system" / "store-staging"), "reset wiped store-staging");
     Require(plna::shell::NeedsHubClaim(root.string()), "needs claim after reset");
   }
   {
@@ -342,23 +309,21 @@ int main() {
     Require(home.enroll_mints.empty(), "no mints yet");
     fs::create_directories(root / "data" / "hub" / "enrolls");
     {
-      std::ofstream o(root / "data" / "hub" / "enrolls" /
-                      "room-1-club.room.json");
+      std::ofstream o(root / "data" / "hub" / "enrolls" / "room-1-club.room.json");
       o << R"({"device_role":"club.room","scope":"room-1","exp":9999999999})"
         << "\n";
     }
     {
       // Symlink must be ignored (fail closed).
       std::error_code ec;
-      fs::create_symlink(root / "data" / "hub" / "enrolls" /
-                             "room-1-club.room.json",
-                         root / "data" / "hub" / "enrolls" / "evil.json", ec);
+      fs::create_symlink(root / "data" / "hub" / "enrolls" / "room-1-club.room.json",
+                         root / "data" / "hub" / "enrolls" / "evil.json",
+                         ec);
     }
     plna::shell::HubHomeUiRefresh(&home, root.string());
     Require(home.enroll_mints.size() == 1, "one mint, symlink skipped");
     Require(home.enroll_mints[0].file == "room-1-club.room.json", "mint file");
-    Require(home.enroll_mints[0].label.find("room-1") != std::string::npos,
-            "mint label has scope");
+    Require(home.enroll_mints[0].label.find("room-1") != std::string::npos, "mint label has scope");
   }
   std::cout << "test_hub_claim OK\n";
   return 0;

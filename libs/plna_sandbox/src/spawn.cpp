@@ -1,11 +1,10 @@
 #include "plna/sandbox/spawn.hpp"
 
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 #include "plna/sandbox/landlock.hpp"
@@ -39,9 +38,9 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
 
   const fs::path root_abs = fs::weakly_canonical(req.root);
   auto under_prefix = [](const std::string& path, std::string prefix) {
-    if (!prefix.empty() && prefix.back() != '/') prefix.push_back('/');
-    return path == prefix.substr(0, prefix.size() - 1) ||
-           path.rfind(prefix, 0) == 0;
+    if (!prefix.empty() && prefix.back() != '/')
+      prefix.push_back('/');
+    return path == prefix.substr(0, prefix.size() - 1) || path.rfind(prefix, 0) == 0;
   };
   const fs::path broker_ipc = root_abs / "run" / "plna-ipc";
   // ADR-009 platform cells — never grant via package filesystem_rules.
@@ -52,12 +51,13 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
       root_abs / "data" / "hub-store",
   };
   for (const auto& r : req.manifest.filesystem_rules) {
-    if (r.access == "none") continue;
+    if (r.access == "none")
+      continue;
     std::string path = r.path;
-    if (path.empty()) continue;
+    if (path.empty())
+      continue;
     if (path.find("..") != std::string::npos) {
-      std::cerr << "plna-spawn: rejecting filesystem_rules path with ..: "
-                << path << "\n";
+      std::cerr << "plna-spawn: rejecting filesystem_rules path with ..: " << path << "\n";
       continue;
     }
     fs::path candidate;
@@ -68,13 +68,13 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
     }
     std::error_code ec;
     const fs::path canon = fs::weakly_canonical(candidate, ec);
-    if (ec) continue;
+    if (ec)
+      continue;
     const auto root_s = root_abs.string();
     const auto can_s = canon.string();
     // Path-boundary: reject /sysroot-evil when root is /sysroot.
     if (!under_prefix(can_s, root_s)) {
-      std::cerr << "plna-spawn: rejecting path outside sysroot: " << can_s
-                << "\n";
+      std::cerr << "plna-spawn: rejecting path outside sysroot: " << can_s << "\n";
       continue;
     }
     bool denied = false;
@@ -88,11 +88,11 @@ std::vector<PathRule> RulesFromManifest(const SpawnRequest& req) {
     }
     // Also catch run/plna-ipc via broker_ipc (same as banned[0]; keep message).
     if (!denied && under_prefix(can_s, broker_ipc.string())) {
-      std::cerr << "plna-spawn: DENIED filesystem_rules under run/plna-ipc: "
-                << can_s << "\n";
+      std::cerr << "plna-spawn: DENIED filesystem_rules under run/plna-ipc: " << can_s << "\n";
       denied = true;
     }
-    if (denied) continue;
+    if (denied)
+      continue;
     rules.push_back({can_s, r.access});
   }
   return rules;
@@ -124,7 +124,8 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       // If PID ns entered, we are PID 1 — fork the real app.
       if (req.enable_pid_ns) {
         const pid_t app = ::fork();
-        if (app < 0) _exit(124);
+        if (app < 0)
+          _exit(124);
         if (app > 0) {
           int st = 0;
           ::waitpid(app, &st, 0);
@@ -143,7 +144,8 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       if (!ApplyLandlock(rules, err)) {
         std::cerr << "plna-spawn landlock: " << err << "\n";
         // Fail closed when the kernel has Landlock.
-        if (LandlockSupported()) _exit(125);
+        if (LandlockSupported())
+          _exit(125);
         // Field images: Landlock mandatory — no PLNA_DEMO continue.
         if (req.field_image) {
           std::cerr << "plna-spawn: DENIED Landlock unavailable "
@@ -160,9 +162,8 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
       }
     }
     if (req.enable_seccomp) {
-      const auto profile = req.manifest.seccomp_profile.empty()
-                               ? "PLNA_STRICT"
-                               : req.manifest.seccomp_profile;
+      const auto profile =
+          req.manifest.seccomp_profile.empty() ? "PLNA_STRICT" : req.manifest.seccomp_profile;
       if (!ApplySeccompProfile(profile, err)) {
         std::cerr << "plna-spawn seccomp: " << err << "\n";
         _exit(126);
@@ -182,12 +183,14 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
 
     std::vector<char*> argv;
     argv.reserve(args.size() + 1);
-    for (auto& a : args) argv.push_back(a.data());
+    for (auto& a : args)
+      argv.push_back(a.data());
     argv.push_back(nullptr);
 
     for (const auto& e : req.env) {
       const auto eq = e.find('=');
-      if (eq == std::string::npos) continue;
+      if (eq == std::string::npos)
+        continue;
       ::setenv(e.substr(0, eq).c_str(), e.substr(eq + 1).c_str(), 1);
     }
 
@@ -207,7 +210,8 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
   }
 
   out.pid = static_cast<int>(pid);
-  if (!wait) return out;
+  if (!wait)
+    return out;
   int status = 0;
   if (::waitpid(pid, &status, 0) < 0) {
     error = "waitpid failed";
@@ -217,4 +221,4 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
   return out;
 }
 
-}
+}  // namespace plna::sandbox

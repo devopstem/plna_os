@@ -1,22 +1,21 @@
-#include <cairo/cairo.h>
-#include <poll.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <wayland-client.h>
-
 #include <algorithm>
+#include <cairo/cairo.h>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <poll.h>
 #include <string>
-
-#include <cerrno>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wayland-client.h>
 
 #include <nlohmann/json.hpp>
 
 #include "plna/sdk/client.hpp"
+
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -85,24 +84,23 @@ struct App {
 };
 
 void PrintHelp() {
-  std::cout
-      << "club-room — PLNA Game Club room terminal (Security by devopstem)\n"
-      << "\n"
-      << "Usage: club-room [options]\n"
-      << "\n"
-      << "  --root PATH       Sysroot (default: sysroot)\n"
-      << "  --token TOKEN     Capability token (or PLNA_CAP_TOKEN)\n"
-      << "  --scope ID        Room / site scope (required for session calls)\n"
-      << "  --seat ID         Seat id (default: pc-1)\n"
-      << "  --action NAME     get|start|stop (default: get; headless)\n"
-      << "  --ttl-sec N       Optional TTL for --action start\n"
-      << "  --headless        Session call only, no Wayland window\n"
-      << "  --ui-seconds N    Close the window after N seconds\n"
-      << "  --ui-smoke        Close the window after 5 seconds\n"
-      << "  --help            Show this help\n"
-      << "\n"
-      << "Calls datad session.pc.* via plna::sdk::Client (Zero Trust IPC).\n"
-      << "PLNA_HEADLESS=1 is the same as --headless.\n";
+  std::cout << "club-room — PLNA Game Club room terminal (Security by devopstem)\n"
+            << "\n"
+            << "Usage: club-room [options]\n"
+            << "\n"
+            << "  --root PATH       Sysroot (default: sysroot)\n"
+            << "  --token TOKEN     Capability token (or PLNA_CAP_TOKEN)\n"
+            << "  --scope ID        Room / site scope (required for session calls)\n"
+            << "  --seat ID         Seat id (default: pc-1)\n"
+            << "  --action NAME     get|start|stop (default: get; headless)\n"
+            << "  --ttl-sec N       Optional TTL for --action start\n"
+            << "  --headless        Session call only, no Wayland window\n"
+            << "  --ui-seconds N    Close the window after N seconds\n"
+            << "  --ui-smoke        Close the window after 5 seconds\n"
+            << "  --help            Show this help\n"
+            << "\n"
+            << "Calls datad session.pc.* via plna::sdk::Client (Zero Trust IPC).\n"
+            << "PLNA_HEADLESS=1 is the same as --headless.\n";
 }
 
 bool ParseArgs(int argc, char** argv, Options* opt) {
@@ -147,10 +145,12 @@ bool ParseArgs(int argc, char** argv, Options* opt) {
     }
   }
   if (opt->token.empty()) {
-    if (const char* env = std::getenv("PLNA_CAP_TOKEN")) opt->token = env;
+    if (const char* env = std::getenv("PLNA_CAP_TOKEN"))
+      opt->token = env;
   }
   if (opt->scope.empty()) {
-    if (const char* env = std::getenv("PLNA_SCOPE")) opt->scope = env;
+    if (const char* env = std::getenv("PLNA_SCOPE"))
+      opt->scope = env;
   }
   if (opt->action != "get" && opt->action != "start" && opt->action != "stop") {
     std::cerr << "club-room: --action must be get|start|stop\n";
@@ -165,11 +165,14 @@ bool EnvHeadless() {
 }
 
 int UiLifeSeconds(const Options& opt) {
-  if (opt.ui_seconds_set) return opt.ui_seconds;
+  if (opt.ui_seconds_set)
+    return opt.ui_seconds;
   if (const char* env = std::getenv("PLNA_UI_SMOKE_SEC")) {
-    if (env[0] != '\0') return std::max(0, std::atoi(env));
+    if (env[0] != '\0')
+      return std::max(0, std::atoi(env));
   }
-  if (opt.ui_smoke) return 5;
+  if (opt.ui_smoke)
+    return 5;
   return 8;
 }
 
@@ -195,8 +198,7 @@ void ApplySessionBody(const nlohmann::json& body, SessionView* view) {
   }
 }
 
-int RunSessionAction(plna::sdk::Client& client, const Options& opt,
-                     SessionView* view) {
+int RunSessionAction(plna::sdk::Client& client, const Options& opt, SessionView* view) {
   view->scope = opt.scope;
   view->seat_id = opt.seat;
 
@@ -207,7 +209,8 @@ int RunSessionAction(plna::sdk::Client& client, const Options& opt,
   if (opt.action == "start") {
     method = "session.pc.start";
     need_perm = kPermWrite;
-    if (opt.ttl_sec > 0) body["ttl_sec"] = opt.ttl_sec;
+    if (opt.ttl_sec > 0)
+      body["ttl_sec"] = opt.ttl_sec;
   } else if (opt.action == "stop") {
     method = "session.pc.stop";
     need_perm = kPermWrite;
@@ -230,8 +233,10 @@ int RunSessionAction(plna::sdk::Client& client, const Options& opt,
   }
 
   ApplySessionBody(res.body, view);
-  if (view->scope.empty()) view->scope = opt.scope;
-  if (view->seat_id.empty()) view->seat_id = opt.seat;
+  if (view->scope.empty())
+    view->scope = opt.scope;
+  if (view->seat_id.empty())
+    view->seat_id = opt.seat;
 
   nlohmann::json out = {
       {"ok", true},
@@ -248,8 +253,10 @@ int RunSessionAction(plna::sdk::Client& client, const Options& opt,
 }
 
 bool EnsureBuffer(App& a) {
-  if (a.width < 64 || a.height < 64) return false;
-  if (a.buffer && a.pixels && a.buf_w == a.width && a.buf_h == a.height) return true;
+  if (a.width < 64 || a.height < 64)
+    return false;
+  if (a.buffer && a.pixels && a.buf_w == a.width && a.buf_h == a.height)
+    return true;
 
   if (a.buffer) {
     wl_buffer_destroy(a.buffer);
@@ -282,8 +289,7 @@ bool EnsureBuffer(App& a) {
 
   wl_shm_pool* pool = wl_shm_create_pool(a.shm, fd, static_cast<int32_t>(size));
   ::close(fd);
-  a.buffer = wl_shm_pool_create_buffer(pool, 0, a.width, a.height, stride,
-                                       WL_SHM_FORMAT_XRGB8888);
+  a.buffer = wl_shm_pool_create_buffer(pool, 0, a.width, a.height, stride, WL_SHM_FORMAT_XRGB8888);
   wl_shm_pool_destroy(pool);
   a.pixels = data;
   a.pixels_size = size;
@@ -293,12 +299,12 @@ bool EnsureBuffer(App& a) {
 }
 
 void Paint(App& a) {
-  if (!a.view || !EnsureBuffer(a)) return;
+  if (!a.view || !EnsureBuffer(a))
+    return;
   const SessionView& view = *a.view;
 
   cairo_surface_t* cs = cairo_image_surface_create_for_data(
-      static_cast<unsigned char*>(a.pixels), CAIRO_FORMAT_ARGB32, a.width, a.height,
-      a.width * 4);
+      static_cast<unsigned char*>(a.pixels), CAIRO_FORMAT_ARGB32, a.width, a.height, a.width * 4);
   cairo_t* cr = cairo_create(cs);
 
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -350,7 +356,8 @@ void Paint(App& a) {
 
   auto* px = static_cast<std::uint32_t*>(a.pixels);
   const int count = a.width * a.height;
-  for (int i = 0; i < count; ++i) px[i] |= 0xff000000u;
+  for (int i = 0; i < count; ++i)
+    px[i] |= 0xff000000u;
 
   wl_surface_attach(a.surface, a.buffer, 0, 0);
   wl_surface_damage(a.surface, 0, 0, a.width, a.height);
@@ -361,24 +368,24 @@ void Paint(App& a) {
   }
 }
 
-void RegistryGlobal(void* data, wl_registry* reg, uint32_t name, const char* iface,
-                    uint32_t ver) {
+void RegistryGlobal(void* data, wl_registry* reg, uint32_t name, const char* iface, uint32_t ver) {
   auto* a = static_cast<App*>(data);
   (void)ver;
   if (std::strcmp(iface, "wl_compositor") == 0) {
-    a->compositor = static_cast<wl_compositor*>(
-        wl_registry_bind(reg, name, &wl_compositor_interface, 4));
+    a->compositor =
+        static_cast<wl_compositor*>(wl_registry_bind(reg, name, &wl_compositor_interface, 4));
   } else if (std::strcmp(iface, "wl_shm") == 0) {
     a->shm = static_cast<wl_shm*>(wl_registry_bind(reg, name, &wl_shm_interface, 1));
   } else if (std::strcmp(iface, "xdg_wm_base") == 0) {
-    a->wm = static_cast<xdg_wm_base*>(
-        wl_registry_bind(reg, name, &xdg_wm_base_interface, 1));
+    a->wm = static_cast<xdg_wm_base*>(wl_registry_bind(reg, name, &xdg_wm_base_interface, 1));
   }
 }
 void RegistryRemove(void*, wl_registry*, uint32_t) {}
 const wl_registry_listener kReg = {RegistryGlobal, RegistryRemove};
 
-void WmPing(void*, xdg_wm_base* wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
+void WmPing(void*, xdg_wm_base* wm, uint32_t serial) {
+  xdg_wm_base_pong(wm, serial);
+}
 const xdg_wm_base_listener kWm = {WmPing};
 
 void XdgConfigure(void* data, xdg_surface* xdg, uint32_t serial) {
@@ -391,16 +398,21 @@ const xdg_surface_listener kXdg = {XdgConfigure};
 
 void TopConfigure(void* data, xdg_toplevel*, int32_t w, int32_t h, wl_array*) {
   auto* a = static_cast<App*>(data);
-  if (w > 0 && w <= 4096) a->width = w;
-  if (h > 0 && h <= 4096) a->height = h;
+  if (w > 0 && w <= 4096)
+    a->width = w;
+  if (h > 0 && h <= 4096)
+    a->height = h;
 }
-void TopClose(void* data, xdg_toplevel*) { static_cast<App*>(data)->running = false; }
+void TopClose(void* data, xdg_toplevel*) {
+  static_cast<App*>(data)->running = false;
+}
 void TopBounds(void*, xdg_toplevel*, int32_t, int32_t) {}
 void TopCaps(void*, xdg_toplevel*, wl_array*) {}
 const xdg_toplevel_listener kTop = {TopConfigure, TopClose, TopBounds, TopCaps};
 
 void MaybeCreateWindow(App& a) {
-  if (a.surface || !a.compositor || !a.shm || !a.wm) return;
+  if (a.surface || !a.compositor || !a.shm || !a.wm)
+    return;
   xdg_wm_base_add_listener(a.wm, &kWm, &a);
   a.surface = wl_compositor_create_surface(a.compositor);
   a.xdg = xdg_wm_base_get_xdg_surface(a.wm, a.surface);
@@ -413,9 +425,11 @@ void MaybeCreateWindow(App& a) {
 }
 
 void DestroyApp(App& a) {
-  if (a.buffer) wl_buffer_destroy(a.buffer);
+  if (a.buffer)
+    wl_buffer_destroy(a.buffer);
   a.buffer = nullptr;
-  if (a.pixels && a.pixels_size) ::munmap(a.pixels, a.pixels_size);
+  if (a.pixels && a.pixels_size)
+    ::munmap(a.pixels, a.pixels_size);
   a.pixels = nullptr;
   a.pixels_size = 0;
   if (a.display) {
@@ -431,25 +445,24 @@ int RunUi(const SessionView& view, int seconds) {
   app.display = wl_display_connect(nullptr);
   if (!app.display) {
     const char* name = std::getenv("WAYLAND_DISPLAY");
-    std::cerr << "club-room: cannot connect Wayland ("
-              << (name ? name : "unset") << ")\n";
+    std::cerr << "club-room: cannot connect Wayland (" << (name ? name : "unset") << ")\n";
     return 1;
   }
 
   const char* name = std::getenv("WAYLAND_DISPLAY");
-  std::cout << "club-room: wayland " << (name ? name : "") << " window " << app.width
-            << "x" << app.height << " for " << seconds << "s\n";
+  std::cout << "club-room: wayland " << (name ? name : "") << " window " << app.width << "x"
+            << app.height << " for " << seconds << "s\n";
 
   app.registry = wl_display_get_registry(app.display);
   wl_registry_add_listener(app.registry, &kReg, &app);
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
   bool failed = false;
 
   while (app.running && !failed) {
     const auto now = std::chrono::steady_clock::now();
-    if (now >= deadline) break;
+    if (now >= deadline)
+      break;
     const auto remain_ms =
         std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count();
     const int timeout_ms =
@@ -461,7 +474,8 @@ int RunUi(const SessionView& view, int seconds) {
         break;
       }
     }
-    if (failed) break;
+    if (failed)
+      break;
 
     MaybeCreateWindow(app);
     if (wl_display_flush(app.display) == -1 && errno != EAGAIN) {
@@ -501,7 +515,8 @@ int RunUi(const SessionView& view, int seconds) {
 // com.plna.club.room — Game Club room terminal (session.pc.* via datad).
 int main(int argc, char** argv) {
   Options opt;
-  if (!ParseArgs(argc, argv, &opt)) return 2;
+  if (!ParseArgs(argc, argv, &opt))
+    return 2;
   if (opt.help) {
     PrintHelp();
     return 0;

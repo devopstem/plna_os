@@ -7,13 +7,14 @@
 
 #include "plna/harden/owner_pin.hpp"
 #include "plna/harden/shamir.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
 int main() {
   // Round-trip split/combine.
-  const std::vector<uint8_t> secret = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+  const std::vector<uint8_t> secret = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10,
                                        11, 12, 13, 14, 15, 16, 17, 18, 19, 20};
   std::vector<plna::harden::ShamirShare> parts;
   std::string err;
@@ -24,8 +25,7 @@ int main() {
   for (size_t a = 0; a < 5; ++a) {
     for (size_t b = a + 1; b < 5; ++b) {
       for (size_t c = b + 1; c < 5; ++c) {
-        std::vector<plna::harden::ShamirShare> take = {parts[a], parts[b],
-                                                       parts[c]};
+        std::vector<plna::harden::ShamirShare> take = {parts[a], parts[b], parts[c]};
         std::vector<uint8_t> out;
         assert(plna::harden::ShamirCombine(take, 3, &out, &err));
         assert(out == secret);
@@ -58,7 +58,8 @@ int main() {
   // Wrong third share fails closed; recovery stays.
   {
     std::string junk = shares[2];
-    if (!junk.empty()) junk.back() = (junk.back() == 'A') ? 'B' : 'A';
+    if (!junk.empty())
+      junk.back() = (junk.back() == 'A') ? 'B' : 'A';
     assert(!plna::harden::RecoverOwnerPinFromShares(
                 root.string(), {shares[0], shares[1], junk}, "NeonClub8!")
                 .ok);
@@ -70,8 +71,7 @@ int main() {
   {
     uint8_t idx = 0;
     std::string body;
-    const auto disp =
-        plna::harden::FormatRecoveryShareDisplay(1, shares[0].substr(1));
+    const auto disp = plna::harden::FormatRecoveryShareDisplay(1, shares[0].substr(1));
     assert(plna::harden::ParseRecoveryShare(disp, &idx, &body).ok);
     assert(idx == 1);
   }

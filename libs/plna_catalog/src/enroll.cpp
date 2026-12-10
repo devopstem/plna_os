@@ -32,25 +32,32 @@ const std::regex kShaRe("^[a-f0-9]{64}$");
 const std::regex kCapRe("^[a-z][a-z0-9_.-]*$");
 
 bool IsPersistKey(std::string_view k) {
-  return k == "lang" || k == "theme" || k == "site_id" || k == "scope" ||
-         k == "device_role" || k == "room_name" || k == "domain";
+  return k == "lang" || k == "theme" || k == "site_id" || k == "scope" || k == "device_role" ||
+         k == "room_name" || k == "domain";
 }
 
 bool DomainKnown(std::string_view d) {
-  constexpr const char* kDomains[] = {
-      "game_club",     "retail",      "retail_sco", "smart_home",
-      "hospitality",   "education",   "logistics",  "enterprise_kiosk"};
+  constexpr const char* kDomains[] = {"game_club",
+                                      "retail",
+                                      "retail_sco",
+                                      "smart_home",
+                                      "hospitality",
+                                      "education",
+                                      "logistics",
+                                      "enterprise_kiosk"};
   for (const char* x : kDomains) {
-    if (d == x) return true;
+    if (d == x)
+      return true;
   }
   return false;
 }
 
-}
+}  // namespace
 
 bool DeviceRoleKnown(std::string_view role_id) {
   for (const char* r : kRoles) {
-    if (role_id == r) return true;
+    if (role_id == r)
+      return true;
   }
   return false;
 }
@@ -92,7 +99,8 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
   // Hub-minted terminal roles require one-time nonce (site.hub claim exempt).
   {
     const auto nv = RequireHubMintNonce(profile);
-    if (!nv.ok) return nv;
+    if (!nv.ok)
+      return nv;
   }
   if (!profile.contains("apps") || !profile["apps"].is_array()) {
     v.error = "apps array required";
@@ -104,8 +112,7 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
       return v;
     }
     for (const char* f : {"id", "version", "url", "sha256", "publisher"}) {
-      if (!app.contains(f) || !app[f].is_string() ||
-          app[f].get<std::string>().empty()) {
+      if (!app.contains(f) || !app[f].is_string() || app[f].get<std::string>().empty()) {
         v.error = std::string("app.") + f + " required";
         return v;
       }
@@ -128,8 +135,7 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
     }
   }
   if (profile.contains("domain")) {
-    if (!profile["domain"].is_string() ||
-        !DomainKnown(profile["domain"].get<std::string>())) {
+    if (!profile["domain"].is_string() || !DomainKnown(profile["domain"].get<std::string>())) {
       v.error = "unknown or invalid domain";
       return v;
     }
@@ -152,8 +158,7 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
       return v;
     }
     for (const auto& c : profile["caps"]) {
-      if (!c.is_string() ||
-          !std::regex_match(c.get<std::string>(), kCapRe)) {
+      if (!c.is_string() || !std::regex_match(c.get<std::string>(), kCapRe)) {
         v.error = "invalid cap";
         return v;
       }
@@ -163,10 +168,10 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
   return v;
 }
 
-EnrollValidation VerifyEnrollExpiry(const nlohmann::json& profile,
-                                    std::int64_t now_unix) {
+EnrollValidation VerifyEnrollExpiry(const nlohmann::json& profile, std::int64_t now_unix) {
   EnrollValidation v = ValidateEnrollProfile(profile);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
   const auto exp = profile["exp"].get<std::int64_t>();
   if (exp <= now_unix) {
     v.ok = false;
@@ -189,8 +194,9 @@ nlohmann::json MakeEnrollDraft(std::string_view device_role,
       {"room_name", std::string(room_name)},
       {"persist", {"lang", "theme", "site_id", "scope", "device_role"}},
       {"apps", nlohmann::json::array()},
-      {"caps", nlohmann::json::array({"iot.room." + std::string(scope),
-                                      "session.room." + std::string(scope)})},
+      {"caps",
+       nlohmann::json::array(
+           {"iot.room." + std::string(scope), "session.room." + std::string(scope)})},
       {"exp", exp_unix},
       {"sig", "UNSIGNED"},
   };
@@ -202,34 +208,36 @@ std::string EnrollCanonicalPayload(const nlohmann::json& profile) {
     if (in.is_object()) {
       std::map<std::string, nlohmann::json> ordered;
       for (auto it = in.begin(); it != in.end(); ++it) {
-        if (it.key() == "sig") continue;
+        if (it.key() == "sig")
+          continue;
         ordered.emplace(it.key(), sort_keys(it.value()));
       }
       nlohmann::json out = nlohmann::json::object();
-      for (auto& [k, v] : ordered) out[k] = std::move(v);
+      for (auto& [k, v] : ordered)
+        out[k] = std::move(v);
       return out;
     }
     if (in.is_array()) {
       nlohmann::json out = nlohmann::json::array();
-      for (const auto& e : in) out.push_back(sort_keys(e));
+      for (const auto& e : in)
+        out.push_back(sort_keys(e));
       return out;
     }
     return in;
   };
-  return sort_keys(profile).dump(-1, ' ', false,
-                                 nlohmann::json::error_handler_t::strict);
+  return sort_keys(profile).dump(-1, ' ', false, nlohmann::json::error_handler_t::strict);
 }
 
-bool SignEnrollProfile(nlohmann::json& profile,
-                       std::span<const uint8_t> private_seed32) {
-  if (private_seed32.size() != 32) return false;
+bool SignEnrollProfile(nlohmann::json& profile, std::span<const uint8_t> private_seed32) {
+  if (private_seed32.size() != 32)
+    return false;
   const auto payload = EnrollCanonicalPayload(profile);
   try {
     const auto sig = plna::crypto::SignEd25519(
-        std::span<const uint8_t>(
-            reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
         private_seed32);
-    if (sig.size() != 64) return false;
+    if (sig.size() != 64)
+      return false;
     profile["sig"] = plna::crypto::Base64Encode(sig);
     return true;
   } catch (...) {
@@ -241,7 +249,8 @@ EnrollValidation VerifyEnrollSigned(const nlohmann::json& profile,
                                     std::span<const uint8_t> public_key32,
                                     std::int64_t now_unix) {
   EnrollValidation v = VerifyEnrollExpiry(profile, now_unix);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
   if (public_key32.size() != 32) {
     v.ok = false;
     v.error = "hub public key required";
@@ -268,9 +277,9 @@ EnrollValidation VerifyEnrollSigned(const nlohmann::json& profile,
   }
   const auto payload = EnrollCanonicalPayload(profile);
   const bool good = plna::crypto::VerifyEd25519(
-      std::span<const uint8_t>(
-          reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
-      sig, public_key32);
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+      sig,
+      public_key32);
   if (!good) {
     v.ok = false;
     v.error = "enroll signature invalid";
@@ -279,4 +288,4 @@ EnrollValidation VerifyEnrollSigned(const nlohmann::json& profile,
   return v;
 }
 
-}
+}  // namespace plna::catalog

@@ -27,8 +27,7 @@ EnrollValidation LoadEnrollBind(const fs::path& sysroot, EnrollBind* out) {
   }
   try {
     const auto j = nlohmann::json::parse(in);
-    if (!j.contains("scope") || !j["scope"].is_string() ||
-        j["scope"].get<std::string>().empty()) {
+    if (!j.contains("scope") || !j["scope"].is_string() || j["scope"].get<std::string>().empty()) {
       v.error = "enroll.json missing scope";
       return v;
     }
@@ -44,7 +43,8 @@ EnrollValidation LoadEnrollBind(const fs::path& sysroot, EnrollBind* out) {
     out->raw = j;
     if (j.contains("caps") && j["caps"].is_array()) {
       for (const auto& c : j["caps"]) {
-        if (c.is_string()) out->caps.push_back(c.get<std::string>());
+        if (c.is_string())
+          out->caps.push_back(c.get<std::string>());
       }
     }
   } catch (const std::exception& ex) {
@@ -65,8 +65,7 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
     return v;
   }
   if (!bind.present) {
-    *effective_scope =
-        requested_scope.empty() ? "default" : std::string(requested_scope);
+    *effective_scope = requested_scope.empty() ? "default" : std::string(requested_scope);
     v.ok = true;
     return v;
   }
@@ -83,8 +82,7 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
   return v;
 }
 
-EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
-                                    std::string_view scope) {
+EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind, std::string_view scope) {
   // Same bar as session: no enroll / empty caps → DENIED (door/relay must not
   // fail-open on blank or legacy mint without iot.* caps).
   EnrollValidation v;
@@ -108,8 +106,7 @@ EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
   return v;
 }
 
-EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind,
-                                         std::string_view scope) {
+EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind, std::string_view scope) {
   // Stricter than IoT: session control always needs an explicit cap when
   // enrolled. Callers that allow unenrolled lab use must gate that themselves
   // (e.g. datad + PLNA_DEMO=1) — this helper never fail-opens.
@@ -138,7 +135,8 @@ EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
                                        std::int64_t now_unix,
                                        EnrollBind* out) {
   EnrollValidation v = LoadEnrollBind(sysroot, out);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
   if (!out->present) {
     v.ok = true;
     return v;
@@ -151,8 +149,7 @@ EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
     return v;
   }
   std::vector<uint8_t> pub;
-  if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), pub) ||
-      pub.size() != 32) {
+  if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), pub) || pub.size() != 32) {
     v.ok = false;
     v.error = "enroll.hub.pub invalid";
     return v;
@@ -170,8 +167,7 @@ EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
 }
 
 std::string EnrollQrPayload(const nlohmann::json& signed_profile) {
-  return signed_profile.dump(-1, ' ', false,
-                             nlohmann::json::error_handler_t::strict);
+  return signed_profile.dump(-1, ' ', false, nlohmann::json::error_handler_t::strict);
 }
 
 }  // namespace plna::catalog

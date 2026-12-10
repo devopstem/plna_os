@@ -1,0 +1,101 @@
+# PLNA OS — Semgrep Zero Trust rules (fail closed).
+# Security by devopstem. Apps never own raw HW/net; no demo defaults in product paths.
+rules:
+  - id: plna-apps-no-raw-socket
+    message: Apps/examples must not call socket()/connect()/bind() — use mediated brokers via ipcd.
+    languages: [c, cpp]
+    severity: ERROR
+    paths:
+      include:
+        - apps/**
+        - examples/**
+    pattern-either:
+      - pattern: socket(...)
+      - pattern: connect(...)
+      - pattern: bind(...)
+      - pattern: AF_INET
+      - pattern: AF_INET6
+
+  - id: plna-apps-no-raw-device
+    message: Apps/examples must not open raw device nodes (/dev/video*, GPIO sysfs).
+    languages: [c, cpp]
+    severity: ERROR
+    paths:
+      include:
+        - apps/**
+        - examples/**
+    pattern-either:
+      - pattern-regex: /dev/video
+      - pattern-regex: /sys/class/gpio
+
+  - id: plna-no-weak-mac
+    message: Weak MAC/hash forbidden — use HMAC-SHA-512 (or stronger) with constant-time compare.
+    languages: [c, cpp]
+    severity: ERROR
+    paths:
+      include:
+        - libs/**
+        - system/**
+        - apps/**
+        - tools/**
+      exclude:
+        - "**/third_party/**"
+        - "**/nlohmann/**"
+        - "**/qrcodegen/**"
+    pattern-either:
+      - pattern: EVP_md5(...)
+      - pattern: EVP_sha1(...)
+      - pattern-regex: \bHMAC_SHA1\b
+      - pattern-regex: \bEVP_md5\b
+
+  - id: plna-no-strcmp-in-ipc-tcb
+    message: Do not strcmp/strncmp in IPC/TCB paths — use constant-time compare for tokens/secrets.
+    languages: [c, cpp]
+    severity: ERROR
+    paths:
+      include:
+        - libs/plna_ipc/**
+        - system/ipcd/**
+        - system/securityd/**
+    pattern-either:
+      - pattern: strcmp(...)
+      - pattern: strncmp(...)
+
+  - id: plna-no-hardcoded-spawn-override
+    message: PLNA_ALLOW_SPAWN_OVERRIDE=1 must not be hard-coded outside controlled demos.
+    languages: [c, cpp, bash]
+    severity: ERROR
+    paths:
+      exclude:
+        - scripts/ci_static_gates.sh
+        - scripts/bootstrap_demo.sh
+        - docs/**
+        - ci/**
+    pattern-either:
+      - pattern: setenv("PLNA_ALLOW_SPAWN_OVERRIDE", "1", ...)
+      - pattern-regex: PLNA_ALLOW_SPAWN_OVERRIDE\s*=\s*1
+
+  - id: plna-no-hardcoded-broker-direct
+    message: PLNA_ALLOW_BROKER_DIRECT=1 must not be hard-coded in product paths.
+    languages: [c, cpp, bash]
+    severity: ERROR
+    paths:
+      exclude:
+        - scripts/ci_static_gates.sh
+        - scripts/bootstrap_demo.sh
+        - tests/**
+        - docs/**
+        - ci/**
+    pattern-either:
+      - pattern: setenv("PLNA_ALLOW_BROKER_DIRECT", "1", ...)
+      - pattern-regex: PLNA_ALLOW_BROKER_DIRECT\s*=\s*1
+
+  - id: plna-no-todo-allow-perm
+    message: Security theatre forbidden — no TODO allow / stub that returns allow for permissions.
+    languages: [c, cpp]
+    severity: ERROR
+    paths:
+      include:
+        - libs/**
+        - system/**
+    pattern-regex: TODO:\s*check perm

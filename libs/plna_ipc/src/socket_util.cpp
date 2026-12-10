@@ -3,18 +3,17 @@
 #endif
 #include "plna/ipc/socket_util.hpp"
 
-#include <limits.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <unistd.h>
-
 #include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <limits.h>
 #include <string>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include <vector>
 
 #include "plna/ipc/capability.hpp"
@@ -26,32 +25,39 @@ namespace {
 namespace fs = std::filesystem;
 
 std::string ReadExe(pid_t pid) {
-  if (pid <= 0) return {};
+  if (pid <= 0)
+    return {};
   char buf[PATH_MAX];
   const std::string link = "/proc/" + std::to_string(pid) + "/exe";
   const ssize_t n = ::readlink(link.c_str(), buf, sizeof(buf) - 1);
-  if (n <= 0) return {};
+  if (n <= 0)
+    return {};
   buf[n] = '\0';
   std::string exe(buf, static_cast<size_t>(n));
-  if (exe.find(" (deleted)") != std::string::npos) return {};
-  if (exe.empty() || exe[0] != '/') return {};
+  if (exe.find(" (deleted)") != std::string::npos)
+    return {};
+  if (exe.empty() || exe[0] != '/')
+    return {};
   return exe;
 }
 
 // Exact match against allowlisted absolute paths (canonical). Basename alone
 // is not enough — a same-UID copy named "ipcd" must not pass.
-bool ExeIsAllowlisted(const std::string& exe, const char* want_base,
-                      const char* env_override) {
-  if (exe.empty() || !want_base) return false;
+bool ExeIsAllowlisted(const std::string& exe, const char* want_base, const char* env_override) {
+  if (exe.empty() || !want_base)
+    return false;
   std::error_code ec;
   const fs::path canon = fs::weakly_canonical(exe, ec);
-  if (ec) return false;
-  if (canon.filename() != want_base) return false;
+  if (ec)
+    return false;
+  if (canon.filename() != want_base)
+    return false;
 
   std::vector<fs::path> allowed;
   if (env_override) {
     if (const char* e = std::getenv(env_override)) {
-      if (*e) allowed.emplace_back(e);
+      if (*e)
+        allowed.emplace_back(e);
     }
   }
   if (const char* root = std::getenv("PLNA_ROOT")) {
@@ -70,27 +76,35 @@ bool ExeIsAllowlisted(const std::string& exe, const char* want_base,
   }
 
   for (const auto& cand : allowed) {
-    if (cand.empty() || cand.string()[0] != '/') continue;
-    if (cand.string().find("..") != std::string::npos) continue;
+    if (cand.empty() || cand.string()[0] != '/')
+      continue;
+    if (cand.string().find("..") != std::string::npos)
+      continue;
     const fs::path ac = fs::weakly_canonical(cand, ec);
-    if (ec) continue;
-    if (ac == canon) return true;
+    if (ec)
+      continue;
+    if (ac == canon)
+      return true;
   }
   return false;
 }
 
 bool PeerTrusted(pid_t pid, uid_t peer_uid) {
   // Brokers are same-UID host scaffold; cross-UID is always deny.
-  if (peer_uid != ::getuid()) return false;
+  if (peer_uid != ::getuid())
+    return false;
   const std::string exe = ReadExe(pid);
-  if (exe.empty()) return false;
-  if (ExeIsAllowlisted(exe, "ipcd", "PLNA_IPCD_BIN")) return true;
+  if (exe.empty())
+    return false;
+  if (ExeIsAllowlisted(exe, "ipcd", "PLNA_IPCD_BIN"))
+    return true;
   // System shell OOBE dials netd/camerad directly (gateway MAC still required).
-  if (ExeIsAllowlisted(exe, "plna-shell", "PLNA_SHELL_BIN")) return true;
+  if (ExeIsAllowlisted(exe, "plna-shell", "PLNA_SHELL_BIN"))
+    return true;
   return false;
 }
 
-}
+}  // namespace
 
 int ListenUnix(std::string_view path) {
   fs::path p{std::string(path)};
@@ -99,7 +113,8 @@ int ListenUnix(std::string_view path) {
   fs::remove(p, ec);
 
   const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return -1;
+  if (fd < 0)
+    return -1;
 
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
@@ -126,7 +141,8 @@ int ListenUnix(std::string_view path) {
 
 int ConnectUnix(std::string_view path) {
   const int fd = ::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return -1;
+  if (fd < 0)
+    return -1;
 
   sockaddr_un addr{};
   addr.sun_family = AF_UNIX;
@@ -145,14 +161,17 @@ int ConnectUnix(std::string_view path) {
 }
 
 void CloseFd(int fd) {
-  if (fd >= 0) ::close(fd);
+  if (fd >= 0)
+    ::close(fd);
 }
 
 bool AcceptBrokerPeer(int client_fd) {
-  if (client_fd < 0) return false;
+  if (client_fd < 0)
+    return false;
   // Demo/CI only — never default-on in production paths.
   if (const char* e = std::getenv("PLNA_ALLOW_BROKER_DIRECT")) {
-    if (e[0] == '1' && e[1] == '\0') return true;
+    if (e[0] == '1' && e[1] == '\0')
+      return true;
   }
   ucred cred{};
   socklen_t len = sizeof(cred);
@@ -162,17 +181,16 @@ bool AcceptBrokerPeer(int client_fd) {
   return PeerTrusted(cred.pid, cred.uid);
 }
 
-bool AuthorizeBrokerClient(int client_fd, const BackendRequest& req,
-                           Response* resp) {
-  if (!resp) return false;
+bool AuthorizeBrokerClient(int client_fd, const BackendRequest& req, Response* resp) {
+  if (!resp)
+    return false;
   if (!AcceptBrokerPeer(client_fd)) {
     resp->ok = false;
     resp->error = "DENIED: peer not ipcd";
     return false;
   }
   const std::string secret = DefaultIpcSecret();
-  if (!VerifyBackendGateway(req.id, req.package, req.method, req.gateway,
-                            secret)) {
+  if (!VerifyBackendGateway(req.id, req.package, req.method, req.gateway, secret)) {
     resp->ok = false;
     resp->id = req.id;
     resp->error = "DENIED: backend gateway (call via ipcd)";
@@ -185,20 +203,24 @@ int RefuseScaffoldIpcSecret(const char* broker_name) {
   const char* name = (broker_name && *broker_name) ? broker_name : "broker";
   const std::string secret = DefaultIpcSecret();
   if (!ScaffoldIpcSecretAllowed(secret)) {
-    std::cerr << name << ": DENIED default plna-dev-secret "
+    std::cerr << name
+              << ": DENIED default plna-dev-secret "
                  "(set PLNA_IPC_SECRET, or PLNA_DEMO=1 for scaffold)\n";
     return 2;
   }
   return 0;
 }
 
-void DrainAuthorizedBroker(int listen_fd, volatile std::sig_atomic_t* stop,
+void DrainAuthorizedBroker(int listen_fd,
+                           volatile std::sig_atomic_t* stop,
                            const AuthorizedBrokerHandler& handler) {
-  if (listen_fd < 0 || !stop || !handler) return;
+  if (listen_fd < 0 || !stop || !handler)
+    return;
   while (!*stop) {
     const int cfd = ::accept(listen_fd, nullptr, nullptr);
     if (cfd < 0) {
-      if (*stop) break;
+      if (*stop)
+        break;
       continue;
     }
     std::string raw;
@@ -223,4 +245,4 @@ void DrainAuthorizedBroker(int listen_fd, volatile std::sig_atomic_t* stop,
   }
 }
 
-}
+}  // namespace plna::ipc

@@ -1,0 +1,12 @@
+# PLNA OS — CodeQL path filters (fail closed on first-party only).
+# Security by devopstem.
+name: PLNA CodeQL
+paths-ignore:
+  - third_party/**
+  - "**/nlohmann/**"
+  - "**/qrcodegen/**"
+  - "**/generated/**"
+  - .cache/**
+  - rust/target/**
+  - build/**
+  - sysroot/**

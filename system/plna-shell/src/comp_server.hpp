@@ -47,7 +47,7 @@ class NestedCompositor {
 
   // Window chrome actions (fail closed if id unknown).
   bool MinimizeView(uintptr_t id);
-  bool RestoreView(uintptr_t id);   // unminimize + unmaximize
+  bool RestoreView(uintptr_t id);  // unminimize + unmaximize
   bool ToggleMaximizeView(uintptr_t id, int shell_w, int shell_h);
   bool CloseView(uintptr_t id);
 
@@ -57,4 +57,4 @@ class NestedCompositor {
   std::string socket_name_;
 };
 
-}
+}  // namespace plna::shell

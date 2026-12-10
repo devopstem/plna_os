@@ -19,19 +19,24 @@ const std::regex kPkgRe("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
 enum class StoreState { Missing, Ok, Corrupt };
 
 StoreState LoadStore(const fs::path& path, nlohmann::json* out) {
-  if (!out) return StoreState::Corrupt;
+  if (!out)
+    return StoreState::Corrupt;
   *out = nlohmann::json::object();
   std::error_code ec;
   if (!fs::exists(path, ec) || ec) {
-    if (ec && ec != std::errc::no_such_file_or_directory) return StoreState::Corrupt;
+    if (ec && ec != std::errc::no_such_file_or_directory)
+      return StoreState::Corrupt;
     return StoreState::Missing;
   }
-  if (!fs::is_regular_file(path, ec) || ec) return StoreState::Corrupt;
+  if (!fs::is_regular_file(path, ec) || ec)
+    return StoreState::Corrupt;
   std::ifstream in(path);
-  if (!in) return StoreState::Corrupt;
+  if (!in)
+    return StoreState::Corrupt;
   try {
     auto j = nlohmann::json::parse(in);
-    if (!j.is_object()) return StoreState::Corrupt;
+    if (!j.is_object())
+      return StoreState::Corrupt;
     if (j.contains("by_package") && !j["by_package"].is_object()) {
       return StoreState::Corrupt;
     }
@@ -48,22 +53,25 @@ bool PackageIdOk(std::string_view id) {
 
 }  // namespace
 
-std::int64_t GetPackageSecurityEpoch(const fs::path& sysroot,
-                                     std::string_view package_id) {
-  if (!PackageIdOk(package_id)) return 0;
+std::int64_t GetPackageSecurityEpoch(const fs::path& sysroot, std::string_view package_id) {
+  if (!PackageIdOk(package_id))
+    return 0;
   std::lock_guard lock(g_epoch_mu);
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "security_epoch.json",
-                 &path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "security_epoch.json", &path)) {
     return -1;  // path jail failure — callers must treat as error via Check
   }
   nlohmann::json j;
   const auto st = LoadStore(path, &j);
-  if (st == StoreState::Corrupt) return -1;
-  if (st == StoreState::Missing) return 0;
-  if (!j.contains("by_package") || !j["by_package"].is_object()) return 0;
+  if (st == StoreState::Corrupt)
+    return -1;
+  if (st == StoreState::Missing)
+    return 0;
+  if (!j.contains("by_package") || !j["by_package"].is_object())
+    return 0;
   const auto& bp = j["by_package"];
-  if (!bp.contains(std::string(package_id))) return 0;
+  if (!bp.contains(std::string(package_id)))
+    return 0;
   try {
     return bp[std::string(package_id)].get<std::int64_t>();
   } catch (...) {
@@ -112,8 +120,7 @@ EpochResult RaisePackageSecurityEpoch(const fs::path& sysroot,
   }
   std::lock_guard lock(g_epoch_mu);
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "security_epoch.json",
-                 &path)) {
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "security_epoch.json", &path)) {
     r.error = "DENIED: epoch path";
     return r;
   }

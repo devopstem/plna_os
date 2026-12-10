@@ -58,8 +58,8 @@ struct HubHomeUi {
   double panel_alpha = 0.0;
   std::string hub_name = "PLNA Hub";
   std::string lang = "en";
-  std::string wifi_ssid;       // preferred_ssid from file (may be pending)
-  std::string wifi_line;       // live netd wifi_status (or netd offline)
+  std::string wifi_ssid;  // preferred_ssid from file (may be pending)
+  std::string wifi_line;  // live netd wifi_status (or netd offline)
   std::string lock_password;
   bool show_lock = true;
   bool caps_lock = false;
@@ -84,7 +84,7 @@ struct HubHomeUi {
   // F2×5 on lock → recovery (ADR-011). Shamir 3-of-5 shares.
   int f2_streak = 0;
   bool recovery_mode = false;
-  int recovery_phase = 0;  // 0=shares 1=new 2=confirm
+  int recovery_phase = 0;                          // 0=shares 1=new 2=confirm
   std::vector<std::string> recovery_share_inputs;  // size 3
   int recovery_share_slot = 0;                     // 0..2
   std::string recovery_new_pin;
@@ -131,9 +131,17 @@ void HubHomeUiRefresh(HubHomeUi* ui, const std::string& root);
 void HubHomeUiRefreshNet(HubHomeUi* ui, const std::string& root);
 bool HubHomeUiTick(HubHomeUi* ui);
 bool HubHomeUiMotion(HubHomeUi* ui, double x, double y, int width, int height);
-bool HubHomeUiClick(HubHomeUi* ui, const std::string& root, double x, double y,
-                    int width, int height, HubHomeAction* action);
-bool HubHomeUiKey(HubHomeUi* ui, const std::string& root, uint32_t linux_code,
-                  bool shift, std::string_view text = {});
+bool HubHomeUiClick(HubHomeUi* ui,
+                    const std::string& root,
+                    double x,
+                    double y,
+                    int width,
+                    int height,
+                    HubHomeAction* action);
+bool HubHomeUiKey(HubHomeUi* ui,
+                  const std::string& root,
+                  uint32_t linux_code,
+                  bool shift,
+                  std::string_view text = {});
 
-}
+}  // namespace plna::shell

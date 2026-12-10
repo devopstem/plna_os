@@ -17,11 +17,12 @@ std::string HmacHex(std::string_view body, std::string_view secret) {
   return plna::crypto::HmacSha512Hex(secret, body);
 }
 
-}
+}  // namespace
 
 std::string DefaultIpcSecret() {
   if (const char* env = std::getenv("PLNA_IPC_SECRET")) {
-    if (*env) return env;
+    if (*env)
+      return env;
   }
   return std::string(kScaffoldIpcSecret);
 }
@@ -32,7 +33,8 @@ bool DemoModeExact() {
 }
 
 bool ScaffoldIpcSecretAllowed(std::string_view secret) {
-  if (secret != kScaffoldIpcSecret) return true;
+  if (secret != kScaffoldIpcSecret)
+    return true;
   return DemoModeExact();
 }
 
@@ -47,8 +49,7 @@ std::string MintToken(const CapabilityToken& claims, std::string_view secret) {
   return body + "." + HmacHex(body, secret);
 }
 
-bool VerifyToken(std::string_view token, std::string_view secret,
-                 CapabilityToken& out_claims) {
+bool VerifyToken(std::string_view token, std::string_view secret, CapabilityToken& out_claims) {
   const auto dot = token.rfind('.');
   if (dot == std::string_view::npos || dot == 0 || dot + 1 >= token.size()) {
     return false;
@@ -63,50 +64,48 @@ bool VerifyToken(std::string_view token, std::string_view secret,
     json j = json::parse(std::string(body));
     out_claims.id = j.at("id").get<std::string>();
     out_claims.package = j.at("package").get<std::string>();
-    out_claims.permissions =
-        j.at("permissions").get<std::vector<std::string>>();
+    out_claims.permissions = j.at("permissions").get<std::vector<std::string>>();
     out_claims.expires_unix = j.at("expires_unix").get<std::uint64_t>();
     out_claims.audience = j.value("audience", "");
   } catch (...) {
     return false;
   }
 
-  const auto now = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::seconds>(
-          std::chrono::system_clock::now().time_since_epoch())
-          .count());
+  const auto now =
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count());
   return out_claims.expires_unix > now;
 }
 
 bool TokenAllows(const CapabilityToken& tok, std::string_view permission) {
   for (const auto& p : tok.permissions) {
-    if (p == permission) return true;
+    if (p == permission)
+      return true;
   }
   return false;
 }
 
 bool AudienceAllows(std::string_view audience, std::string_view service) {
-  if (audience.empty()) return false;
-  if (audience == service) return true;
-  if (audience == "plna.service.*" &&
-      service.rfind("plna.service.", 0) == 0) {
+  if (audience.empty())
+    return false;
+  if (audience == service)
+    return true;
+  if (audience == "plna.service.*" && service.rfind("plna.service.", 0) == 0) {
     return true;
   }
   return false;
 }
 
-std::optional<std::string> RequiredPermission(std::string_view service,
-                                              std::string_view method) {
+std::optional<std::string> RequiredPermission(std::string_view service, std::string_view method) {
   // Key: "service\0method" via string concat with '\n' separator.
   static const std::unordered_map<std::string, std::string> kMap = {
       {"plna.service.datad/v1\nensure_schema", "plna.permission.DATA_WRITE"},
       {"plna.service.datad/v1\nexec", "plna.permission.DATA_WRITE"},
       {"plna.service.datad/v1\nquery", "plna.permission.DATA_READ"},
       {"plna.service.datad/v1\nsession.pc.get", "plna.permission.SESSION_READ"},
-      {"plna.service.datad/v1\nsession.pc.start",
-       "plna.permission.SESSION_WRITE"},
-      {"plna.service.datad/v1\nsession.pc.stop",
-       "plna.permission.SESSION_WRITE"},
+      {"plna.service.datad/v1\nsession.pc.start", "plna.permission.SESSION_WRITE"},
+      {"plna.service.datad/v1\nsession.pc.stop", "plna.permission.SESSION_WRITE"},
       {"plna.service.notifd/v1\npost", "plna.permission.NOTIFY"},
       {"plna.service.notifd/v1\nstatus", "plna.permission.NOTIFY"},
       {"plna.service.netd/v1\nstatus", "plna.permission.NETWORK"},
@@ -178,8 +177,7 @@ std::optional<std::string> RequiredPermission(std::string_view service,
       {"plna.service.inputd/v1\nget_calib", "plna.permission.DATA_READ"},
       {"plna.service.inputd/v1\nlist_nodes", "plna.permission.DATA_READ"},
       {"plna.service.updated/v1\nstatus", "plna.permission.SYSTEM_UPDATE"},
-      {"plna.service.updated/v1\ninspect_payload",
-       "plna.permission.SYSTEM_UPDATE"},
+      {"plna.service.updated/v1\ninspect_payload", "plna.permission.SYSTEM_UPDATE"},
       {"plna.service.updated/v1\nstage", "plna.permission.SYSTEM_UPDATE"},
       {"plna.service.updated/v1\nabort", "plna.permission.SYSTEM_UPDATE"},
       // ADR-013 PLNA Store (plna-stored). Deny-by-default for unlisted methods.
@@ -193,24 +191,22 @@ std::optional<std::string> RequiredPermission(std::string_view service,
       {"plna.service.stored/v1\ninstall", "plna.permission.STORE_WRITE"},
       // ADR-011 enroll mint via securityd (apps never open site-hub.seed).
       {"plna.service.securityd/v1\nstatus", "plna.permission.ENROLL_MINT"},
-      {"plna.service.securityd/v1\nenroll.mint_status",
-       "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.mint_status", "plna.permission.ENROLL_MINT"},
       {"plna.service.securityd/v1\nenroll.mint", "plna.permission.ENROLL_MINT"},
       {"plna.service.securityd/v1\nenroll.revoke", "plna.permission.ENROLL_MINT"},
-      {"plna.service.securityd/v1\nenroll.revoke_list",
-       "plna.permission.ENROLL_MINT"},
-      {"plna.service.securityd/v1\nenroll.consume",
-       "plna.permission.ENROLL_CONSUME"},
-      {"plna.service.securityd/v1\nenroll.register_device",
-       "plna.permission.ENROLL_CONSUME"},
+      {"plna.service.securityd/v1\nenroll.revoke_list", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.consume", "plna.permission.ENROLL_CONSUME"},
+      {"plna.service.securityd/v1\nenroll.register_device", "plna.permission.ENROLL_CONSUME"},
   };
   const std::string key = std::string(service) + "\n" + std::string(method);
   const auto it = kMap.find(key);
-  if (it == kMap.end()) return std::nullopt;
+  if (it == kMap.end())
+    return std::nullopt;
   return it->second;
 }
 
-std::string MintBackendGateway(std::string_view id, std::string_view package,
+std::string MintBackendGateway(std::string_view id,
+                               std::string_view package,
                                std::string_view method,
                                std::string_view secret) {
   std::string material;
@@ -224,12 +220,15 @@ std::string MintBackendGateway(std::string_view id, std::string_view package,
   return HmacHex(material, secret);
 }
 
-bool VerifyBackendGateway(std::string_view id, std::string_view package,
-                          std::string_view method, std::string_view gateway,
+bool VerifyBackendGateway(std::string_view id,
+                          std::string_view package,
+                          std::string_view method,
+                          std::string_view gateway,
                           std::string_view secret) {
-  if (gateway.empty()) return false;
+  if (gateway.empty())
+    return false;
   const auto expect = MintBackendGateway(id, package, method, secret);
   return plna::crypto::SecureEqual(expect, gateway);
 }
 
-}
+}  // namespace plna::ipc

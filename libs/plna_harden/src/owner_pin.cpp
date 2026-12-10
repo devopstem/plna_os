@@ -1,21 +1,19 @@
 #include "plna/harden/owner_pin.hpp"
 
-#include "plna/harden/shamir.hpp"
-
-#include <errno.h>
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <cctype>
 #include <cstring>
+#include <errno.h>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/shamir.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -24,29 +22,33 @@ namespace plna::harden {
 namespace {
 
 bool ValidPin(std::string_view pin) {
-  if (pin.size() < 6 || pin.size() > 32) return false;
+  if (pin.size() < 6 || pin.size() > 32)
+    return false;
   for (unsigned char c : pin) {
-    if (c < 32 || c > 126) return false;
+    if (c < 32 || c > 126)
+      return false;
   }
   // Reject trivial defaults.
-  if (pin == "000000" || pin == "123456" || pin == "password") return false;
+  if (pin == "000000" || pin == "123456" || pin == "password")
+    return false;
   return true;
 }
 
 bool ReadSalt(const fs::path& path, std::string* out) {
   std::ifstream in(path, std::ios::binary);
-  if (!in) return false;
+  if (!in)
+    return false;
   std::string s((std::istreambuf_iterator<char>(in)), {});
-  if (s.size() != 32) return false;
+  if (s.size() != 32)
+    return false;
   *out = std::move(s);
   return true;
 }
 
 bool WriteSalt(const fs::path& path, const std::string& salt) {
-  const int fd = ::open(path.c_str(),
-                        O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
-                        0600);
-  if (fd < 0) return false;
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0)
+    return false;
   const ssize_t n = ::write(fd, salt.data(), salt.size());
   ::close(fd);
   return n == static_cast<ssize_t>(salt.size());
@@ -55,24 +57,27 @@ bool WriteSalt(const fs::path& path, const std::string& salt) {
 std::string RandomSalt32() {
   std::string s(32, '\0');
   const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-  if (fd < 0) return {};
+  if (fd < 0)
+    return {};
   const ssize_t n = ::read(fd, s.data(), s.size());
   ::close(fd);
-  if (n != 32) return {};
+  if (n != 32)
+    return {};
   return s;
 }
 
 std::string MacHex(std::string_view salt, std::string_view secret) {
   const auto* k = reinterpret_cast<const uint8_t*>(salt.data());
   const auto* d = reinterpret_cast<const uint8_t*>(secret.data());
-  const auto mac = plna::crypto::HmacSha512(
-      std::span<const uint8_t>(k, salt.size()),
-      std::span<const uint8_t>(d, secret.size()));
+  const auto mac = plna::crypto::HmacSha512(std::span<const uint8_t>(k, salt.size()),
+                                            std::span<const uint8_t>(d, secret.size()));
   return plna::crypto::ToHex(mac);
 }
 
-PinResult SetMacFile(const fs::path& cell, const char* json_name,
-                     const char* salt_name, std::string_view secret,
+PinResult SetMacFile(const fs::path& cell,
+                     const char* json_name,
+                     const char* salt_name,
+                     std::string_view secret,
                      const char* kind) {
   PinResult r;
   if (!ValidPin(secret) && std::string(kind) == "owner") {
@@ -97,16 +102,11 @@ PinResult SetMacFile(const fs::path& cell, const char* json_name,
     return r;
   }
   const auto mac = MacHex(salt, secret);
-  json j{{"v", 1},
-         {"kdf", "hmac-sha512"},
-         {"kind", kind},
-         {"mac", mac}};
+  json j{{"v", 1}, {"kdf", "hmac-sha512"}, {"kind", kind}, {"mac", mac}};
   const auto jp = cell / json_name;
   const auto sp = cell / salt_name;
   {
-    const int fd = ::open(jp.c_str(),
-                          O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW,
-                          0600);
+    const int fd = ::open(jp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) {
       r.error = "DENIED: cannot write pin verifier";
       return r;
@@ -127,8 +127,10 @@ PinResult SetMacFile(const fs::path& cell, const char* json_name,
   return r;
 }
 
-PinResult CheckMacFile(const fs::path& cell, const char* json_name,
-                       const char* salt_name, std::string_view secret) {
+PinResult CheckMacFile(const fs::path& cell,
+                       const char* json_name,
+                       const char* salt_name,
+                       std::string_view secret) {
   PinResult r;
   const auto jp = cell / json_name;
   const auto sp = cell / salt_name;
@@ -163,16 +165,19 @@ PinResult CheckMacFile(const fs::path& cell, const char* json_name,
   return r;
 }
 
-}
+}  // namespace
 
 PinResult SetOwnerPin(std::string_view root, std::string_view pin) {
   return SetMacFile(fs::path(std::string(root)) / "data" / "system",
-                    "owner_pin.json", "owner_pin.salt", pin, "owner");
+                    "owner_pin.json",
+                    "owner_pin.salt",
+                    pin,
+                    "owner");
 }
 
 PinResult CheckOwnerPin(std::string_view root, std::string_view pin) {
-  return CheckMacFile(fs::path(std::string(root)) / "data" / "system",
-                      "owner_pin.json", "owner_pin.salt", pin);
+  return CheckMacFile(
+      fs::path(std::string(root)) / "data" / "system", "owner_pin.json", "owner_pin.salt", pin);
 }
 
 bool OwnerPinConfigured(std::string_view root) {
@@ -183,12 +188,17 @@ bool OwnerPinConfigured(std::string_view root) {
 
 PinResult SetRecoverySecret(std::string_view root, std::string_view secret) {
   return SetMacFile(fs::path(std::string(root)) / "data" / "system",
-                    "recovery_pin.json", "recovery_pin.salt", secret, "recovery");
+                    "recovery_pin.json",
+                    "recovery_pin.salt",
+                    secret,
+                    "recovery");
 }
 
 PinResult CheckRecoverySecret(std::string_view root, std::string_view secret) {
   return CheckMacFile(fs::path(std::string(root)) / "data" / "system",
-                      "recovery_pin.json", "recovery_pin.salt", secret);
+                      "recovery_pin.json",
+                      "recovery_pin.salt",
+                      secret);
 }
 
 bool RecoverySecretConfigured(std::string_view root) {
@@ -220,15 +230,19 @@ std::string Base32Encode(std::string_view raw) {
 }
 
 int Base32Value(char c) {
-  if (c >= 'A' && c <= 'Z') return c - 'A';
-  if (c >= '2' && c <= '7') return 26 + (c - '2');
+  if (c >= 'A' && c <= 'Z')
+    return c - 'A';
+  if (c >= '2' && c <= '7')
+    return 26 + (c - '2');
   return -1;
 }
 
 bool Base32DecodeStrict(std::string_view in, std::vector<uint8_t>* out) {
-  if (!out) return false;
+  if (!out)
+    return false;
   out->clear();
-  if (in.empty()) return false;
+  if (in.empty())
+    return false;
   unsigned buffer = 0;
   int bits = 0;
   for (char c : in) {
@@ -253,13 +267,15 @@ bool Base32DecodeStrict(std::string_view in, std::vector<uint8_t>* out) {
 }
 
 void ScrubString(std::string* s) {
-  if (!s || s->empty()) return;
+  if (!s || s->empty())
+    return;
   explicit_bzero(s->data(), s->size());
   s->clear();
 }
 
 void ScrubBytes(std::vector<uint8_t>* v) {
-  if (!v || v->empty()) return;
+  if (!v || v->empty())
+    return;
   explicit_bzero(v->data(), v->size());
   v->clear();
 }
@@ -278,21 +294,20 @@ PinResult MintRecoverySecret(std::string_view root, std::string* plaintext_out) 
     r.error = "DENIED: urandom failed";
     return r;
   }
-  const std::string secret =
-      Base32Encode(std::string_view(raw.data(), kRecoverySecretBytes));
+  const std::string secret = Base32Encode(std::string_view(raw.data(), kRecoverySecretBytes));
   if (secret.size() < 16) {
     r.error = "DENIED: recovery mint encode";
     return r;
   }
   auto set = SetRecoverySecret(root, secret);
-  if (!set.ok) return set;
+  if (!set.ok)
+    return set;
   *plaintext_out = secret;
   r.ok = true;
   return r;
 }
 
-PinResult MintRecoveryShares(std::string_view root,
-                             std::vector<std::string>* shares_out) {
+PinResult MintRecoveryShares(std::string_view root, std::vector<std::string>* shares_out) {
   PinResult r;
   if (!shares_out) {
     r.error = "DENIED: shares_out required";
@@ -305,11 +320,10 @@ PinResult MintRecoveryShares(std::string_view root,
     return r;
   }
   std::vector<uint8_t> raw(raw_full.begin(),
-                           raw_full.begin() +
-                               static_cast<std::ptrdiff_t>(kRecoverySecretBytes));
+                           raw_full.begin() + static_cast<std::ptrdiff_t>(kRecoverySecretBytes));
   ScrubString(&raw_full);
-  std::string master = Base32Encode(
-      std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()));
+  std::string master =
+      Base32Encode(std::string_view(reinterpret_cast<const char*>(raw.data()), raw.size()));
   if (master.size() < 16) {
     ScrubBytes(&raw);
     ScrubString(&master);
@@ -325,18 +339,19 @@ PinResult MintRecoveryShares(std::string_view root,
 
   std::vector<ShamirShare> parts;
   std::string serr;
-  if (!ShamirSplit(raw, kRecoveryThreshold, kRecoveryShareCount, &parts,
-                   &serr)) {
+  if (!ShamirSplit(raw, kRecoveryThreshold, kRecoveryShareCount, &parts, &serr)) {
     ClearRecoverySecret(root);
     ScrubBytes(&raw);
-    for (auto& p : parts) ScrubBytes(&p.y);
+    for (auto& p : parts)
+      ScrubBytes(&p.y);
     r.error = serr.empty() ? "DENIED: shamir split" : serr;
     return r;
   }
   ScrubBytes(&raw);
 
   auto scrub_shares_out = [&]() {
-    for (auto& s : *shares_out) ScrubString(&s);
+    for (auto& s : *shares_out)
+      ScrubString(&s);
     shares_out->clear();
   };
 
@@ -345,13 +360,14 @@ PinResult MintRecoveryShares(std::string_view root,
     if (p.index < 1 || p.index > static_cast<uint8_t>(kRecoveryShareCount) ||
         p.y.size() != kRecoverySecretBytes) {
       scrub_shares_out();
-      for (auto& q : parts) ScrubBytes(&q.y);
+      for (auto& q : parts)
+        ScrubBytes(&q.y);
       ClearRecoverySecret(root);
       r.error = "DENIED: shamir share shape";
       return r;
     }
-    std::string body = Base32Encode(
-        std::string_view(reinterpret_cast<const char*>(p.y.data()), p.y.size()));
+    std::string body =
+        Base32Encode(std::string_view(reinterpret_cast<const char*>(p.y.data()), p.y.size()));
     std::string enc;
     enc.push_back(static_cast<char>('0' + p.index));
     enc += body;
@@ -369,8 +385,7 @@ PinResult MintRecoveryShares(std::string_view root,
   return r;
 }
 
-PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out,
-                             std::string* body_out) {
+PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out, std::string* body_out) {
   PinResult r;
   if (!index_out || !body_out) {
     r.error = "DENIED: parse out required";
@@ -382,7 +397,8 @@ PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out,
   std::string s;
   s.reserve(raw.size());
   for (unsigned char c : raw) {
-    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') continue;
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+      continue;
     s.push_back(static_cast<char>(std::toupper(c)));
   }
   // QR: PLNA-RSHARE:1:i/5:BODY — keep index; do not strip i/5 into bare BODY.
@@ -400,7 +416,8 @@ PinResult ParseRecoveryShare(std::string_view raw, uint8_t* index_out,
     std::string compact;
     compact.reserve(s.size());
     for (char c : s) {
-      if (c == '-') continue;
+      if (c == '-')
+        continue;
       compact.push_back(c);
     }
     ScrubString(&s);
@@ -470,7 +487,8 @@ std::string FormatRecoveryShareDisplay(uint8_t index, std::string_view body) {
   out.push_back(':');
   out.push_back(' ');
   for (size_t i = 0; i < body.size(); ++i) {
-    if (i && (i % 4) == 0) out.push_back('-');
+    if (i && (i % 4) == 0)
+      out.push_back('-');
     out.push_back(body[i]);
   }
   return out;
@@ -490,8 +508,7 @@ PinResult CombineRecoveryShares(std::string_view root,
     return r;
   }
   const size_t n = share_strings.size();
-  if (n < static_cast<size_t>(kRecoveryThreshold) ||
-      n > static_cast<size_t>(kRecoveryShareCount)) {
+  if (n < static_cast<size_t>(kRecoveryThreshold) || n > static_cast<size_t>(kRecoveryShareCount)) {
     r.error = "DENIED: need 3..5 distinct shares";
     return r;
   }
@@ -499,7 +516,8 @@ PinResult CombineRecoveryShares(std::string_view root,
   std::vector<ShamirShare> parts;
   parts.reserve(n);
   auto scrub_parts = [&]() {
-    for (auto& p : parts) ScrubBytes(&p.y);
+    for (auto& p : parts)
+      ScrubBytes(&p.y);
     parts.clear();
   };
   bool seen[6] = {};
@@ -512,8 +530,7 @@ PinResult CombineRecoveryShares(std::string_view root,
       scrub_parts();
       return pr;
     }
-    if (idx < 1 || idx > static_cast<uint8_t>(kRecoveryShareCount) ||
-        seen[idx]) {
+    if (idx < 1 || idx > static_cast<uint8_t>(kRecoveryShareCount) || seen[idx]) {
       ScrubString(&body);
       scrub_parts();
       r.error = "DENIED: duplicate or bad share index";
@@ -538,20 +555,21 @@ PinResult CombineRecoveryShares(std::string_view root,
   std::vector<uint8_t> secret;
   std::string serr;
   if (!ShamirCombine(parts, kRecoveryThreshold, &secret, &serr)) {
-    for (auto& p : parts) ScrubBytes(&p.y);
+    for (auto& p : parts)
+      ScrubBytes(&p.y);
     r.error = serr.empty() ? "DENIED: shamir combine" : serr;
     return r;
   }
-  for (auto& p : parts) ScrubBytes(&p.y);
+  for (auto& p : parts)
+    ScrubBytes(&p.y);
 
   if (secret.size() != kRecoverySecretBytes) {
     ScrubBytes(&secret);
     r.error = "DENIED: combined length";
     return r;
   }
-  *master_out = Base32Encode(
-      std::string_view(reinterpret_cast<const char*>(secret.data()),
-                       secret.size()));
+  *master_out =
+      Base32Encode(std::string_view(reinterpret_cast<const char*>(secret.data()), secret.size()));
   ScrubBytes(&secret);
   auto chk = CheckRecoverySecret(root, *master_out);
   if (!chk.ok) {
@@ -580,12 +598,14 @@ PinResult RecoverOwnerPinFromShares(std::string_view root,
   }
   ScrubString(&master);
   auto clr = ClearRecoverySecret(root);
-  if (clr.ok) return clr;
+  if (clr.ok)
+    return clr;
   // PIN already changed; burn old HMAC by reminting into scrubbed buffer so
   // prior shares cannot reset again. Caller must show/custody the new set.
   std::vector<std::string> burn;
   auto remint = MintRecoveryShares(root, &burn);
-  for (auto& s : burn) ScrubString(&s);
+  for (auto& s : burn)
+    ScrubString(&s);
   if (!remint.ok) {
     r.error = "DENIED: pin set; recovery inconsistent";
     return r;
@@ -605,19 +625,21 @@ PinResult ClearRecoverySecret(std::string_view root) {
     return r;
   }
   std::error_code ec;
-  const fs::path root_c =
-      fs::weakly_canonical(fs::path(std::string(root)), ec);
+  const fs::path root_c = fs::weakly_canonical(fs::path(std::string(root)), ec);
   if (ec || root_c.empty()) {
     r.error = "DENIED: root resolve";
     return r;
   }
   auto under_root = [&](const fs::path& p) -> bool {
     const auto raw = p.generic_string();
-    if (raw.find("..") != std::string::npos) return false;
+    if (raw.find("..") != std::string::npos)
+      return false;
     auto rs = root_c.lexically_normal().string();
     const auto cs = p.lexically_normal().string();
-    if (cs == rs) return true;
-    if (!rs.empty() && rs.back() != '/') rs.push_back('/');
+    if (cs == rs)
+      return true;
+    if (!rs.empty() && rs.back() != '/')
+      rs.push_back('/');
     return cs.rfind(rs, 0) == 0;
   };
   auto unlink_allowlisted = [&](const char* leaf) -> bool {
@@ -627,20 +649,26 @@ PinResult ClearRecoverySecret(std::string_view root) {
       return false;
     }
     const fs::path cell_lex = root_c / "data" / "system";
-    if (!fs::exists(cell_lex, ec)) return true;
+    if (!fs::exists(cell_lex, ec))
+      return true;
     const fs::path cell_c = fs::weakly_canonical(cell_lex, ec);
-    if (ec || cell_c.empty() || !under_root(cell_c)) return false;
+    if (ec || cell_c.empty() || !under_root(cell_c))
+      return false;
     // Rebuild from jailed parent + fixed filename (breaks taint to unlink).
     const fs::path safe = cell_c / fs::path(leaf).filename();
-    if (safe.filename().generic_string() != leaf) return false;
-    if (safe.generic_string().find("..") != std::string::npos) return false;
-    if (!under_root(safe)) return false;
-    if (!fs::exists(safe, ec) && !fs::is_symlink(safe, ec)) return true;
-    if (::unlink(safe.c_str()) != 0 && errno != ENOENT) return false;
+    if (safe.filename().generic_string() != leaf)
+      return false;
+    if (safe.generic_string().find("..") != std::string::npos)
+      return false;
+    if (!under_root(safe))
+      return false;
+    if (!fs::exists(safe, ec) && !fs::is_symlink(safe, ec))
+      return true;
+    if (::unlink(safe.c_str()) != 0 && errno != ENOENT)
+      return false;
     return !fs::exists(safe, ec) && !fs::is_symlink(safe, ec);
   };
-  if (!unlink_allowlisted("recovery_pin.json") ||
-      !unlink_allowlisted("recovery_pin.salt")) {
+  if (!unlink_allowlisted("recovery_pin.json") || !unlink_allowlisted("recovery_pin.salt")) {
     r.error = "DENIED: recovery secret still present";
     return r;
   }
@@ -648,13 +676,16 @@ PinResult ClearRecoverySecret(std::string_view root) {
   return r;
 }
 
-PinResult RecoverOwnerPin(std::string_view root, std::string_view secret,
+PinResult RecoverOwnerPin(std::string_view root,
+                          std::string_view secret,
                           std::string_view new_pin) {
   auto chk = CheckRecoverySecret(root, secret);
-  if (!chk.ok) return chk;
+  if (!chk.ok)
+    return chk;
   // Set new PIN first — recovery stays until this succeeds.
   auto set = SetOwnerPin(root, new_pin);
-  if (!set.ok) return set;
+  if (!set.ok)
+    return set;
   return ClearRecoverySecret(root);
 }
 
@@ -663,4 +694,4 @@ PinResult ConsumeRecoveryAndClearPin(std::string_view root) {
   return ClearRecoverySecret(root);
 }
 
-}
+}  // namespace plna::harden

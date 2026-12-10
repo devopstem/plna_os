@@ -1,10 +1,6 @@
-#include <cairo/cairo.h>
-#include <poll.h>
-#include <sys/mman.h>
-#include <unistd.h>
-#include <wayland-client.h>
-
 #include <algorithm>
+#include <cairo/cairo.h>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -12,15 +8,18 @@
 #include <cstring>
 #include <iostream>
 #include <optional>
+#include <poll.h>
 #include <sstream>
 #include <string>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <vector>
-
-#include <cerrno>
+#include <wayland-client.h>
 
 #include <nlohmann/json.hpp>
 
 #include "plna/sdk/client.hpp"
+
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -104,24 +103,23 @@ struct App {
 };
 
 void PrintHelp() {
-  std::cout
-      << "planogram — PLNA Planogram (Security by devopstem)\n"
-      << "\n"
-      << "Usage: planogram [options]\n"
-      << "\n"
-      << "  --root PATH       Sysroot (default: sysroot)\n"
-      << "  --token TOKEN     Capability token (or PLNA_CAP_TOKEN)\n"
-      << "  --headless        Sync only, do not open a window\n"
-      << "  --ui-seconds N    Close the window after N seconds\n"
-      << "  --ui-smoke        Close the window after 5 seconds\n"
-      << "  --help            Show this help\n"
-      << "\n"
-      << "With WAYLAND_DISPLAY set, opens a glass_neon Wayland window.\n"
-      << "Without it, runs the headless sync and exits 0.\n"
-      << "PLNA_HEADLESS=1 is the same as --headless.\n"
-      << "PLNA_UI_SMOKE_SEC, when set, is the window lifetime in seconds\n"
-      << "(unless --ui-seconds is passed). Otherwise the window closes on\n"
-      << "xdg_toplevel close or after 8 seconds.\n";
+  std::cout << "planogram — PLNA Planogram (Security by devopstem)\n"
+            << "\n"
+            << "Usage: planogram [options]\n"
+            << "\n"
+            << "  --root PATH       Sysroot (default: sysroot)\n"
+            << "  --token TOKEN     Capability token (or PLNA_CAP_TOKEN)\n"
+            << "  --headless        Sync only, do not open a window\n"
+            << "  --ui-seconds N    Close the window after N seconds\n"
+            << "  --ui-smoke        Close the window after 5 seconds\n"
+            << "  --help            Show this help\n"
+            << "\n"
+            << "With WAYLAND_DISPLAY set, opens a glass_neon Wayland window.\n"
+            << "Without it, runs the headless sync and exits 0.\n"
+            << "PLNA_HEADLESS=1 is the same as --headless.\n"
+            << "PLNA_UI_SMOKE_SEC, when set, is the window lifetime in seconds\n"
+            << "(unless --ui-seconds is passed). Otherwise the window closes on\n"
+            << "xdg_toplevel close or after 8 seconds.\n";
 }
 
 bool ParseArgs(int argc, char** argv, Options* opt) {
@@ -151,7 +149,8 @@ bool ParseArgs(int argc, char** argv, Options* opt) {
     }
   }
   if (opt->token.empty()) {
-    if (const char* env = std::getenv("PLNA_CAP_TOKEN")) opt->token = env;
+    if (const char* env = std::getenv("PLNA_CAP_TOKEN"))
+      opt->token = env;
   }
   return true;
 }
@@ -162,11 +161,14 @@ bool EnvHeadless() {
 }
 
 int UiLifetimeSeconds(const Options& opt) {
-  if (opt.ui_seconds_set) return opt.ui_seconds;
+  if (opt.ui_seconds_set)
+    return opt.ui_seconds;
   if (const char* env = std::getenv("PLNA_UI_SMOKE_SEC")) {
-    if (env[0] != '\0') return std::max(0, std::atoi(env));
+    if (env[0] != '\0')
+      return std::max(0, std::atoi(env));
   }
-  if (opt.ui_smoke) return 5;
+  if (opt.ui_smoke)
+    return 5;
   return 8;
 }
 
@@ -175,23 +177,29 @@ std::int64_t RowCount(const plna::sdk::Result& q) {
     return -1;
   }
   const auto& rows = q.body["rows"];
-  if (rows.empty()) return 0;
+  if (rows.empty())
+    return 0;
   const auto& row = rows.front();
-  if (row.contains("cnt")) return row["cnt"].get<std::int64_t>();
-  if (row.contains("count")) return row["count"].get<std::int64_t>();
+  if (row.contains("cnt"))
+    return row["cnt"].get<std::int64_t>();
+  if (row.contains("count"))
+    return row["count"].get<std::int64_t>();
   return static_cast<std::int64_t>(rows.size());
 }
 
 std::optional<nlohmann::json> AisleForMinor(const nlohmann::json& rows, int minor) {
-  if (!rows.is_array()) return std::nullopt;
+  if (!rows.is_array())
+    return std::nullopt;
   for (const auto& row : rows) {
-    if (row.value("beacon_minor", 0) == minor) return row;
+    if (row.value("beacon_minor", 0) == minor)
+      return row;
   }
   return std::nullopt;
 }
 
 double JsonNumber(const nlohmann::json& j, const char* key) {
-  if (!j.contains(key) || !j[key].is_number()) return 0;
+  if (!j.contains(key) || !j[key].is_number())
+    return 0;
   return j[key].get<double>();
 }
 
@@ -208,9 +216,12 @@ std::string FormatRssi(double v) {
 }
 
 std::string WifiLine(const PlanogramView& view) {
-  if (!view.wifi_ok) return "wifi unavailable";
-  if (!view.wifi_ssid.empty()) return "wifi " + view.wifi_ssid;
-  if (!view.wifi_link.empty()) return "link " + view.wifi_link;
+  if (!view.wifi_ok)
+    return "wifi unavailable";
+  if (!view.wifi_ssid.empty())
+    return "wifi " + view.wifi_ssid;
+  if (!view.wifi_link.empty())
+    return "link " + view.wifi_link;
   return "wifi ok";
 }
 
@@ -251,9 +262,7 @@ int SyncPlanogram(plna::sdk::Client& app, PlanogramView* view) {
       auto ins = app.DataExec(
           "INSERT INTO aisles(id, label, beacon_minor) "
           "VALUES(:id, :label, :beacon_minor)",
-          {{"id", seed.id},
-           {"label", seed.label},
-           {"beacon_minor", seed.beacon_minor}});
+          {{"id", seed.id}, {"label", seed.label}, {"beacon_minor", seed.beacon_minor}});
       if (!ins.ok) {
         std::cerr << "seed aisle " << seed.id << " failed: " << ins.error << "\n";
         return 1;
@@ -264,8 +273,7 @@ int SyncPlanogram(plna::sdk::Client& app, PlanogramView* view) {
     std::cout << "aisles table has " << existing << " row(s)\n";
   }
 
-  auto aisles_q =
-      app.DataQuery("SELECT id, label, beacon_minor FROM aisles ORDER BY id");
+  auto aisles_q = app.DataQuery("SELECT id, label, beacon_minor FROM aisles ORDER BY id");
   if (!aisles_q.ok) {
     std::cerr << "aisle list failed: " << aisles_q.error << "\n";
     return 1;
@@ -277,8 +285,7 @@ int SyncPlanogram(plna::sdk::Client& app, PlanogramView* view) {
     return 1;
   }
 
-  const nlohmann::json& nearest =
-      ble.body.contains("nearest") ? ble.body["nearest"] : ble.body;
+  const nlohmann::json& nearest = ble.body.contains("nearest") ? ble.body["nearest"] : ble.body;
   const int minor = nearest.value("minor", 0);
   const std::string beacon_label = nearest.value("label", "");
 
@@ -312,16 +319,15 @@ int SyncPlanogram(plna::sdk::Client& app, PlanogramView* view) {
       view->aisle_id = aisle_id;
       view->aisle_label = aisle_label;
     } else {
-      std::cout << "no DB row for minor " << minor
-                << " (beacon label \"" << beacon_label << "\")\n";
-      if (!beacon_label.empty()) slots["label"] = beacon_label;
+      std::cout << "no DB row for minor " << minor << " (beacon label \"" << beacon_label
+                << "\")\n";
+      if (!beacon_label.empty())
+        slots["label"] = beacon_label;
     }
 
     const int aisle_slot = slots.value("aisle", minor);
-    const std::string transcript =
-        "open planogram aisle " + std::to_string(aisle_slot);
-    auto voice =
-        app.VoicePushIntent(transcript, "plna.intent.planogram.open", slots);
+    const std::string transcript = "open planogram aisle " + std::to_string(aisle_slot);
+    auto voice = app.VoicePushIntent(transcript, "plna.intent.planogram.open", slots);
     if (!voice.ok) {
       std::cerr << "voice push_intent failed: " << voice.error << "\n";
       return 1;
@@ -343,9 +349,9 @@ int SyncPlanogram(plna::sdk::Client& app, PlanogramView* view) {
   return 0;
 }
 
-void DrawGlassPanel(cairo_t* cr, double x, double y, double w, double h,
-                    double alpha) {
-  if (w < 8 || h < 8) return;
+void DrawGlassPanel(cairo_t* cr, double x, double y, double w, double h, double alpha) {
+  if (w < 8 || h < 8)
+    return;
   cairo_new_path(cr);
   const double r = std::min(18.0, std::min(w, h) / 4.0);
   cairo_move_to(cr, x + r, y);
@@ -375,8 +381,10 @@ void DrawKv(cairo_t* cr, double x, double y, const char* key, const std::string&
 }
 
 bool EnsureBuffer(App& a) {
-  if (a.width < 64 || a.height < 64) return false;
-  if (a.buffer && a.pixels && a.buf_w == a.width && a.buf_h == a.height) return true;
+  if (a.width < 64 || a.height < 64)
+    return false;
+  if (a.buffer && a.pixels && a.buf_w == a.width && a.buf_h == a.height)
+    return true;
 
   if (a.buffer) {
     wl_buffer_destroy(a.buffer);
@@ -409,8 +417,7 @@ bool EnsureBuffer(App& a) {
 
   wl_shm_pool* pool = wl_shm_create_pool(a.shm, fd, static_cast<int32_t>(size));
   ::close(fd);
-  a.buffer = wl_shm_pool_create_buffer(pool, 0, a.width, a.height, stride,
-                                       WL_SHM_FORMAT_XRGB8888);
+  a.buffer = wl_shm_pool_create_buffer(pool, 0, a.width, a.height, stride, WL_SHM_FORMAT_XRGB8888);
   wl_shm_pool_destroy(pool);
   a.pixels = data;
   a.pixels_size = size;
@@ -420,7 +427,8 @@ bool EnsureBuffer(App& a) {
 }
 
 void Paint(App& a) {
-  if (!a.view || !EnsureBuffer(a)) return;
+  if (!a.view || !EnsureBuffer(a))
+    return;
   const PlanogramView& view = *a.view;
   // Nested compositor configures 640x400; a kiosk host may use ~720x1280.
   const bool tall = a.height >= 800;
@@ -437,8 +445,7 @@ void Paint(App& a) {
   const double beacon_head = title_dy + (tall ? 16.0 : 14.0);
 
   cairo_surface_t* cs = cairo_image_surface_create_for_data(
-      static_cast<unsigned char*>(a.pixels), CAIRO_FORMAT_ARGB32, a.width, a.height,
-      a.width * 4);
+      static_cast<unsigned char*>(a.pixels), CAIRO_FORMAT_ARGB32, a.width, a.height, a.width * 4);
   cairo_t* cr = cairo_create(cs);
 
   cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
@@ -486,13 +493,11 @@ void Paint(App& a) {
     y = 146;
   }
 
-  const double status_top =
-      static_cast<double>(a.height) - status_h - (tall ? 16.0 : 8.0);
+  const double status_top = static_cast<double>(a.height) - status_h - (tall ? 16.0 : 8.0);
   const double panels_bottom = status_top - gap;
   const double beacon_h = beacon_head + kv_step * 4.0 + (tall ? 10.0 : 6.0);
   auto AisleHeight = [&](int rows) {
-    return aisle_head + row_step * static_cast<double>(std::max(rows, 1)) +
-           (tall ? 8.0 : 4.0);
+    return aisle_head + row_step * static_cast<double>(std::max(rows, 1)) + (tall ? 8.0 : 4.0);
   };
 
   int shown = std::min(static_cast<int>(view.aisles.size()), tall ? 12 : 8);
@@ -506,8 +511,7 @@ void Paint(App& a) {
     aisle_h = std::min(aisle_h, avail * 0.46);
     beacon_draw = std::max(72.0, panels_bottom - y - aisle_h - gap);
   }
-  const int row_cap = std::max(
-      0, static_cast<int>((aisle_h - aisle_head) / row_step));
+  const int row_cap = std::max(0, static_cast<int>((aisle_h - aisle_head) / row_step));
   shown = std::min(shown, row_cap);
 
   DrawGlassPanel(cr, margin, y, panel_w, aisle_h, 0.55);
@@ -530,19 +534,17 @@ void Paint(App& a) {
       const bool hit = view.minor > 0 && aisle.beacon_minor == view.minor;
       if (hit) {
         cairo_set_source_rgba(cr, kNeonR, kNeonG, kNeonB, 0.16);
-        cairo_rectangle(cr, margin + 10, row_y - (tall ? 20.0 : 14.0), panel_w - 20,
-                        tall ? 28.0 : 20.0);
+        cairo_rectangle(
+            cr, margin + 10, row_y - (tall ? 20.0 : 14.0), panel_w - 20, tall ? 28.0 : 20.0);
         cairo_fill(cr);
       }
-      cairo_set_source_rgb(cr, hit ? kNeonR : 0.40, hit ? kNeonG : 0.48,
-                           hit ? kNeonB : 0.42);
+      cairo_set_source_rgb(cr, hit ? kNeonR : 0.40, hit ? kNeonG : 0.48, hit ? kNeonB : 0.42);
       cairo_arc(cr, margin + 22, row_y - 4, tall ? 5.5 : 4.0, 0, 2 * kPi);
       cairo_fill(cr);
 
-      const std::string line = std::to_string(aisle.id) + "   " + aisle.label +
-                               "    minor " + std::to_string(aisle.beacon_minor);
-      cairo_set_source_rgb(cr, hit ? kNeonR : 0.90, hit ? kNeonG : 0.94,
-                           hit ? kNeonB : 0.92);
+      const std::string line = std::to_string(aisle.id) + "   " + aisle.label + "    minor " +
+                               std::to_string(aisle.beacon_minor);
+      cairo_set_source_rgb(cr, hit ? kNeonR : 0.90, hit ? kNeonG : 0.94, hit ? kNeonB : 0.92);
       cairo_move_to(cr, margin + 34, row_y);
       cairo_show_text(cr, line.c_str());
       row_y += row_step;
@@ -572,7 +574,8 @@ void Paint(App& a) {
   double kv_y = y + beacon_head;
   const double kv_limit = y + beacon_draw - 8;
   auto kv = [&](const char* key, const std::string& val) {
-    if (kv_y > kv_limit) return;
+    if (kv_y > kv_limit)
+      return;
     DrawKv(cr, kv_x, kv_y, key, val);
     kv_y += kv_step;
   };
@@ -593,7 +596,8 @@ void Paint(App& a) {
 
   auto* px = static_cast<std::uint32_t*>(a.pixels);
   const int count = a.width * a.height;
-  for (int i = 0; i < count; ++i) px[i] |= 0xff000000u;
+  for (int i = 0; i < count; ++i)
+    px[i] |= 0xff000000u;
 
   wl_surface_attach(a.surface, a.buffer, 0, 0);
   wl_surface_damage(a.surface, 0, 0, a.width, a.height);
@@ -604,24 +608,24 @@ void Paint(App& a) {
   }
 }
 
-void RegistryGlobal(void* data, wl_registry* reg, uint32_t name, const char* iface,
-                    uint32_t ver) {
+void RegistryGlobal(void* data, wl_registry* reg, uint32_t name, const char* iface, uint32_t ver) {
   auto* a = static_cast<App*>(data);
   (void)ver;
   if (std::strcmp(iface, "wl_compositor") == 0) {
-    a->compositor = static_cast<wl_compositor*>(
-        wl_registry_bind(reg, name, &wl_compositor_interface, 4));
+    a->compositor =
+        static_cast<wl_compositor*>(wl_registry_bind(reg, name, &wl_compositor_interface, 4));
   } else if (std::strcmp(iface, "wl_shm") == 0) {
     a->shm = static_cast<wl_shm*>(wl_registry_bind(reg, name, &wl_shm_interface, 1));
   } else if (std::strcmp(iface, "xdg_wm_base") == 0) {
-    a->wm = static_cast<xdg_wm_base*>(
-        wl_registry_bind(reg, name, &xdg_wm_base_interface, 1));
+    a->wm = static_cast<xdg_wm_base*>(wl_registry_bind(reg, name, &xdg_wm_base_interface, 1));
   }
 }
 void RegistryRemove(void*, wl_registry*, uint32_t) {}
 const wl_registry_listener kReg = {RegistryGlobal, RegistryRemove};
 
-void WmPing(void*, xdg_wm_base* wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
+void WmPing(void*, xdg_wm_base* wm, uint32_t serial) {
+  xdg_wm_base_pong(wm, serial);
+}
 const xdg_wm_base_listener kWm = {WmPing};
 
 void XdgConfigure(void* data, xdg_surface* xdg, uint32_t serial) {
@@ -634,16 +638,21 @@ const xdg_surface_listener kXdg = {XdgConfigure};
 
 void TopConfigure(void* data, xdg_toplevel*, int32_t w, int32_t h, wl_array*) {
   auto* a = static_cast<App*>(data);
-  if (w > 0 && w <= 4096) a->width = w;
-  if (h > 0 && h <= 4096) a->height = h;
+  if (w > 0 && w <= 4096)
+    a->width = w;
+  if (h > 0 && h <= 4096)
+    a->height = h;
 }
-void TopClose(void* data, xdg_toplevel*) { static_cast<App*>(data)->running = false; }
+void TopClose(void* data, xdg_toplevel*) {
+  static_cast<App*>(data)->running = false;
+}
 void TopBounds(void*, xdg_toplevel*, int32_t, int32_t) {}
 void TopCaps(void*, xdg_toplevel*, wl_array*) {}
 const xdg_toplevel_listener kTop = {TopConfigure, TopClose, TopBounds, TopCaps};
 
 void MaybeCreateWindow(App& a) {
-  if (a.surface || !a.compositor || !a.shm || !a.wm) return;
+  if (a.surface || !a.compositor || !a.shm || !a.wm)
+    return;
   xdg_wm_base_add_listener(a.wm, &kWm, &a);
   a.surface = wl_compositor_create_surface(a.compositor);
   a.xdg = xdg_wm_base_get_xdg_surface(a.wm, a.surface);
@@ -656,9 +665,11 @@ void MaybeCreateWindow(App& a) {
 }
 
 void DestroyApp(App& a) {
-  if (a.buffer) wl_buffer_destroy(a.buffer);
+  if (a.buffer)
+    wl_buffer_destroy(a.buffer);
   a.buffer = nullptr;
-  if (a.pixels && a.pixels_size) ::munmap(a.pixels, a.pixels_size);
+  if (a.pixels && a.pixels_size)
+    ::munmap(a.pixels, a.pixels_size);
   a.pixels = nullptr;
   a.pixels_size = 0;
   if (a.display) {
@@ -674,20 +685,18 @@ int RunUi(const PlanogramView& view, int seconds) {
   app.display = wl_display_connect(nullptr);
   if (!app.display) {
     const char* name = std::getenv("WAYLAND_DISPLAY");
-    std::cerr << "planogram: cannot connect Wayland ("
-              << (name ? name : "unset") << ")\n";
+    std::cerr << "planogram: cannot connect Wayland (" << (name ? name : "unset") << ")\n";
     return 1;
   }
 
   const char* name = std::getenv("WAYLAND_DISPLAY");
-  std::cout << "planogram: wayland " << (name ? name : "") << " window " << app.width
-            << "x" << app.height << " for " << seconds << "s\n";
+  std::cout << "planogram: wayland " << (name ? name : "") << " window " << app.width << "x"
+            << app.height << " for " << seconds << "s\n";
 
   app.registry = wl_display_get_registry(app.display);
   wl_registry_add_listener(app.registry, &kReg, &app);
 
-  const auto deadline =
-      std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
   [[maybe_unused]] bool timed_out = false;
   bool failed = false;
 
@@ -708,7 +717,8 @@ int RunUi(const PlanogramView& view, int seconds) {
         break;
       }
     }
-    if (failed) break;
+    if (failed)
+      break;
 
     MaybeCreateWindow(app);
     if (wl_display_flush(app.display) == -1 && errno != EAGAIN) {
@@ -748,7 +758,8 @@ int RunUi(const PlanogramView& view, int seconds) {
 // com.plna.retail.planogram — retail planogram (v0.15 Wayland glass UI).
 int main(int argc, char** argv) {
   Options opt;
-  if (!ParseArgs(argc, argv, &opt)) return 2;
+  if (!ParseArgs(argc, argv, &opt))
+    return 2;
   if (opt.help) {
     PrintHelp();
     return 0;
@@ -763,7 +774,8 @@ int main(int argc, char** argv) {
 
   PlanogramView view;
   const int sync = SyncPlanogram(app, &view);
-  if (sync != 0) return sync;
+  if (sync != 0)
+    return sync;
 
   const char* wl = std::getenv("WAYLAND_DISPLAY");
   const bool have_wl = wl != nullptr && wl[0] != '\0';

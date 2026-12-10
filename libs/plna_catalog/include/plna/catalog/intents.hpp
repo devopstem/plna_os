@@ -28,4 +28,4 @@ std::optional<std::string> IntentToCommand(std::string_view intent_id);
 // Pipe-separated list for LLM prompts / GBNF (quoted ids).
 std::string IntentGrammarAlternation();
 
-}
+}  // namespace plna::catalog

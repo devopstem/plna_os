@@ -1,32 +1,32 @@
 // com.plna.hub.dashboard — enroll mint/list + hub store (ADR-011 / ADR-013).
 // Security by devopstem. Store + enroll mint use plna::sdk::Client → ipcd only.
 // Apps never open site-hub.seed; securityd signs enrolls in-process.
-#include <cairo/cairo.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <sys/mman.h>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
-#include <wayland-client.h>
-
 #include <algorithm>
+#include <cairo/cairo.h>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <filesystem>
 #include <iostream>
+#include <poll.h>
 #include <string>
 #include <string_view>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
+#include <wayland-client.h>
 
 #include <nlohmann/json.hpp>
 
 #include "plna/ipc/client.hpp"
 #include "plna/ipc/socket_util.hpp"
 #include "plna/sdk/client.hpp"
+
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -160,10 +160,10 @@ bool SafeToken(std::string_view s) {
     return false;
   }
   for (unsigned char c : s) {
-    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
-                    c == '+';
-    if (!ok) return false;
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-' || c == '+';
+    if (!ok)
+      return false;
   }
   return true;
 }
@@ -172,36 +172,42 @@ bool PlnaDirName(std::string_view name) {
   if (name.size() < 6 || name.size() > 300 || !name.ends_with(".plna")) {
     return false;
   }
-  if (name.find("..") != std::string_view::npos) return false;
+  if (name.find("..") != std::string_view::npos)
+    return false;
   for (unsigned char c : name) {
-    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
-                    c == '+';
-    if (!ok) return false;
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-' || c == '+';
+    if (!ok)
+      return false;
   }
   return true;
 }
 
 std::string AsDenied(std::string err) {
-  if (err.empty()) return "DENIED: store call failed";
-  if (err.find("DENIED") != std::string::npos) return err;
+  if (err.empty())
+    return "DENIED: store call failed";
+  if (err.find("DENIED") != std::string::npos)
+    return err;
   return "DENIED: " + err;
 }
 
 std::string Clip(std::string s, std::size_t n) {
-  if (s.size() > n) s.resize(n);
+  if (s.size() > n)
+    s.resize(n);
   return s;
 }
 
 // Absolute path, no ".", no "..", no symlink component. Final node is a directory.
 bool WalkNoSymlink(const fs::path& absolute, std::string* why) {
   if (!absolute.is_absolute()) {
-    if (why) *why = "DENIED: path escape";
+    if (why)
+      *why = "DENIED: path escape";
     return false;
   }
   const fs::path normal = absolute.lexically_normal();
   if (normal.string().find("..") != std::string::npos) {
-    if (why) *why = "DENIED: path escape";
+    if (why)
+      *why = "DENIED: path escape";
     return false;
   }
   fs::path acc;
@@ -210,19 +216,21 @@ bool WalkNoSymlink(const fs::path& absolute, std::string* why) {
     const std::string s = part.generic_string();
     if (s == "/") {
       if (saw_root) {
-        if (why) *why = "DENIED: path escape";
+        if (why)
+          *why = "DENIED: path escape";
         return false;
       }
       saw_root = true;
       acc = "/";
-    } else if (s.empty() || s == "." || s == ".." ||
-               s.find('/') != std::string::npos ||
+    } else if (s.empty() || s == "." || s == ".." || s.find('/') != std::string::npos ||
                s.find('\\') != std::string::npos) {
-      if (why) *why = "DENIED: path escape";
+      if (why)
+        *why = "DENIED: path escape";
       return false;
     } else {
       if (!saw_root) {
-        if (why) *why = "DENIED: path escape";
+        if (why)
+          *why = "DENIED: path escape";
         return false;
       }
       acc /= s;
@@ -230,43 +238,49 @@ bool WalkNoSymlink(const fs::path& absolute, std::string* why) {
     std::error_code ec;
     const auto st = fs::symlink_status(acc, ec);
     if (ec || fs::is_symlink(st)) {
-      if (why) *why = ec ? "DENIED: ingest path" : "DENIED: symlink denied";
+      if (why)
+        *why = ec ? "DENIED: ingest path" : "DENIED: symlink denied";
       return false;
     }
     if (!fs::is_directory(st)) {
-      if (why) *why = "DENIED: ingest path";
+      if (why)
+        *why = "DENIED: ingest path";
       return false;
     }
   }
   if (!saw_root) {
-    if (why) *why = "DENIED: path escape";
+    if (why)
+      *why = "DENIED: path escape";
     return false;
   }
   std::error_code ec;
   const fs::path canon = fs::canonical(acc, ec);
   if (ec || canon.lexically_normal().string() != acc.lexically_normal().string()) {
-    if (why) *why = "DENIED: path escape";
+    if (why)
+      *why = "DENIED: path escape";
     return false;
   }
   return true;
 }
 
 fs::path ResolveSysroot(const std::string& root, std::string* why) {
-  if (root.empty() || root.size() > 4096 ||
-      root.find("..") != std::string::npos ||
+  if (root.empty() || root.size() > 4096 || root.find("..") != std::string::npos ||
       root.find('\\') != std::string::npos) {
-    if (why) *why = "DENIED: sysroot";
+    if (why)
+      *why = "DENIED: sysroot";
     return {};
   }
   std::error_code ec;
   fs::path abs = fs::absolute(fs::path(root), ec);
   if (ec) {
-    if (why) *why = "DENIED: sysroot";
+    if (why)
+      *why = "DENIED: sysroot";
     return {};
   }
   abs = abs.lexically_normal();
   if (!abs.is_absolute() || abs.string().find("..") != std::string::npos) {
-    if (why) *why = "DENIED: sysroot";
+    if (why)
+      *why = "DENIED: sysroot";
     return {};
   }
   std::string walk_why;
@@ -282,26 +296,32 @@ fs::path ResolveSysroot(const std::string& root, std::string* why) {
 
 // Absolute directory, direct child of {sysroot}/plna/seed-packages, name ends
 // in .plna. ".." and any symlink component are denied before a broker call.
-bool IngestPathOk(const std::string& root, const std::string& raw,
-                  std::string* clean, std::string* why) {
+bool IngestPathOk(const std::string& root,
+                  const std::string& raw,
+                  std::string* clean,
+                  std::string* why) {
   if (raw.empty() || raw.size() > 4096 || raw.find('\\') != std::string::npos ||
       raw.find("..") != std::string::npos || raw.find("//") != std::string::npos) {
-    if (why) *why = "DENIED: ingest path";
+    if (why)
+      *why = "DENIED: ingest path";
     return false;
   }
   const fs::path in(raw);
   if (!in.is_absolute()) {
-    if (why) *why = "DENIED: ingest path";
+    if (why)
+      *why = "DENIED: ingest path";
     return false;
   }
   for (const fs::path& part : in) {
     if (part.generic_string() == ".") {
-      if (why) *why = "DENIED: path escape";
+      if (why)
+        *why = "DENIED: path escape";
       return false;
     }
   }
   const fs::path sys = ResolveSysroot(root, why);
-  if (sys.empty()) return false;
+  if (sys.empty())
+    return false;
   const fs::path seed = (sys / "plna" / "seed-packages").lexically_normal();
   std::string seed_why;
   if (!WalkNoSymlink(seed, &seed_why)) {
@@ -314,25 +334,30 @@ bool IngestPathOk(const std::string& root, const std::string& raw,
   const fs::path lexical = in.lexically_normal();
   const std::string name = lexical.filename().string();
   if (!PlnaDirName(name)) {
-    if (why) *why = "DENIED: ingest path";
+    if (why)
+      *why = "DENIED: ingest path";
     return false;
   }
   if (lexical.parent_path().lexically_normal().string() != seed.string()) {
-    if (why) *why = "DENIED: path escape";
+    if (why)
+      *why = "DENIED: path escape";
     return false;
   }
   std::string path_why;
   if (!WalkNoSymlink(lexical, &path_why)) {
-    if (why) *why = path_why.empty() ? "DENIED: ingest path" : path_why;
+    if (why)
+      *why = path_why.empty() ? "DENIED: ingest path" : path_why;
     return false;
   }
-  if (clean) *clean = lexical.string();
+  if (clean)
+    *clean = lexical.string();
   return true;
 }
 
 bool FirstSeedPlna(const std::string& root, std::string* clean, std::string* why) {
   const fs::path sys = ResolveSysroot(root, why);
-  if (sys.empty()) return false;
+  if (sys.empty())
+    return false;
   const fs::path seed = (sys / "plna" / "seed-packages").lexically_normal();
   std::string seed_why;
   if (!WalkNoSymlink(seed, &seed_why)) {
@@ -345,7 +370,8 @@ bool FirstSeedPlna(const std::string& root, std::string* clean, std::string* why
   std::error_code ec;
   fs::directory_iterator it(seed, ec), end;
   if (ec) {
-    if (why) *why = "DENIED: seed-packages";
+    if (why)
+      *why = "DENIED: seed-packages";
     return false;
   }
   std::vector<std::string> names;
@@ -354,11 +380,13 @@ bool FirstSeedPlna(const std::string& root, std::string* clean, std::string* why
     const auto st = it->symlink_status(sec);
     if (!sec && !fs::is_symlink(st) && fs::is_directory(st)) {
       const std::string name = it->path().filename().string();
-      if (PlnaDirName(name)) names.push_back(name);
+      if (PlnaDirName(name))
+        names.push_back(name);
     }
     it.increment(ec);
     if (ec) {
-      if (why) *why = "DENIED: seed-packages";
+      if (why)
+        *why = "DENIED: seed-packages";
       return false;
     }
   }
@@ -367,11 +395,13 @@ bool FirstSeedPlna(const std::string& root, std::string* clean, std::string* why
     std::string one;
     std::string one_why;
     if (IngestPathOk(root, (seed / name).string(), &one, &one_why)) {
-      if (clean) *clean = std::move(one);
+      if (clean)
+        *clean = std::move(one);
       return true;
     }
   }
-  if (why) *why = "DENIED: no seed package";
+  if (why)
+    *why = "DENIED: no seed package";
   return false;
 }
 
@@ -394,8 +424,7 @@ CatalogOutcome DoCatalog(const Options& opt) {
     return out;
   }
   plna::sdk::Client client(opt.root, opt.token);
-  const auto res =
-      client.Call(kStored, "catalog_list", kStoreRead, nlohmann::json::object());
+  const auto res = client.Call(kStored, "catalog_list", kStoreRead, nlohmann::json::object());
   if (!res.ok) {
     out.status = AsDenied(res.error);
     return out;
@@ -412,9 +441,8 @@ CatalogOutcome DoCatalog(const Options& opt) {
       return out;
     }
     for (const auto& p : arr) {
-      if (!p.is_object() || !p.contains("id") || !p["id"].is_string() ||
-          !p.contains("version") || !p["version"].is_string() ||
-          !p.contains("publisher") || !p["publisher"].is_string()) {
+      if (!p.is_object() || !p.contains("id") || !p["id"].is_string() || !p.contains("version") ||
+          !p["version"].is_string() || !p.contains("publisher") || !p["publisher"].is_string()) {
         out.rows.clear();
         out.status = "DENIED: catalog entry";
         return out;
@@ -440,8 +468,7 @@ CatalogOutcome DoCatalog(const Options& opt) {
   return out;
 }
 
-CallOutcome DoInstall(const Options& opt, const std::string& id,
-                      const std::string& ver) {
+CallOutcome DoInstall(const Options& opt, const std::string& id, const std::string& ver) {
   CallOutcome out;
   if (!SafeToken(id) || !SafeToken(ver)) {
     out.status = "DENIED: package id/version";
@@ -507,12 +534,15 @@ void ApplyCatalog(State& st, CatalogOutcome cat) {
 }
 
 bool PackageIdOk(std::string_view name) {
-  if (name.size() < 3 || name.size() > 128) return false;
-  if (name.find("..") != std::string_view::npos) return false;
+  if (name.size() < 3 || name.size() > 128)
+    return false;
+  if (name.find("..") != std::string_view::npos)
+    return false;
   for (unsigned char c : name) {
-    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-';
-    if (!ok) return false;
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-';
+    if (!ok)
+      return false;
   }
   return true;
 }
@@ -531,7 +561,8 @@ void RefreshInstalled(State& st) {
   const fs::path apps = (sys / "data" / "apps").lexically_normal();
   std::error_code ec;
   const auto root_st = fs::symlink_status(apps, ec);
-  if (ec || !fs::is_directory(root_st) || fs::is_symlink(root_st)) return;
+  if (ec || !fs::is_directory(root_st) || fs::is_symlink(root_st))
+    return;
   for (fs::directory_iterator it(apps, ec), end; it != end; it.increment(ec)) {
     if (ec) {
       st.installed.clear();
@@ -539,9 +570,11 @@ void RefreshInstalled(State& st) {
     }
     std::error_code sec;
     const auto stt = it->symlink_status(sec);
-    if (sec || fs::is_symlink(stt) || !fs::is_directory(stt)) continue;
+    if (sec || fs::is_symlink(stt) || !fs::is_directory(stt))
+      continue;
     const std::string name = it->path().filename().string();
-    if (PackageIdOk(name)) st.installed.push_back(name);
+    if (PackageIdOk(name))
+      st.installed.push_back(name);
   }
   std::sort(st.installed.begin(), st.installed.end());
 }
@@ -575,15 +608,18 @@ bool BackendDown(std::string_view err) {
 }
 
 LinkState ClassifyBroker(const plna::sdk::Result& r) {
-  if (r.ok) return LinkState::Online;
-  if (TransportDown(r.error) || BackendDown(r.error)) return LinkState::Offline;
+  if (r.ok)
+    return LinkState::Online;
+  if (TransportDown(r.error) || BackendDown(r.error))
+    return LinkState::Offline;
   return LinkState::Unknown;  // DENIED / missing token — fail closed, not green
 }
 
 LinkState ProbeIpcd(const std::string& root) {
   const std::string path = plna::ipc::DefaultIpcdSocket(root);
   const int fd = plna::ipc::ConnectUnix(path);
-  if (fd < 0) return LinkState::Offline;
+  if (fd < 0)
+    return LinkState::Offline;
   plna::ipc::CloseFd(fd);
   return LinkState::Online;
 }
@@ -607,14 +643,11 @@ void RefreshBrokers(State& st) {
     return;
   }
   plna::sdk::Client client(st.opt.root, st.opt.token);
-  const auto stored =
-      client.Call(kStored, "status", kStoreRead, nlohmann::json::object());
+  const auto stored = client.Call(kStored, "status", kStoreRead, nlohmann::json::object());
   st.stored_link = ClassifyBroker(stored);
-  const auto netd =
-      client.Call(kNetd, "status", kNetwork, nlohmann::json::object());
+  const auto netd = client.Call(kNetd, "status", kNetwork, nlohmann::json::object());
   st.netd_link = ClassifyBroker(netd);
-  const auto upd =
-      client.Call(kUpdated, "status", kSysUpdate, nlohmann::json::object());
+  const auto upd = client.Call(kUpdated, "status", kSysUpdate, nlohmann::json::object());
   st.updated_link = ClassifyBroker(upd);
   if (upd.ok && upd.body.is_object()) {
     st.update_slot = upd.body.value("active_slot", std::string("-"));
@@ -638,9 +671,8 @@ void RefreshBrokersIfDue(State& st, bool force = false) {
   const auto prev_stored = st.stored_link;
   const auto prev_updated = st.updated_link;
   RefreshBrokers(st);
-  if (st.ipcd_link != prev_ipcd || st.netd_link != prev_netd ||
-      st.stored_link != prev_stored || st.updated_link != prev_updated ||
-      st.nav == DashNav::Home) {
+  if (st.ipcd_link != prev_ipcd || st.netd_link != prev_netd || st.stored_link != prev_stored ||
+      st.updated_link != prev_updated || st.nav == DashNav::Home) {
     st.dirty = true;
   }
 }
@@ -652,11 +684,14 @@ void RefreshList(State& st) {
     fs::create_directories(st.opt.enrolls_dir, ec);
   }
   for (const auto& e : fs::directory_iterator(st.opt.enrolls_dir, ec)) {
-    if (!e.is_regular_file()) continue;
-    if (e.path().extension() == ".json") st.profiles.push_back(e.path().filename().string());
+    if (!e.is_regular_file())
+      continue;
+    if (e.path().extension() == ".json")
+      st.profiles.push_back(e.path().filename().string());
   }
   std::sort(st.profiles.begin(), st.profiles.end());
-  if (st.selected >= static_cast<int>(st.profiles.size())) st.selected = 0;
+  if (st.selected >= static_cast<int>(st.profiles.size()))
+    st.selected = 0;
 }
 
 bool MintProfile(State& st) {
@@ -664,15 +699,14 @@ bool MintProfile(State& st) {
     st.status = "DENIED: missing capability token";
     return false;
   }
-  if (st.opt.scope.find('/') != std::string::npos ||
-      st.opt.scope.find("..") != std::string::npos ||
-      st.opt.role.find('/') != std::string::npos ||
-      st.opt.role.find("..") != std::string::npos) {
+  if (st.opt.scope.find('/') != std::string::npos || st.opt.scope.find("..") != std::string::npos ||
+      st.opt.role.find('/') != std::string::npos || st.opt.role.find("..") != std::string::npos) {
     st.status = "DENIED: bad scope/role";
     return false;
   }
   int ttl = st.opt.ttl_sec;
-  if (ttl <= 0) ttl = 300;
+  if (ttl <= 0)
+    ttl = 300;
   if (ttl > 900) {
     st.status = "DENIED: ttl_sec exceeds max";
     return false;
@@ -692,13 +726,11 @@ bool MintProfile(State& st) {
     return false;
   }
   const auto path = res.body.value("path", "");
-  const auto leaf = path.empty() ? std::string("enroll")
-                                 : fs::path(path).filename().string();
+  const auto leaf = path.empty() ? std::string("enroll") : fs::path(path).filename().string();
   st.status = "minted " + leaf + " (ipcd/securityd)";
   // Prefer listing under sysroot enrolls (securityd write) when root is set.
   if (!st.opt.root.empty()) {
-    st.opt.enrolls_dir =
-        (fs::path(st.opt.root) / "data" / "hub" / "enrolls").string();
+    st.opt.enrolls_dir = (fs::path(st.opt.root) / "data" / "hub" / "enrolls").string();
   }
   RefreshList(st);
   return true;
@@ -717,8 +749,7 @@ void RoundedRect(cairo_t* cr, double x, double y, double w, double h, double r) 
   cairo_close_path(cr);
 }
 
-void DrawButton(cairo_t* cr, int x, int y, int w, int h, const char* label,
-                bool active) {
+void DrawButton(cairo_t* cr, int x, int y, int w, int h, const char* label, bool active) {
   RoundedRect(cr, x, y, w, h, 8);
   cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, active ? 0.42 : 0.18);
   cairo_fill(cr);
@@ -743,8 +774,16 @@ void DrawNavItem(cairo_t* cr, int index, const char* label, bool active) {
   cairo_show_text(cr, label);
 }
 
-void DrawPackageCard(cairo_t* cr, int x, int y, int w, int h, const char* title,
-                     const char* sub, bool selected, double tint_r, double tint_g,
+void DrawPackageCard(cairo_t* cr,
+                     int x,
+                     int y,
+                     int w,
+                     int h,
+                     const char* title,
+                     const char* sub,
+                     bool selected,
+                     double tint_r,
+                     double tint_g,
                      double tint_b) {
   RoundedRect(cr, x, y, w, h, 12);
   cairo_set_source_rgb(cr, tint_r, tint_g, tint_b);
@@ -882,8 +921,7 @@ void DrawRefreshIcon(cairo_t* cr, int x, int y, int w, int h, bool hot) {
   cairo_fill(cr);
 }
 
-void DrawHubCell(cairo_t* cr, int index, const char* title, const char* sub,
-                 bool hovered) {
+void DrawHubCell(cairo_t* cr, int index, const char* title, const char* sub, bool hovered) {
   int x = 0, y = 0, w = 0, h = 0;
   HubCellRect(index, &x, &y, &w, &h);
   RoundedRect(cr, x, y, w, h, 14);
@@ -933,8 +971,7 @@ void DrawHubCell(cairo_t* cr, int index, const char* title, const char* sub,
   cairo_show_text(cr, sub);
 }
 
-void DrawLinkPill(cairo_t* cr, int* x_right, int y, const char* name,
-                  LinkState st) {
+void DrawLinkPill(cairo_t* cr, int* x_right, int y, const char* name, LinkState st) {
   const char* lab = LinkLabel(st);
   const std::string text = std::string(name) + ": " + lab;
   cairo_set_font_size(cr, 11);
@@ -967,10 +1004,13 @@ void DrawLinkPill(cairo_t* cr, int* x_right, int y, const char* name,
 }
 
 void Paint(State& st) {
-  if (!st.pixels || st.width < 64 || st.height < 64) return;
-  cairo_surface_t* cs = cairo_image_surface_create_for_data(
-      static_cast<unsigned char*>(st.pixels), CAIRO_FORMAT_ARGB32, st.width,
-      st.height, st.width * 4);
+  if (!st.pixels || st.width < 64 || st.height < 64)
+    return;
+  cairo_surface_t* cs = cairo_image_surface_create_for_data(static_cast<unsigned char*>(st.pixels),
+                                                            CAIRO_FORMAT_ARGB32,
+                                                            st.width,
+                                                            st.height,
+                                                            st.width * 4);
   cairo_t* cr = cairo_create(cs);
 
   // Dark Hub shell (matches PLNA OS HUD).
@@ -1009,7 +1049,7 @@ void Paint(State& st) {
 
   const std::string& line = (st.nav == DashNav::Enroll)    ? st.status
                             : (st.nav == DashNav::Updates) ? st.update_status
-                                                          : st.store_status;
+                                                           : st.store_status;
   cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
   cairo_set_font_size(cr, 12);
   cairo_move_to(cr, kContentX, 48);
@@ -1019,14 +1059,12 @@ void Paint(State& st) {
   const double card_a2 = 0.09, card_b2 = 0.12, card_c2 = 0.11;
 
   if (st.nav == DashNav::Home) {
-    const std::string apps_sub =
-        std::to_string(st.installed.size()) + " on device";
-    const std::string cat_sub =
-        std::to_string(st.store_rows.size()) + " signed";
+    const std::string apps_sub = std::to_string(st.installed.size()) + " on device";
+    const std::string cat_sub = std::to_string(st.store_rows.size()) + " signed";
     const std::string upd_sub = std::string("OTA ") + LinkLabel(st.updated_link);
     const std::string set_sub = "F2 Control Plane";
-    const std::string brk_sub = std::string("ipcd ") + LinkLabel(st.ipcd_link) +
-                                " · netd " + LinkLabel(st.netd_link);
+    const std::string brk_sub =
+        std::string("ipcd ") + LinkLabel(st.ipcd_link) + " · netd " + LinkLabel(st.netd_link);
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
     cairo_set_font_size(cr, 26);
     cairo_move_to(cr, kContentX, 84);
@@ -1036,21 +1074,34 @@ void Paint(State& st) {
     cairo_move_to(cr, kContentX, 108);
     cairo_show_text(cr, "Site cells only — not a file manager (Security by devopstem)");
 
-    DrawHubCell(cr, static_cast<int>(HubCell::Apps), "Apps", apps_sub.c_str(),
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Apps),
+                "Apps",
+                apps_sub.c_str(),
                 st.hover_cell == static_cast<int>(HubCell::Apps));
-    DrawHubCell(cr, static_cast<int>(HubCell::Catalog), "Catalog",
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Catalog),
+                "Catalog",
                 cat_sub.c_str(),
                 st.hover_cell == static_cast<int>(HubCell::Catalog));
-    DrawHubCell(cr, static_cast<int>(HubCell::Updates), "Updates",
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Updates),
+                "Updates",
                 upd_sub.c_str(),
                 st.hover_cell == static_cast<int>(HubCell::Updates));
-    DrawHubCell(cr, static_cast<int>(HubCell::Settings), "Settings",
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Settings),
+                "Settings",
                 set_sub.c_str(),
                 st.hover_cell == static_cast<int>(HubCell::Settings));
-    DrawHubCell(cr, static_cast<int>(HubCell::Brokers), "Brokers",
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Brokers),
+                "Brokers",
                 brk_sub.c_str(),
                 st.hover_cell == static_cast<int>(HubCell::Brokers));
-    DrawHubCell(cr, static_cast<int>(HubCell::Seeds), "Seeds",
+    DrawHubCell(cr,
+                static_cast<int>(HubCell::Seeds),
+                "Seeds",
                 "→ terminals",
                 st.hover_cell == static_cast<int>(HubCell::Seeds));
 
@@ -1066,33 +1117,54 @@ void Paint(State& st) {
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 13);
     cairo_move_to(cr, kContentX, 102);
-    cairo_show_text(
-        cr, "Store is read-only here · Wi‑Fi / PIN / reset live in F2 Settings");
+    cairo_show_text(cr, "Store is read-only here · Wi‑Fi / PIN / reset live in F2 Settings");
 
-    DrawPackageCard(cr, kContentX, 130, 400, 100, "About",
-                    "PLNA Hub · Security by devopstem", false, card_a, card_b,
+    DrawPackageCard(cr,
+                    kContentX,
+                    130,
+                    400,
+                    100,
+                    "About",
+                    "PLNA Hub · Security by devopstem",
+                    false,
+                    card_a,
+                    card_b,
                     card_c);
-    const std::string brk = std::string("ipcd ") + LinkLabel(st.ipcd_link) +
-                            " · netd " + LinkLabel(st.netd_link) + " · stored " +
-                            LinkLabel(st.stored_link);
-    DrawPackageCard(cr, kContentX + 420, 130, 400, 100, "Brokers", brk.c_str(),
-                    false, card_a2, card_b2, card_c2);
-    const std::string ota = std::string("updated ") + LinkLabel(st.updated_link) +
-                            " · " + st.update_slot;
-    DrawPackageCard(cr, kContentX, 250, 400, 100, "OTA status", ota.c_str(),
-                    false, card_a, card_b, card_c);
-    DrawPackageCard(cr, kContentX + 420, 250, 400, 100, "Open system Settings",
-                    "Press F2 — Network, System, Privacy (Owner PIN)", false,
-                    card_a2, card_b2, card_c2);
+    const std::string brk = std::string("ipcd ") + LinkLabel(st.ipcd_link) + " · netd " +
+                            LinkLabel(st.netd_link) + " · stored " + LinkLabel(st.stored_link);
+    DrawPackageCard(cr,
+                    kContentX + 420,
+                    130,
+                    400,
+                    100,
+                    "Brokers",
+                    brk.c_str(),
+                    false,
+                    card_a2,
+                    card_b2,
+                    card_c2);
+    const std::string ota =
+        std::string("updated ") + LinkLabel(st.updated_link) + " · " + st.update_slot;
+    DrawPackageCard(
+        cr, kContentX, 250, 400, 100, "OTA status", ota.c_str(), false, card_a, card_b, card_c);
+    DrawPackageCard(cr,
+                    kContentX + 420,
+                    250,
+                    400,
+                    100,
+                    "Open system Settings",
+                    "Press F2 — Network, System, Privacy (Owner PIN)",
+                    false,
+                    card_a2,
+                    card_b2,
+                    card_c2);
     DrawButton(cr, kBtnX, 56, kBtnW, kBtnH, "Refresh brokers", true);
     cairo_set_source_rgb(cr, 0.50, 0.56, 0.52);
     cairo_set_font_size(cr, 12);
     cairo_move_to(cr, kContentX, 400);
-    cairo_show_text(
-        cr, "Network & Owner password changes: F2 System Settings only");
+    cairo_show_text(cr, "Network & Owner password changes: F2 System Settings only");
   } else if (st.nav == DashNav::Installed) {
-    const std::string count =
-        std::to_string(st.installed.size()) + " apps in data/apps";
+    const std::string count = std::to_string(st.installed.size()) + " apps in data/apps";
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
     cairo_set_font_size(cr, 24);
     cairo_move_to(cr, kContentX, 78);
@@ -1111,10 +1183,17 @@ void Paint(State& st) {
     for (size_t i = 0; i < st.installed.size() && i < kMaxRows; ++i) {
       const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
       const std::string title = Clip(st.installed[i], 52);
-      DrawPackageCard(cr, kListX, y, kListW, kCardH, title.c_str(),
+      DrawPackageCard(cr,
+                      kListX,
+                      y,
+                      kListW,
+                      kCardH,
+                      title.c_str(),
                       "local package cell",
-                      static_cast<int>(i) == st.selected_installed, card_a,
-                      card_b, card_c);
+                      static_cast<int>(i) == st.selected_installed,
+                      card_a,
+                      card_b,
+                      card_c);
     }
   } else if (st.nav == DashNav::Catalog) {
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
@@ -1138,17 +1217,27 @@ void Paint(State& st) {
       cairo_move_to(cr, kContentX, 160);
       cairo_show_text(cr, "Catalog empty — ingest seed or check token.");
     }
-    static const double kTints[][3] = {
-        {0.08, 0.10, 0.16}, {0.08, 0.14, 0.11}, {0.14, 0.10, 0.08},
-        {0.11, 0.09, 0.14}, {0.09, 0.12, 0.14}};
+    static const double kTints[][3] = {{0.08, 0.10, 0.16},
+                                       {0.08, 0.14, 0.11},
+                                       {0.14, 0.10, 0.08},
+                                       {0.11, 0.09, 0.14},
+                                       {0.09, 0.12, 0.14}};
     for (size_t i = 0; i < st.store_rows.size() && i < kMaxRows; ++i) {
       const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
       const auto& t = kTints[i % 5];
       const std::string title = Clip(st.store_rows[i].id, 40);
-      const std::string sub = Clip(
-          st.store_rows[i].version + "  ·  " + st.store_rows[i].publisher, 48);
-      DrawPackageCard(cr, kListX, y, kListW, kCardH, title.c_str(), sub.c_str(),
-                      static_cast<int>(i) == st.selected_store, t[0], t[1],
+      const std::string sub =
+          Clip(st.store_rows[i].version + "  ·  " + st.store_rows[i].publisher, 48);
+      DrawPackageCard(cr,
+                      kListX,
+                      y,
+                      kListW,
+                      kCardH,
+                      title.c_str(),
+                      sub.c_str(),
+                      static_cast<int>(i) == st.selected_store,
+                      t[0],
+                      t[1],
                       t[2]);
     }
   } else if (st.nav == DashNav::Updates) {
@@ -1162,14 +1251,21 @@ void Paint(State& st) {
     cairo_show_text(cr, "OS OTA via updated · package catalog via stored");
     DrawButton(cr, kBtnX, 56, kBtnW, kBtnH, "Refresh status", true);
 
-    const std::string ota_sub =
-        std::string("updated: ") + LinkLabel(st.updated_link);
-    const std::string slot_sub = "active=" + st.update_slot +
-                                 "  state=" + st.update_state;
-    DrawPackageCard(cr, kContentX, 140, 400, 100, "System OTA", ota_sub.c_str(),
-                    false, card_a, card_b, card_c);
-    DrawPackageCard(cr, kContentX + 420, 140, 400, 100, "Slot", slot_sub.c_str(),
-                    false, card_a2, card_b2, card_c2);
+    const std::string ota_sub = std::string("updated: ") + LinkLabel(st.updated_link);
+    const std::string slot_sub = "active=" + st.update_slot + "  state=" + st.update_state;
+    DrawPackageCard(
+        cr, kContentX, 140, 400, 100, "System OTA", ota_sub.c_str(), false, card_a, card_b, card_c);
+    DrawPackageCard(cr,
+                    kContentX + 420,
+                    140,
+                    400,
+                    100,
+                    "Slot",
+                    slot_sub.c_str(),
+                    false,
+                    card_a2,
+                    card_b2,
+                    card_c2);
 
     cairo_set_source_rgb(cr, 0.85, 0.92, 0.85);
     cairo_set_font_size(cr, 16);
@@ -1185,15 +1281,22 @@ void Paint(State& st) {
       for (size_t i = 0; i < n; ++i) {
         const int y = 300 + static_cast<int>(i) * (kCardH + kCardGap);
         const bool on_device =
-            std::find(st.installed.begin(), st.installed.end(),
-                      st.store_rows[i].id) != st.installed.end();
+            std::find(st.installed.begin(), st.installed.end(), st.store_rows[i].id) !=
+            st.installed.end();
         const std::string title = Clip(st.store_rows[i].id, 40);
         const std::string sub =
-            Clip(st.store_rows[i].version + (on_device ? "  ·  installed"
-                                                      : "  ·  available"),
-                 48);
-        DrawPackageCard(cr, kContentX, y, 640, kCardH, title.c_str(),
-                        sub.c_str(), false, card_a, card_b, card_c);
+            Clip(st.store_rows[i].version + (on_device ? "  ·  installed" : "  ·  available"), 48);
+        DrawPackageCard(cr,
+                        kContentX,
+                        y,
+                        640,
+                        kCardH,
+                        title.c_str(),
+                        sub.c_str(),
+                        false,
+                        card_a,
+                        card_b,
+                        card_c);
       }
     }
   } else {
@@ -1208,16 +1311,23 @@ void Paint(State& st) {
     for (size_t i = 0; i < st.profiles.size() && i < kMaxRows; ++i) {
       const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
       const std::string title = Clip(st.profiles[i], 52);
-      DrawPackageCard(cr, kListX, y, kListW, kCardH, title.c_str(),
-                      "enroll profile", static_cast<int>(i) == st.selected,
-                      card_a, card_b, card_c);
+      DrawPackageCard(cr,
+                      kListX,
+                      y,
+                      kListW,
+                      kCardH,
+                      title.c_str(),
+                      "enroll profile",
+                      static_cast<int>(i) == st.selected,
+                      card_a,
+                      card_b,
+                      card_c);
     }
     DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 12);
     const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
-                             "  hub=" + st.opt.hub_ipv4 + ":" +
-                             std::to_string(st.opt.hub_port);
+                             "  hub=" + st.opt.hub_ipv4 + ":" + std::to_string(st.opt.hub_port);
     cairo_move_to(cr, kBtnX, 230);
     cairo_show_text(cr, Clip(meta, 40).c_str());
   }
@@ -1238,7 +1348,8 @@ void EnsureBuffer(State& st) {
   }
   st.buf_size = static_cast<size_t>(st.width) * static_cast<size_t>(st.height) * 4;
   const int fd = ::memfd_create("hub-dash", MFD_CLOEXEC);
-  if (fd < 0) return;
+  if (fd < 0)
+    return;
   if (::ftruncate(fd, static_cast<off_t>(st.buf_size)) < 0) {
     ::close(fd);
     return;
@@ -1251,16 +1362,18 @@ void EnsureBuffer(State& st) {
   }
   wl_shm_pool* pool = wl_shm_create_pool(st.shm, fd, static_cast<int32_t>(st.buf_size));
   ::close(fd);
-  st.buffer = wl_shm_pool_create_buffer(pool, 0, st.width, st.height, st.width * 4,
-                                       WL_SHM_FORMAT_ARGB8888);
+  st.buffer =
+      wl_shm_pool_create_buffer(pool, 0, st.width, st.height, st.width * 4, WL_SHM_FORMAT_ARGB8888);
   wl_shm_pool_destroy(pool);
 }
 
 void Commit(State& st) {
-  if (!st.configured) return;
+  if (!st.configured)
+    return;
   EnsureBuffer(st);
   Paint(st);
-  if (!st.buffer) return;
+  if (!st.buffer)
+    return;
   wl_surface_attach(st.surface, st.buffer, 0, 0);
   wl_surface_damage(st.surface, 0, 0, st.width, st.height);
   wl_surface_commit(st.surface);
@@ -1275,13 +1388,13 @@ int HitHubCell(double x, double y) {
   for (int i = 0; i < kHubCellCount; ++i) {
     int cx = 0, cy = 0, cw = 0, ch = 0;
     HubCellRect(i, &cx, &cy, &cw, &ch);
-    if (Hit(x, y, cx, cy, cw, ch)) return i;
+    if (Hit(x, y, cx, cy, cw, ch))
+      return i;
   }
   return -1;
 }
 
-void PointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t sx,
-                   wl_fixed_t sy) {
+void PointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t sx, wl_fixed_t sy) {
   auto* st = static_cast<State*>(data);
   st->px = wl_fixed_to_double(sx);
   st->py = wl_fixed_to_double(sy);
@@ -1300,14 +1413,15 @@ void PointerMotion(void* data, wl_pointer*, uint32_t, wl_fixed_t sx,
     Commit(*st);
   }
 }
-void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
-                   uint32_t state) {
+void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button, uint32_t state) {
   auto* st = static_cast<State*>(data);
-  if (button != 0x110u || state != WL_POINTER_BUTTON_STATE_PRESSED) return;
+  if (button != 0x110u || state != WL_POINTER_BUTTON_STATE_PRESSED)
+    return;
 
   // Sidebar nav
   for (int i = 0; i < kNavCount; ++i) {
-    if (!Hit(st->px, st->py, 12, NavY(i), kSideW - 24, kNavH)) continue;
+    if (!Hit(st->px, st->py, 12, NavY(i), kSideW - 24, kNavH))
+      continue;
     if (i == 0) {
       st->nav = DashNav::Home;
       RefreshInstalled(*st);
@@ -1344,18 +1458,18 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       BrokersRefreshRect(&rx, &ry, &rw, &rh);
       if (Hit(st->px, st->py, rx, ry, rw, rh)) {
         RefreshBrokers(*st);
-        st->store_status =
-            std::string("refreshed · ipcd=") + LinkLabel(st->ipcd_link) +
-            " netd=" + LinkLabel(st->netd_link) +
-            " stored=" + LinkLabel(st->stored_link) +
-            " updated=" + LinkLabel(st->updated_link);
+        st->store_status = std::string("refreshed · ipcd=") + LinkLabel(st->ipcd_link) +
+                           " netd=" + LinkLabel(st->netd_link) +
+                           " stored=" + LinkLabel(st->stored_link) +
+                           " updated=" + LinkLabel(st->updated_link);
         st->dirty = true;
         Commit(*st);
         return;
       }
     }
     const int cell = HitHubCell(st->px, st->py);
-    if (cell < 0) return;
+    if (cell < 0)
+      return;
     switch (static_cast<HubCell>(cell)) {
       case HubCell::Apps:
         st->nav = DashNav::Installed;
@@ -1381,17 +1495,14 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
         // Body click = same as refresh (status glance stays on Home).
         RefreshBrokers(*st);
         st->store_status =
-            std::string("ipcd=") + LinkLabel(st->ipcd_link) +
-            " netd=" + LinkLabel(st->netd_link) +
-            " stored=" + LinkLabel(st->stored_link) +
-            " updated=" + LinkLabel(st->updated_link);
+            std::string("ipcd=") + LinkLabel(st->ipcd_link) + " netd=" + LinkLabel(st->netd_link) +
+            " stored=" + LinkLabel(st->stored_link) + " updated=" + LinkLabel(st->updated_link);
         break;
       case HubCell::Seeds:
         // Local seed-packages → ingest into hub store for terminal enroll.
         st->nav = DashNav::Catalog;
         ApplyCatalog(*st, DoCatalog(st->opt));
-        st->store_status =
-            "Seeds = plna/seed-packages → Ingest (terminals get signed .plna)";
+        st->store_status = "Seeds = plna/seed-packages → Ingest (terminals get signed .plna)";
         break;
     }
     st->dirty = true;
@@ -1413,9 +1524,8 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
   if (st->nav == DashNav::Settings) {
     if (Hit(st->px, st->py, kBtnX, 56, kBtnW, kBtnH)) {
       RefreshBrokers(*st);
-      st->store_status =
-          std::string("brokers · ipcd=") + LinkLabel(st->ipcd_link) +
-          " netd=" + LinkLabel(st->netd_link);
+      st->store_status = std::string("brokers · ipcd=") + LinkLabel(st->ipcd_link) +
+                         " netd=" + LinkLabel(st->netd_link);
       st->dirty = true;
       Commit(*st);
     }
@@ -1493,7 +1603,8 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       const auto& row = st->store_rows[static_cast<size_t>(st->selected_store)];
       const auto inst = DoInstall(st->opt, row.id, row.version);
       st->store_status = inst.status;
-      if (inst.ok) RefreshInstalled(*st);
+      if (inst.ok)
+        RefreshInstalled(*st);
       if (!inst.ok && st->opt.token.empty()) {
         st->store_rows.clear();
         st->selected_store = 0;
@@ -1525,16 +1636,14 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
   for (size_t i = 0; i < st->store_rows.size() && i < kMaxRows; ++i) {
     if (HitCard(st->px, st->py, static_cast<int>(i))) {
       st->selected_store = static_cast<int>(i);
-      st->store_status = "selected " + st->store_rows[i].id + " " +
-                         st->store_rows[i].version;
+      st->store_status = "selected " + st->store_rows[i].id + " " + st->store_rows[i].version;
       st->dirty = true;
       Commit(*st);
       return;
     }
   }
 }
-void PointerEnter(void* data, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t sx,
-                  wl_fixed_t sy) {
+void PointerEnter(void* data, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t sx, wl_fixed_t sy) {
   auto* st = static_cast<State*>(data);
   st->px = wl_fixed_to_double(sx);
   st->py = wl_fixed_to_double(sy);
@@ -1573,29 +1682,30 @@ void SeatCaps(void* data, wl_seat* seat, uint32_t caps) {
 void SeatName(void*, wl_seat*, const char*) {}
 const wl_seat_listener kSeatListener = {SeatCaps, SeatName};
 
-void RegistryGlobal(void* data, wl_registry* registry, uint32_t name,
-                    const char* iface, uint32_t version) {
+void RegistryGlobal(
+    void* data, wl_registry* registry, uint32_t name, const char* iface, uint32_t version) {
   (void)version;
   auto* st = static_cast<State*>(data);
   if (std::strcmp(iface, "wl_compositor") == 0) {
-    st->compositor = static_cast<wl_compositor*>(
-        wl_registry_bind(registry, name, &wl_compositor_interface, 4));
+    st->compositor =
+        static_cast<wl_compositor*>(wl_registry_bind(registry, name, &wl_compositor_interface, 4));
   } else if (std::strcmp(iface, "wl_shm") == 0) {
-    st->shm = static_cast<wl_shm*>(
-        wl_registry_bind(registry, name, &wl_shm_interface, 1));
+    st->shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
   } else if (std::strcmp(iface, "xdg_wm_base") == 0) {
-    st->wm_base = static_cast<xdg_wm_base*>(
-        wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
+    st->wm_base =
+        static_cast<xdg_wm_base*>(wl_registry_bind(registry, name, &xdg_wm_base_interface, 1));
   } else if (std::strcmp(iface, "wl_seat") == 0) {
-    st->seat = static_cast<wl_seat*>(wl_registry_bind(
-        registry, name, &wl_seat_interface, version >= 5 ? 5 : version));
+    st->seat = static_cast<wl_seat*>(
+        wl_registry_bind(registry, name, &wl_seat_interface, version >= 5 ? 5 : version));
     wl_seat_add_listener(st->seat, &kSeatListener, st);
   }
 }
 void RegistryRemove(void*, wl_registry*, uint32_t) {}
 const wl_registry_listener kRegistryListener = {RegistryGlobal, RegistryRemove};
 
-void XdgPing(void*, xdg_wm_base* wm, uint32_t serial) { xdg_wm_base_pong(wm, serial); }
+void XdgPing(void*, xdg_wm_base* wm, uint32_t serial) {
+  xdg_wm_base_pong(wm, serial);
+}
 const xdg_wm_base_listener kWmListener = {XdgPing};
 
 void XdgConfigure(void* data, xdg_surface* surf, uint32_t serial) {
@@ -1608,30 +1718,30 @@ const xdg_surface_listener kXdgSurfListener = {XdgConfigure};
 
 void TopConfigure(void* data, xdg_toplevel*, int32_t w, int32_t h, wl_array*) {
   auto* st = static_cast<State*>(data);
-  if (w > 0) st->width = w;
-  if (h > 0) st->height = h;
+  if (w > 0)
+    st->width = w;
+  if (h > 0)
+    st->height = h;
 }
 void TopClose(void* data, xdg_toplevel*) {
   static_cast<State*>(data)->running = false;
 }
 void TopBounds(void*, xdg_toplevel*, int32_t, int32_t) {}
 void TopCaps(void*, xdg_toplevel*, wl_array*) {}
-const xdg_toplevel_listener kTopListener = {TopConfigure, TopClose, TopBounds,
-                                            TopCaps};
+const xdg_toplevel_listener kTopListener = {TopConfigure, TopClose, TopBounds, TopCaps};
 
 void PrintHelp() {
-  std::cerr
-      << "hub-dashboard — enroll + hub store (Security by devopstem)\n"
-      << "  hub-dashboard --list --enrolls-dir <dir>\n"
-      << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
-      << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
-      << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
-      << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
-      << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
-      << "Store + enroll.mint use plna::sdk::Client → ipcd (run/plna-app-ipc).\n"
-      << "Apps never open site-hub.seed. Missing token is DENIED.\n"
-      << "Ingest only absolute .plna dirs under {sysroot}/plna/seed-packages.\n"
-      << "PLNA_SYSROOT / PLNA_CAP_TOKEN supply --root / --token when omitted.\n";
+  std::cerr << "hub-dashboard — enroll + hub store (Security by devopstem)\n"
+            << "  hub-dashboard --list --enrolls-dir <dir>\n"
+            << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
+            << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
+            << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
+            << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
+            << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
+            << "Store + enroll.mint use plna::sdk::Client → ipcd (run/plna-app-ipc).\n"
+            << "Apps never open site-hub.seed. Missing token is DENIED.\n"
+            << "Ingest only absolute .plna dirs under {sysroot}/plna/seed-packages.\n"
+            << "PLNA_SYSROOT / PLNA_CAP_TOKEN supply --root / --token when omitted.\n";
 }
 
 // cppsecurity:S5145 — never stream tainted status/paths to stdout.
@@ -1708,20 +1818,34 @@ int main(int argc, char** argv) {
   State st;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
-    if (a == "--enrolls-dir" && i + 1 < argc) st.opt.enrolls_dir = argv[++i];
-    else if (a == "--hub-id" && i + 1 < argc) st.opt.hub_id = argv[++i];
-    else if (a == "--hub-ipv4" && i + 1 < argc) st.opt.hub_ipv4 = argv[++i];
-    else if (a == "--hub-port" && i + 1 < argc) st.opt.hub_port = std::stoi(argv[++i]);
-    else if (a == "--role" && i + 1 < argc) st.opt.role = argv[++i];
-    else if (a == "--site" && i + 1 < argc) st.opt.site = argv[++i];
-    else if (a == "--scope" && i + 1 < argc) st.opt.scope = argv[++i];
-    else if (a == "--name" && i + 1 < argc) st.opt.name = argv[++i];
-    else if (a == "--ttl-sec" && i + 1 < argc) st.opt.ttl_sec = std::stoi(argv[++i]);
-    else if (a == "--root" && i + 1 < argc) st.opt.root = argv[++i];
-    else if (a == "--token" && i + 1 < argc) st.opt.token = argv[++i];
-    else if (a == "--list") st.opt.headless_list = true;
-    else if (a == "--mint") st.opt.headless_mint = true;
-    else if (a == "--store-list") st.opt.store_list = true;
+    if (a == "--enrolls-dir" && i + 1 < argc)
+      st.opt.enrolls_dir = argv[++i];
+    else if (a == "--hub-id" && i + 1 < argc)
+      st.opt.hub_id = argv[++i];
+    else if (a == "--hub-ipv4" && i + 1 < argc)
+      st.opt.hub_ipv4 = argv[++i];
+    else if (a == "--hub-port" && i + 1 < argc)
+      st.opt.hub_port = std::stoi(argv[++i]);
+    else if (a == "--role" && i + 1 < argc)
+      st.opt.role = argv[++i];
+    else if (a == "--site" && i + 1 < argc)
+      st.opt.site = argv[++i];
+    else if (a == "--scope" && i + 1 < argc)
+      st.opt.scope = argv[++i];
+    else if (a == "--name" && i + 1 < argc)
+      st.opt.name = argv[++i];
+    else if (a == "--ttl-sec" && i + 1 < argc)
+      st.opt.ttl_sec = std::stoi(argv[++i]);
+    else if (a == "--root" && i + 1 < argc)
+      st.opt.root = argv[++i];
+    else if (a == "--token" && i + 1 < argc)
+      st.opt.token = argv[++i];
+    else if (a == "--list")
+      st.opt.headless_list = true;
+    else if (a == "--mint")
+      st.opt.headless_mint = true;
+    else if (a == "--store-list")
+      st.opt.store_list = true;
     else if (a == "--store-install") {
       if (i + 2 >= argc) {
         std::cerr << "DENIED: --store-install needs <id> <ver>\n";
@@ -1745,13 +1869,16 @@ int main(int argc, char** argv) {
 
   if (st.opt.root.empty()) {
     if (const char* e = std::getenv("PLNA_SYSROOT")) {
-      if (*e) st.opt.root = e;
+      if (*e)
+        st.opt.root = e;
     }
   }
-  if (st.opt.root.empty()) st.opt.root = "sysroot";
+  if (st.opt.root.empty())
+    st.opt.root = "sysroot";
   if (st.opt.token.empty()) {
     if (const char* e = std::getenv("PLNA_CAP_TOKEN")) {
-      if (*e) st.opt.token = e;
+      if (*e)
+        st.opt.token = e;
     }
   }
 
@@ -1762,9 +1889,12 @@ int main(int argc, char** argv) {
     std::cerr << "DENIED: conflicting commands\n";
     return 2;
   }
-  if (st.opt.store_list) return HeadlessStoreList(st);
-  if (st.opt.store_install) return HeadlessStoreInstall(st);
-  if (st.opt.store_ingest) return HeadlessStoreIngest(st);
+  if (st.opt.store_list)
+    return HeadlessStoreList(st);
+  if (st.opt.store_install)
+    return HeadlessStoreInstall(st);
+  if (st.opt.store_ingest)
+    return HeadlessStoreIngest(st);
 
   RefreshList(st);
   RefreshInstalled(st);
@@ -1774,7 +1904,8 @@ int main(int argc, char** argv) {
   }
 
   if (st.opt.headless_list) {
-    for (const auto& p : st.profiles) std::cout << p << "\n";
+    for (const auto& p : st.profiles)
+      std::cout << p << "\n";
     std::cout << "count=" << st.profiles.size() << "\n";
     return 0;
   }
@@ -1814,15 +1945,18 @@ int main(int argc, char** argv) {
     }
     wl_display_flush(st.display);
     pollfd pfd{fd, POLLIN, 0};
-    if (::poll(&pfd, 1, 100) < 0) break;
+    if (::poll(&pfd, 1, 100) < 0)
+      break;
     if (pfd.revents & POLLIN) {
       wl_display_read_events(st.display);
-      if (wl_display_dispatch_pending(st.display) < 0) break;
+      if (wl_display_dispatch_pending(st.display) < 0)
+        break;
     } else {
       wl_display_cancel_read(st.display);
     }
     RefreshBrokersIfDue(st, false);
-    if (st.dirty) Commit(st);
+    if (st.dirty)
+      Commit(st);
   }
   return 0;
 }

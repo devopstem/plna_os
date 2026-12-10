@@ -1,13 +1,13 @@
 #include "plna/harden/ro_attest.hpp"
 
-#include "plna/crypto/hash.hpp"
-
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
+
+#include "plna/crypto/hash.hpp"
 
 namespace fs = std::filesystem;
 
@@ -17,25 +17,29 @@ namespace {
 std::string RelUnix(const fs::path& root, const fs::path& file) {
   std::error_code ec;
   const fs::path rel = fs::relative(file, root, ec);
-  if (ec) return file.string();
+  if (ec)
+    return file.string();
   std::string s = rel.generic_string();
   return s;
 }
 
-void CollectFiles(const fs::path& /*root*/, const fs::path& dir,
-                  std::vector<fs::path>& out) {
+void CollectFiles(const fs::path& /*root*/, const fs::path& dir, std::vector<fs::path>& out) {
   std::error_code ec;
-  if (!fs::is_directory(dir, ec) || ec) return;
-  for (auto it = fs::recursive_directory_iterator(
-           dir, fs::directory_options::skip_permission_denied, ec);
-       it != fs::recursive_directory_iterator(); ++it) {
-    if (ec) break;
-    if (!it->is_regular_file(ec) || ec) continue;
+  if (!fs::is_directory(dir, ec) || ec)
+    return;
+  for (auto it =
+           fs::recursive_directory_iterator(dir, fs::directory_options::skip_permission_denied, ec);
+       it != fs::recursive_directory_iterator();
+       ++it) {
+    if (ec)
+      break;
+    if (!it->is_regular_file(ec) || ec)
+      continue;
     out.push_back(it->path());
   }
 }
 
-}
+}  // namespace
 
 std::string ComputeRoManifestList(std::string_view root) {
   const fs::path r(root);
@@ -48,7 +52,8 @@ std::string ComputeRoManifestList(std::string_view root) {
   for (const auto& f : files) {
     try {
       const auto hex = plna::crypto::Sha512HexFile(f.string());
-      if (hex.empty()) continue;
+      if (hex.empty())
+        continue;
       oss << hex << "  " << RelUnix(r, f) << "\n";
     } catch (...) {
       continue;
@@ -93,8 +98,7 @@ bool WriteRoManifest(std::string_view root, std::string& error) {
 }
 
 bool VerifyRoManifest(std::string_view root, std::string& detail) {
-  const fs::path dig_path =
-      fs::path(root) / "security" / "attest" / "ro_manifest.sha512";
+  const fs::path dig_path = fs::path(root) / "security" / "attest" / "ro_manifest.sha512";
   std::ifstream in(dig_path);
   if (!in) {
     detail = "missing security/attest/ro_manifest.sha512";
@@ -103,8 +107,7 @@ bool VerifyRoManifest(std::string_view root, std::string& detail) {
   std::string stored;
   std::getline(in, stored);
   while (!stored.empty() &&
-         (stored.back() == '\r' || stored.back() == ' ' ||
-          stored.back() == '\t')) {
+         (stored.back() == '\r' || stored.back() == ' ' || stored.back() == '\t')) {
     stored.pop_back();
   }
   if (stored.size() != 128) {
@@ -123,10 +126,8 @@ bool VerifyRoManifest(std::string_view root, std::string& detail) {
   return true;
 }
 
-bool MountPolicyOk(std::string_view root, bool require_assets,
-                   std::string& detail) {
-  const fs::path path =
-      fs::path(root) / "data" / "system" / "mount_policy.json";
+bool MountPolicyOk(std::string_view root, bool require_assets, std::string& detail) {
+  const fs::path path = fs::path(root) / "data" / "system" / "mount_policy.json";
   std::ifstream in(path);
   if (!in) {
     detail = require_assets ? "missing data/system/mount_policy.json"
@@ -137,8 +138,8 @@ bool MountPolicyOk(std::string_view root, bool require_assets,
   ss << in.rdbuf();
   const std::string body = ss.str();
   const bool has_noexec = body.find("noexec") != std::string::npos;
-  const bool has_ro = body.find("ro_slots") != std::string::npos ||
-                      body.find("\"ro\"") != std::string::npos;
+  const bool has_ro =
+      body.find("ro_slots") != std::string::npos || body.find("\"ro\"") != std::string::npos;
   if (!has_noexec || !has_ro) {
     detail = "mount_policy.json missing noexec/ro_slots contract";
     return false;
@@ -147,4 +148,4 @@ bool MountPolicyOk(std::string_view root, bool require_assets,
   return true;
 }
 
-}
+}  // namespace plna::harden

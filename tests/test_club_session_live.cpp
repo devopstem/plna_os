@@ -3,24 +3,21 @@
 #include <filesystem>
 #include <iostream>
 
-#include "session_store.hpp"
 #include "plna/ipc/capability.hpp"
+
+#include "session_store.hpp"
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
 int main() {
-  auto need_start = plna::ipc::RequiredPermission("plna.service.datad/v1",
-                                                  "session.pc.start");
+  auto need_start = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.start");
   assert(need_start && *need_start == "plna.permission.SESSION_WRITE");
-  auto need_get =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.get");
+  auto need_get = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.get");
   assert(need_get && *need_get == "plna.permission.SESSION_READ");
-  auto need_stop =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.stop");
+  auto need_stop = plna::ipc::RequiredPermission("plna.service.datad/v1", "session.pc.stop");
   assert(need_stop && *need_stop == "plna.permission.SESSION_WRITE");
-  auto need_exec =
-      plna::ipc::RequiredPermission("plna.service.datad/v1", "exec");
+  auto need_exec = plna::ipc::RequiredPermission("plna.service.datad/v1", "exec");
   assert(need_exec && *need_exec == "plna.permission.DATA_WRITE");
   assert(*need_start != *need_exec);
 

@@ -44,6 +44,7 @@ jobs:
           languages: c-cpp
           # security-and-quality + extended C/C++ packs (stricter than default)
           queries: security-and-quality,security-extended
+          config-file: ./.github/codeql/codeql-config.yml
 
       - name: Build (CodeQL instrumentation)
         env:

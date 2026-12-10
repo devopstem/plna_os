@@ -21,4 +21,4 @@ struct NamespaceConfig {
 // Returns false on failure (error filled). All requested flags share one unshare().
 bool EnterNamespaces(const NamespaceConfig& cfg, std::string& error);
 
-}
+}  // namespace plna::sandbox

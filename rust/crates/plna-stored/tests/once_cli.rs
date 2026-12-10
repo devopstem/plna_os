@@ -60,7 +60,11 @@ fn once_ingest_exits_without_lan_bind() {
     let sys = root.join("sys");
     let trust = sys.join("plna/keys/publishers");
     fs::create_dir_all(&trust).unwrap();
-    fs::write(trust.join("devopstem.pub"), publisher.verifying_key().as_bytes()).unwrap();
+    fs::write(
+        trust.join("devopstem.pub"),
+        publisher.verifying_key().as_bytes(),
+    )
+    .unwrap();
     let priv_path = root.join("site.priv");
     fs::write(&priv_path, site.to_bytes()).unwrap();
     let hub = sys.join("data/hub-store");

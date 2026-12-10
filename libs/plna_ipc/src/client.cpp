@@ -31,4 +31,4 @@ std::string DefaultIpcdSocket(std::string_view root) {
   return std::string(root) + "/run/plna-app-ipc/ipcd.sock";
 }
 
-}  
+}  // namespace plna::ipc

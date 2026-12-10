@@ -1,28 +1,30 @@
-#include <sys/socket.h>
-
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
+
+#include "plna/catalog/commands.hpp"
+#include "plna/catalog/enroll_bind.hpp"
+#include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
+#include "plna/ipc/protocol.hpp"
+#include "plna/ipc/socket_util.hpp"
 
 #include "db_store.hpp"
 #include "session_store.hpp"
-#include "plna/catalog/commands.hpp"
-#include "plna/catalog/enroll_bind.hpp"
-#include "plna/ipc/frame.hpp"
-#include "plna/ipc/capability.hpp"
-#include "plna/ipc/protocol.hpp"
-#include "plna/ipc/socket_util.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 void Usage() {
   std::cerr << "datad — SQLite broker (apps never open DB files)\n"
@@ -66,8 +68,7 @@ plna::ipc::Response HandleSession(plna::datad::SessionStore& sessions,
   }
 
   std::string scope;
-  auto sc = plna::catalog::EnforceEnrollScope(
-      bind, req.body.value("scope", ""), now, &scope);
+  auto sc = plna::catalog::EnforceEnrollScope(bind, req.body.value("scope", ""), now, &scope);
   if (!sc.ok) {
     resp.ok = false;
     resp.error = sc.error;
@@ -85,10 +86,8 @@ plna::ipc::Response HandleSession(plna::datad::SessionStore& sessions,
   }
 
   // Resolve from method only — never let body command escalate DATA_READ→WRITE.
-  const std::string body_cmd =
-      req.body.value("command", req.body.value("cmd", ""));
-  const auto resolved =
-      plna::catalog::ResolveCommandId("datad", req.method, /*body_command=*/"");
+  const std::string body_cmd = req.body.value("command", req.body.value("cmd", ""));
+  const auto resolved = plna::catalog::ResolveCommandId("datad", req.method, /*body_command=*/"");
   if (!resolved) {
     resp.ok = false;
     resp.error = "DENIED: unknown or non-catalog session command";
@@ -143,16 +142,13 @@ plna::ipc::Response Handle(plna::datad::DbStore& store,
 
     const auto params = req.body.value("params", nlohmann::json::object());
     if (req.method == "ensure_schema") {
-      resp.body =
-          store.EnsureSchema(req.package, req.body.at("sql").get<std::string>());
+      resp.body = store.EnsureSchema(req.package, req.body.at("sql").get<std::string>());
       resp.ok = true;
     } else if (req.method == "exec") {
-      resp.body = store.Exec(req.package, req.body.at("sql").get<std::string>(),
-                             params);
+      resp.body = store.Exec(req.package, req.body.at("sql").get<std::string>(), params);
       resp.ok = true;
     } else if (req.method == "query") {
-      resp.body = store.Query(req.package, req.body.at("sql").get<std::string>(),
-                              params);
+      resp.body = store.Query(req.package, req.body.at("sql").get<std::string>(), params);
       resp.ok = true;
     } else {
       resp.ok = false;
@@ -168,7 +164,8 @@ plna::ipc::Response Handle(plna::datad::DbStore& store,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
 
   const auto db_root = root / "data" / "db" / "apps";
@@ -178,7 +175,8 @@ int CmdServe(const std::vector<std::string>& args) {
   plna::datad::DbStore store(db_root);
   plna::datad::SessionStore sessions(root / "data" / "system" / "sessions");
   const auto sock = (root / "run" / "plna-ipc" / "datad.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("datad")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("datad"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -190,13 +188,13 @@ int CmdServe(const std::vector<std::string>& args) {
   std::signal(SIGTERM, OnSignal);
   std::cout << "datad: listening on " << sock << std::endl;
   std::cout << "datad: db root " << db_root << std::endl;
-  std::cout << "datad: sessions "
-            << (root / "data" / "system" / "sessions") << std::endl;
+  std::cout << "datad: sessions " << (root / "data" / "system" / "sessions") << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -234,9 +232,11 @@ int main(int argc, char** argv) {
   }
   std::string cmd = argv[1];
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (cmd == "serve") return CmdServe(args);
+    if (cmd == "serve")
+      return CmdServe(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

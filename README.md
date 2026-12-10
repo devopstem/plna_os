@@ -73,7 +73,8 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 | [Recovery custody](docs/RECOVERY-SHARES-CUSTODY.md) | Shamir **3-of-5** share custody (PIN reset only) |
 | [ADR-012](docs/ADR-012-platform-command-surface.md) | `plna.cmd.*` / intents / roles |
 | [ADR-013](docs/ADR-013-plna-store.md) | PLNA Store — Hub / Terminal, TLS, `.plna` |
-| [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | CI + SonarCloud AI Code Assurance + CodeQL |
+| [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | CI + style + Semgrep + Sonar AI Code Assurance + CodeQL |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | PR bar: Google-style clang-format, bots, CODEOWNERS, Zero Trust |
 | [Enduring checklist](docs/CHECKLIST-ENDURING.md) | Decade lens: boot → IPC → net → Store → UI → CI (tick with evidence) |
 | [System requirements](docs/SYSTEM-REQUIREMENTS.md) | Hub / terminal / build host min & recommended |
 | [SECURITY.md](SECURITY.md) | Supported versions, vuln reporting, scaffold honesty |

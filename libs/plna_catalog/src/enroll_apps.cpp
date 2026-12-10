@@ -22,19 +22,21 @@ EnrollValidation ResolveHubPackageUrl(std::string_view url,
     return v;
   }
   const auto name = std::string(url.substr(kPrefix.size()));
-  if (name.empty() || name.find("..") != std::string::npos ||
-      name.find('/') != std::string::npos) {
+  if (name.empty() || name.find("..") != std::string::npos || name.find('/') != std::string::npos) {
     v.error = "invalid hub package name";
     return v;
   }
   // 0 missing, 1 symlink, 2 directory, 3 other. Never follow a symlink.
   auto kind = [](const fs::path& p) -> int {
     std::error_code kec;
-    if (fs::is_symlink(p, kec)) return 1;
+    if (fs::is_symlink(p, kec))
+      return 1;
     kec.clear();
-    if (!fs::exists(p, kec) || kec) return 0;
+    if (!fs::exists(p, kec) || kec)
+      return 0;
     kec.clear();
-    if (fs::is_directory(p, kec) && !kec) return 2;
+    if (fs::is_directory(p, kec) && !kec)
+      return 2;
     return 3;
   };
   const fs::path preferred = hub_store / "pkgs" / name;
@@ -81,8 +83,7 @@ EnrollValidation ResolveHubPackageUrl(std::string_view url,
   }
   const auto b = base.string();
   const auto f = full.string();
-  if (!(f == b || (f.size() > b.size() && f[b.size()] == '/' &&
-                   f.compare(0, b.size(), b) == 0))) {
+  if (!(f == b || (f.size() > b.size() && f[b.size()] == '/' && f.compare(0, b.size(), b) == 0))) {
     v.error = "hub package escapes hub_store";
     return v;
   }
@@ -127,8 +128,8 @@ EnrollValidation MatchManifestIdentity(const fs::path& pkg_dir,
     return v;
   }
   try {
-    const auto text = std::string((std::istreambuf_iterator<char>(in)),
-                                  std::istreambuf_iterator<char>());
+    const auto text =
+        std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     auto m = plna::manifest::Parse(text);
     auto errs = plna::manifest::Validate(m);
     if (!errs.empty()) {
@@ -172,20 +173,21 @@ EnrollValidation ResolveEnrollApp(const nlohmann::json& app,
   const auto url = app.at("url").get<std::string>();
 
   v = ResolveHubPackageUrl(url, hub_store, &r.pkg_dir);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
   v = VerifyPackageContentSha256(r.pkg_dir, r.expect_sha256);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
   v = MatchManifestIdentity(r.pkg_dir, r.id, r.version, r.publisher);
-  if (!v.ok) return v;
+  if (!v.ok)
+    return v;
 
-  if (r.publisher.find("..") != std::string::npos ||
-      r.publisher.find('/') != std::string::npos) {
+  if (r.publisher.find("..") != std::string::npos || r.publisher.find('/') != std::string::npos) {
     v.ok = false;
     v.error = "invalid publisher id";
     return v;
   }
-  r.publisher_pub =
-      sysroot / "plna" / "keys" / "publishers" / (r.publisher + ".pub");
+  r.publisher_pub = sysroot / "plna" / "keys" / "publishers" / (r.publisher + ".pub");
   std::error_code ec;
   if (!fs::is_regular_file(r.publisher_pub, ec)) {
     v.ok = false;
@@ -197,4 +199,4 @@ EnrollValidation ResolveEnrollApp(const nlohmann::json& app,
   return v;
 }
 
-}
+}  // namespace plna::catalog

@@ -8,19 +8,21 @@
 #include <sys/wait.h>
 #include <vector>
 
-#include "hub_claim.hpp"
-#include "hub_home_wl.hpp"
+#include <nlohmann/json.hpp>
+
 #include "plna/catalog/enroll_apps.hpp"
 #include "plna/crypto/ed25519.hpp"
-#include "test_tmpdir.hpp"
 
-#include <nlohmann/json.hpp>
+#include "hub_claim.hpp"
+#include "hub_home_wl.hpp"
+#include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
 
 static int Run(const std::string& cmd) {
   const int rc = std::system(cmd.c_str());
-  if (rc == -1 || !WIFEXITED(rc)) return 127;
+  if (rc == -1 || !WIFEXITED(rc))
+    return 127;
   return WEXITSTATUS(rc);
 }
 
@@ -41,8 +43,7 @@ static void WriteBoard(const fs::path& root) {
 int main() {
   const char* mkplna_bin = std::getenv("PLNA_MKPLNA_BIN");
   const char* packaged_bin = std::getenv("PLNA_PACKAGED_BIN");
-  if (!mkplna_bin || !packaged_bin || !fs::exists(mkplna_bin) ||
-      !fs::exists(packaged_bin)) {
+  if (!mkplna_bin || !packaged_bin || !fs::exists(mkplna_bin) || !fs::exists(packaged_bin)) {
     std::cerr << "SKIP: mkplna/packaged bins not set\n";
     return 77;
   }
@@ -55,8 +56,7 @@ int main() {
   }
 
   const fs::path keys = tmp / "keys";
-  Require(Run(std::string(mkplna_bin) + " gen-keys --out " + keys.string()) == 0,
-          "gen-keys");
+  Require(Run(std::string(mkplna_bin) + " gen-keys --out " + keys.string()) == 0, "gen-keys");
 
   const std::string pkg_id = "com.plna.hub.dashboard";
   const std::string room_id = "com.plna.club.room";
@@ -89,9 +89,8 @@ int main() {
         << "}";
     }
     std::ostringstream cmd;
-    cmd << mkplna_bin << " build --content " << (tmp / "content")
-        << " --manifest " << man_in << " --privkey " << (keys / "publisher.priv")
-        << " --out " << out;
+    cmd << mkplna_bin << " build --content " << (tmp / "content") << " --manifest " << man_in
+        << " --privkey " << (keys / "publisher.priv") << " --out " << out;
     Require(Run(cmd.str()) == 0, id.c_str());
     Require(fs::is_directory(out), "plna directory");
     Require(fs::is_regular_file(out / "content.sqfs"), "content.sqfs");
@@ -103,8 +102,7 @@ int main() {
   const fs::path root = tmp / "sys";
   WriteBoard(root);
   fs::create_directories(root / "plna" / "keys" / "publishers");
-  fs::copy_file(keys / "publisher.pub",
-                root / "plna" / "keys" / "publishers" / "devopstem.pub");
+  fs::copy_file(keys / "publisher.pub", root / "plna" / "keys" / "publishers" / "devopstem.pub");
 
   // Production: missing seed-packages is DENIED (no empty-seed escape).
   ::unsetenv("PLNA_ALLOW_EMPTY_HUB_SEED");
@@ -118,8 +116,7 @@ int main() {
     std::string bare_err;
     Require(!plna::shell::CompleteHubClaim(root.string(), bare, &bare_err),
             "missing seed-packages must fail closed");
-    Require(bare_err.find("seed-packages") != std::string::npos,
-            bare_err.c_str());
+    Require(bare_err.find("seed-packages") != std::string::npos, bare_err.c_str());
     Require(plna::shell::NeedsHubClaim(root.string()), "still blank without seed");
   }
 
@@ -144,13 +141,10 @@ int main() {
   in.packaged_bin = packaged_bin;
   in.owner_pin = "Secure9!";
   std::vector<std::string> recovery;
-  Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery),
-          err.c_str());
+  Require(plna::shell::CompleteHubClaim(root.string(), in, &err, &recovery), err.c_str());
   Require(recovery.size() == 5, "recovery shares");
-  Require(fs::is_regular_file(seed / room_name / "manifest.json"),
-          "wishlist club.room staged");
-  Require(fs::is_regular_file(root / "data" / "hub-store" / "pkgs" / room_name /
-                              "manifest.json"),
+  Require(fs::is_regular_file(seed / room_name / "manifest.json"), "wishlist club.room staged");
+  Require(fs::is_regular_file(root / "data" / "hub-store" / "pkgs" / room_name / "manifest.json"),
           "wishlist club.room ingested");
 
   const fs::path store = root / "data" / "hub-store";
@@ -162,25 +156,19 @@ int main() {
   Require(fs::is_regular_file(in_pkgs / "content.sqfs.sig"), "pkgs content sig");
   Require(fs::is_regular_file(in_top / "manifest.json"), "top-level manifest");
   Require(fs::is_regular_file(in_top / "content.sqfs"), "top-level sqfs");
-  Require(fs::is_regular_file(store / "publishers" / "devopstem.pub"),
-          "publisher mirror");
-  Require(fs::file_size(store / "publishers" / "devopstem.pub") == 32,
-          "publisher mirror size");
+  Require(fs::is_regular_file(store / "publishers" / "devopstem.pub"), "publisher mirror");
+  Require(fs::file_size(store / "publishers" / "devopstem.pub") == 32, "publisher mirror size");
   Require(!fs::exists(store / "site-hub.seed"), "priv seed not in store");
 
-  Require(fs::is_regular_file(root / "data" / "system" / "packages" /
-                              (pkg_id + ".json")),
+  Require(fs::is_regular_file(root / "data" / "system" / "packages" / (pkg_id + ".json")),
           "packaged registry");
-  Require(fs::is_regular_file(root / "data" / "app-images" / (pkg_id + ".sqfs")),
-          "packaged image");
+  Require(fs::is_regular_file(root / "data" / "app-images" / (pkg_id + ".sqfs")), "packaged image");
   Require(fs::is_directory(root / "apps" / pkg_id / "rootfs"), "packaged rootfs");
-  Require(fs::is_regular_file(root / "data" / "system" / "packages" /
-                              (room_id + ".json")),
+  Require(fs::is_regular_file(root / "data" / "system" / "packages" / (room_id + ".json")),
           "club.room registry");
   Require(fs::is_regular_file(root / "data" / "app-images" / (room_id + ".sqfs")),
           "club.room image");
-  Require(fs::is_directory(root / "apps" / room_id / "rootfs"),
-          "club.room rootfs");
+  Require(fs::is_directory(root / "apps" / room_id / "rootfs"), "club.room rootfs");
 
   {
     std::ifstream in_idx(store / "index.json");
@@ -193,8 +181,7 @@ int main() {
         found = true;
         Require(e.value("publisher", "") == "devopstem", "catalog publisher");
         Require(e.value("sha256_sqfs", "").size() == 64, "catalog sha256");
-        Require(e.value("path", "") == "pkgs/" + pkg_name.string(),
-                "catalog path");
+        Require(e.value("path", "") == "pkgs/" + pkg_name.string(), "catalog path");
       }
     }
     Require(found, "catalog lists dashboard");
@@ -204,28 +191,26 @@ int main() {
     Require(plna::crypto::LoadPublicKeyRaw(
                 (root / "data" / "hub" / "keys" / "site-hub.pub").string(), pub),
             "hub pub");
-    Require(plna::crypto::VerifyFileDetached((store / "index.json").string(),
-                                             (store / "index.json.sig").string(),
-                                             pub),
+    Require(plna::crypto::VerifyFileDetached(
+                (store / "index.json").string(), (store / "index.json.sig").string(), pub),
             "catalog signature");
   }
 
   fs::path resolved;
-  auto pref = plna::catalog::ResolveHubPackageUrl(
-      "plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
+  auto pref =
+      plna::catalog::ResolveHubPackageUrl("plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
   Require(pref.ok, pref.error.c_str());
   Require(resolved.parent_path().filename() == "pkgs", "resolve prefers pkgs");
 
   fs::rename(in_pkgs, store / "pkgs" / (pkg_name.string() + ".aside"));
-  auto legacy = plna::catalog::ResolveHubPackageUrl(
-      "plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
+  auto legacy =
+      plna::catalog::ResolveHubPackageUrl("plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
   Require(legacy.ok, legacy.error.c_str());
-  Require(resolved.parent_path() == fs::weakly_canonical(store),
-          "resolve legacy top-level");
+  Require(resolved.parent_path() == fs::weakly_canonical(store), "resolve legacy top-level");
   fs::rename(store / "pkgs" / (pkg_name.string() + ".aside"), in_pkgs);
   fs::remove_all(in_top);
-  auto again = plna::catalog::ResolveHubPackageUrl(
-      "plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
+  auto again =
+      plna::catalog::ResolveHubPackageUrl("plna://hub/pkgs/" + pkg_name.string(), store, &resolved);
   Require(again.ok, again.error.c_str());
   Require(resolved.parent_path().filename() == "pkgs", "resolve pkgs only");
 
@@ -237,18 +222,18 @@ int main() {
   bool room_store = false;
   Require(home.apps.size() <= 12, "home stays within 12 rows");
   for (const auto& a : home.apps) {
-    if (a.find(pkg_id) != std::string::npos &&
-        a.find("pending") == std::string::npos &&
+    if (a.find(pkg_id) != std::string::npos && a.find("pending") == std::string::npos &&
         a.find("store ·") == std::string::npos) {
       installed = true;
     }
-    if (a == "pending · " + pkg_id) pending = true;
-    if (a.find(room_id) != std::string::npos &&
-        a.find("pending") == std::string::npos &&
+    if (a == "pending · " + pkg_id)
+      pending = true;
+    if (a.find(room_id) != std::string::npos && a.find("pending") == std::string::npos &&
         a.find("store ·") == std::string::npos) {
       room = true;
     }
-    if (a == "store · " + room_id) room_store = true;
+    if (a == "store · " + room_id)
+      room_store = true;
   }
   Require(installed, "home shows installed dashboard");
   Require(!pending, "home hides pending once installed");

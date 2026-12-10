@@ -9,9 +9,9 @@
 namespace plna::sandbox {
 
 struct SpawnRequest {
-  std::string root;           // sysroot
-  std::string package_root;   // extracted app rootfs
-  std::string data_dir;       // /data/apps/<pkg>
+  std::string root;          // sysroot
+  std::string package_root;  // extracted app rootfs
+  std::string data_dir;      // /data/apps/<pkg>
   plna::manifest::Manifest manifest;
   std::vector<std::string> argv;  // if empty, use manifest.entry
   std::vector<std::string> env;   // KEY=VAL extras
@@ -36,4 +36,4 @@ SpawnResult SpawnSandboxed(const SpawnRequest& req, bool wait, std::string& erro
 
 std::vector<PathRule> RulesFromManifest(const SpawnRequest& req);
 
-}
+}  // namespace plna::sandbox

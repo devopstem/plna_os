@@ -23,15 +23,16 @@ namespace plna::securityd {
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 std::int64_t NowUnix() {
   using namespace std::chrono;
   return duration_cast<seconds>(system_clock::now().time_since_epoch()).count();
 }
 
-plna::ipc::Response HandleEnroll(const fs::path& root,
-                                 const plna::ipc::BackendRequest& req) {
+plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendRequest& req) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -44,20 +45,27 @@ plna::ipc::Response HandleEnroll(const fs::path& root,
                    {"tpm_mode", plna::harden::TpmModeName(tpm.mode)},
                    {"hardware_seal", tpm.hardware_seal},
                    {"methods",
-                    {"status", "enroll.mint", "enroll.consume",
-                     "enroll.mint_status", "enroll.register_device",
-                     "enroll.revoke", "enroll.revoke_list"}}};
+                    {"status",
+                     "enroll.mint",
+                     "enroll.consume",
+                     "enroll.mint_status",
+                     "enroll.register_device",
+                     "enroll.revoke",
+                     "enroll.revoke_list"}}};
       return resp;
     }
     if (req.method == "enroll.mint") {
       plna::catalog::EnrollMintRequest m;
       m.device_role = req.body.value("role", "");
-      if (m.device_role.empty()) m.device_role = req.body.value("device_role", "");
+      if (m.device_role.empty())
+        m.device_role = req.body.value("device_role", "");
       m.site_id = req.body.value("site", "");
-      if (m.site_id.empty()) m.site_id = req.body.value("site_id", "");
+      if (m.site_id.empty())
+        m.site_id = req.body.value("site_id", "");
       m.scope = req.body.value("scope", "");
       m.room_name = req.body.value("name", "");
-      if (m.room_name.empty()) m.room_name = req.body.value("room_name", "");
+      if (m.room_name.empty())
+        m.room_name = req.body.value("room_name", "");
       m.ttl_sec = req.body.value("ttl_sec", plna::catalog::kEnrollMintTtlDefaultSec);
       m.hub_id = req.body.value("hub_id", "");
       m.hub_ipv4 = req.body.value("hub_ipv4", "");
@@ -78,8 +86,7 @@ plna::ipc::Response HandleEnroll(const fs::path& root,
                    {"nonce", out.profile.value("nonce", "")}};
       return resp;
     }
-    if (req.method == "enroll.consume" ||
-        req.method == "enroll.register_device") {
+    if (req.method == "enroll.consume" || req.method == "enroll.register_device") {
       plna::catalog::EnrollConsumeRequest c;
       c.nonce = req.body.value("nonce", "");
       c.device_pub_hex = req.body.value("device_pub", "");
@@ -87,8 +94,7 @@ plna::ipc::Response HandleEnroll(const fs::path& root,
         c.device_pub_hex = req.body.value("device_pub_hex", "");
       }
       c.scope = req.body.value("scope", "");
-      if (!c.device_pub_hex.empty() &&
-          plna::catalog::IsDeviceRevoked(root, c.device_pub_hex)) {
+      if (!c.device_pub_hex.empty() && plna::catalog::IsDeviceRevoked(root, c.device_pub_hex)) {
         resp.ok = false;
         resp.error = "DENIED: device revoked";
         return resp;
@@ -142,20 +148,22 @@ plna::ipc::Response HandleEnroll(const fs::path& root,
 int CmdEnrollServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "securityd.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("securityd")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("securityd"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
-  if (lfd < 0) return 1;
+  if (lfd < 0)
+    return 1;
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
   std::cout << "securityd: listening on " << sock << " (enroll mint/consume)\n";
-  plna::ipc::DrainAuthorizedBroker(lfd, &g_stop, [&root](const auto& req) {
-    return HandleEnroll(root, req);
-  });
+  plna::ipc::DrainAuthorizedBroker(
+      lfd, &g_stop, [&root](const auto& req) { return HandleEnroll(root, req); });
   plna::ipc::CloseFd(lfd);
   fs::remove(sock);
   return 0;

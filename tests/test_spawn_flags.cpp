@@ -14,7 +14,8 @@
 namespace fs = std::filesystem;
 
 static std::string SpawnBin() {
-  if (const char* e = std::getenv("PLNA_SPAWN_BIN")) return e;
+  if (const char* e = std::getenv("PLNA_SPAWN_BIN"))
+    return e;
   return "system/plna-spawn/plna-spawn";
 }
 
@@ -32,23 +33,27 @@ static int RunSpawn(const std::vector<std::string>& args,
     // Clear demo unless explicitly set in env list.
     bool set_demo = false;
     for (const auto& kv : env) {
-      if (kv.first == "PLNA_DEMO") set_demo = true;
+      if (kv.first == "PLNA_DEMO")
+        set_demo = true;
     }
-    if (!set_demo) ::unsetenv("PLNA_DEMO");
+    if (!set_demo)
+      ::unsetenv("PLNA_DEMO");
     ::unsetenv("PLNA_ALLOW_SPAWN_OVERRIDE");
     ::unsetenv("PLNA_REQUIRE_BOOT_OK");
 
     std::vector<std::string> owned = args;
     std::vector<char*> av;
     av.reserve(owned.size() + 1);
-    for (auto& s : owned) av.push_back(s.data());
+    for (auto& s : owned)
+      av.push_back(s.data());
     av.push_back(nullptr);
     ::execv(av[0], av.data());
     _exit(127);
   }
   int st = 0;
   ::waitpid(pid, &st, 0);
-  if (!WIFEXITED(st)) return 127;
+  if (!WIFEXITED(st))
+    return 127;
   return WEXITSTATUS(st);
 }
 
@@ -63,13 +68,11 @@ int main() {
   const fs::path root = tmp.path / "sys";
   fs::create_directories(root / "data" / "system");
 
-  const std::vector<std::string> base = {bin, "--root", root.string(),
-                                         "--package", "com.plna.t"};
+  const std::vector<std::string> base = {bin, "--root", root.string(), "--package", "com.plna.t"};
 
   // Without PLNA_DEMO: every --no-* is DENIED (exit 2).
   for (const char* flag :
-       {"--no-landlock", "--no-seccomp", "--no-namespaces", "--no-pid-ns",
-        "--no-net-ns"}) {
+       {"--no-landlock", "--no-seccomp", "--no-namespaces", "--no-pid-ns", "--no-net-ns"}) {
     auto args = base;
     args.push_back(flag);
     const int rc = RunSpawn(args, {});
@@ -85,8 +88,7 @@ int main() {
     // at AllowSandboxDisable(field=true) before boot gate.
     auto args = base;
     args.push_back("--no-landlock");
-    const int rc =
-        RunSpawn(args, {{"PLNA_DEMO", "1"}, {"PLNA_ALLOW_SPAWN_OVERRIDE", "1"}});
+    const int rc = RunSpawn(args, {{"PLNA_DEMO", "1"}, {"PLNA_ALLOW_SPAWN_OVERRIDE", "1"}});
     assert(rc == 2 && "field image must DENY --no-landlock even with PLNA_DEMO");
     args = base;
     args.push_back("--no-seccomp");

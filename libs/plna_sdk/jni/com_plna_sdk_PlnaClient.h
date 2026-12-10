@@ -23,9 +23,10 @@ JNIEXPORT jstring JNICALL Java_com_plna_sdk_PlnaClient_nativeSdkVersion(JNIEnv*,
  * Method:    nativeCreate
  * Signature: (Ljava/lang/String;Ljava/lang/String;)J
  */
-JNIEXPORT jlong JNICALL Java_com_plna_sdk_PlnaClient_nativeCreate(JNIEnv*, jclass,
-                                                                    jstring root,
-                                                                    jstring token);
+JNIEXPORT jlong JNICALL Java_com_plna_sdk_PlnaClient_nativeCreate(JNIEnv*,
+                                                                  jclass,
+                                                                  jstring root,
+                                                                  jstring token);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
@@ -39,61 +40,58 @@ JNIEXPORT void JNICALL Java_com_plna_sdk_PlnaClient_nativeDestroy(JNIEnv*, jclas
  * Method:    nativeNotify
  * Signature: (JLjava/lang/String;Ljava/lang/String;)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeNotify(JNIEnv*, jclass, jlong handle,
-                                                                  jstring title, jstring body);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeNotify(
+    JNIEnv*, jclass, jlong handle, jstring title, jstring body);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeDataEnsureSchema
  * Signature: (JLjava/lang/String;[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataEnsureSchema(JNIEnv*, jclass,
-                                                                            jlong handle,
-                                                                            jstring sql,
-                                                                            jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataEnsureSchema(
+    JNIEnv*, jclass, jlong handle, jstring sql, jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeDataExec
  * Signature: (JLjava/lang/String;Ljava/lang/String;[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataExec(JNIEnv*, jclass, jlong handle,
-                                                                    jstring sql,
-                                                                    jstring paramsJson,
-                                                                    jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataExec(
+    JNIEnv*, jclass, jlong handle, jstring sql, jstring paramsJson, jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeDataQuery
  * Signature: (JLjava/lang/String;[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataQuery(JNIEnv*, jclass, jlong handle,
-                                                                     jstring sql, jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeDataQuery(
+    JNIEnv*, jclass, jlong handle, jstring sql, jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeNetResolve
  * Signature: (JLjava/lang/String;[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeNetResolve(JNIEnv*, jclass, jlong handle,
-                                                                      jstring host, jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeNetResolve(
+    JNIEnv*, jclass, jlong handle, jstring host, jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeHttpGet
  * Signature: (JLjava/lang/String;Ljava/lang/String;[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeHttpGet(JNIEnv*, jclass, jlong handle,
-                                                                   jstring host, jstring path,
-                                                                   jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeHttpGet(
+    JNIEnv*, jclass, jlong handle, jstring host, jstring path, jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeWifiStatus
  * Signature: (J[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeWifiStatus(JNIEnv*, jclass, jlong handle,
-                                                                      jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeWifiStatus(JNIEnv*,
+                                                                     jclass,
+                                                                     jlong handle,
+                                                                     jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
@@ -116,51 +114,58 @@ JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeVoicePushIntent(
  * Method:    nativeVoiceLastIntent
  * Signature: (J[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeVoiceLastIntent(JNIEnv*, jclass,
-                                                                           jlong handle,
-                                                                           jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeVoiceLastIntent(JNIEnv*,
+                                                                          jclass,
+                                                                          jlong handle,
+                                                                          jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeBleNearest
  * Signature: (J[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeBleNearest(JNIEnv*, jclass, jlong handle,
-                                                                      jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeBleNearest(JNIEnv*,
+                                                                     jclass,
+                                                                     jlong handle,
+                                                                     jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeMqttPublish
  * Signature: (JLjava/lang/String;Ljava/lang/String;)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeMqttPublish(JNIEnv*, jclass, jlong handle,
-                                                                       jstring topic,
-                                                                       jstring payloadJson);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeMqttPublish(
+    JNIEnv*, jclass, jlong handle, jstring topic, jstring payloadJson);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativePowerBattery
  * Signature: (J[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativePowerBattery(JNIEnv*, jclass,
-                                                                        jlong handle,
-                                                                        jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativePowerBattery(JNIEnv*,
+                                                                       jclass,
+                                                                       jlong handle,
+                                                                       jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeLocFix
  * Signature: (J[B)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeLocFix(JNIEnv*, jclass, jlong handle,
-                                                                  jbyteArray out);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeLocFix(JNIEnv*,
+                                                                 jclass,
+                                                                 jlong handle,
+                                                                 jbyteArray out);
 
 /*
  * Class:     com_plna_sdk_PlnaClient
  * Method:    nativeAudioPlayTone
  * Signature: (JI)I
  */
-JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeAudioPlayTone(JNIEnv*, jclass,
-                                                                         jlong handle, jint hz);
+JNIEXPORT jint JNICALL Java_com_plna_sdk_PlnaClient_nativeAudioPlayTone(JNIEnv*,
+                                                                        jclass,
+                                                                        jlong handle,
+                                                                        jint hz);
 
 #ifdef __cplusplus
 }

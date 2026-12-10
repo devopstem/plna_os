@@ -72,6 +72,8 @@ jobs:
 
       - name: Rust toolchain (Store / plna-stored)
         uses: dtolnay/rust-toolchain@1.88.0
+        with:
+          components: rustfmt, clippy
 
       - name: Cache Cargo
         uses: actions/cache@v4
@@ -86,6 +88,7 @@ jobs:
 
       - name: Rust Store workspace tests
         # ADR-013: Hub/Terminal Store is TCB; must run in GA CI, not only locally.
+        # Includes rustfmt --check + clippy -D warnings + cargo deny + tests.
         run: bash scripts/ci_rust_store.sh
 
       - name: Zero Trust static gates
@@ -97,6 +100,28 @@ jobs:
           name: compile-commands
           path: build/compile_commands.json
           retention-days: 7
+
+  style:
+    name: Style (clang-format Google)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format (pinned; matches local gate)
+        run: pipx install "clang-format==23.1.5"
+      - name: clang-format --dry-run -Werror
+        run: bash scripts/ci_style.sh --check
+
+  semgrep:
+    name: Semgrep Zero Trust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    container:
+      image: semgrep/semgrep:1.110.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: PLNA Zero Trust rules (fail closed)
+        run: semgrep --config ci/semgrep/plna-zero-trust.yml --error --metrics=off
 
   secrets-scan:
     name: Secrets scan (gitleaks)
@@ -165,7 +190,7 @@ jobs:
           # Gate must be AI-qualified in SonarCloud UI (Sonar way for agentic AI
           # or PLNA Hard Gate AI). See docs/CI-CD-QUALITY-GATES.md
           args: >
-            --define sonar.projectVersion=0.20.0
+            --define sonar.projectVersion=0.20.1
             --define sonar.cfamily.compile-commands=build/compile_commands.sonar.json
             --define sonar.cpd.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/generated/**,**/tests/**,apps/club_room/**
             --define sonar.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/json.hpp,**/build/**,**/sysroot/**,**/keys/**,**/generated/**

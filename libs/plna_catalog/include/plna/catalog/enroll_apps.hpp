@@ -8,7 +8,7 @@
 #include <nlohmann/json.hpp>
 
 #include "plna/catalog/enroll.hpp"
- 
+
 namespace plna::catalog {
 
 struct EnrollAppResolved {
@@ -28,8 +28,8 @@ EnrollValidation ResolveHubPackageUrl(std::string_view url,
                                       std::filesystem::path* out_dir);
 
 // sha256 of content.sqfs must match enroll entry (fail closed).
-EnrollValidation VerifyPackageContentSha256(
-    const std::filesystem::path& pkg_dir, std::string_view expect_sha256_hex);
+EnrollValidation VerifyPackageContentSha256(const std::filesystem::path& pkg_dir,
+                                            std::string_view expect_sha256_hex);
 
 // Resolve + hash + publisher key path under sysroot/plna/keys/publishers/.
 EnrollValidation ResolveEnrollApp(const nlohmann::json& app,
@@ -43,4 +43,4 @@ EnrollValidation MatchManifestIdentity(const std::filesystem::path& pkg_dir,
                                        std::string_view expect_version,
                                        std::string_view expect_publisher);
 
-}
+}  // namespace plna::catalog

@@ -4,15 +4,13 @@
 #include <filesystem>
 #include <stdexcept>
 #include <string>
-
 #include <unistd.h>
 
 namespace plna::test {
 
 // Private 0700 dir via mkdtemp under CWD (never world-writable /tmp).
 inline std::filesystem::path MakePrivateTmpDir(const char* prefix) {
-  const std::string leaf =
-      std::string(prefix && prefix[0] ? prefix : "plna-test") + "-XXXXXX";
+  const std::string leaf = std::string(prefix && prefix[0] ? prefix : "plna-test") + "-XXXXXX";
   std::string tmpl = (std::filesystem::current_path() / leaf).string();
   if (::mkdtemp(tmpl.data()) == nullptr) {
     throw std::runtime_error("mkdtemp failed");

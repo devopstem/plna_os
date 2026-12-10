@@ -1,7 +1,7 @@
 //! Broker peer gate matching C++ `plna::ipc::AcceptBrokerPeer`.
 //!
 //! Only same-UID peers whose `/proc/<pid>/exe` canonical path is an allowlisted
-//! `ipcd` or `plna-shell` binary. `PLNA_ALLOW_BROKER_DIRECT=1` is demo/CI only.
+//! `ipcd` or `plna-shell` binary. `PLNA_ALLOW_BROKER_DIRECT`="1" is demo/CI only.
 //!
 //! `SO_PEERCRED` requires a libc FFI; this is the only `unsafe` in plna-stored.
 
@@ -11,11 +11,7 @@ use std::path::{Path, PathBuf};
 
 /// True when the connected peer is an allowlisted broker hop.
 pub fn accept_broker_peer(stream: &UnixStream) -> bool {
-    if std::env::var("PLNA_ALLOW_BROKER_DIRECT")
-        .ok()
-        .as_deref()
-        == Some("1")
-    {
+    if std::env::var("PLNA_ALLOW_BROKER_DIRECT").ok().as_deref() == Some("1") {
         return true;
     }
     let Some((pid, uid)) = peer_cred(stream) else {

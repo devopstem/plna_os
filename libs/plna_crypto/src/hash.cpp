@@ -2,11 +2,10 @@
 
 #include <fstream>
 #include <iomanip>
-#include <sstream>
-#include <stdexcept>
-
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
+#include <sstream>
+#include <stdexcept>
 
 namespace plna::crypto {
 namespace {
@@ -21,7 +20,7 @@ std::vector<uint8_t> Digest(std::span<const uint8_t> data, const EVP_MD* md) {
   return out;
 }
 
-}
+}  // namespace
 
 std::vector<uint8_t> Sha256(std::span<const uint8_t> data) {
   return Digest(data, EVP_sha256());
@@ -49,8 +48,7 @@ std::string Sha256HexFile(std::string_view path) {
   if (!in) {
     throw std::runtime_error(std::string("cannot open: ") + std::string(path));
   }
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
-                           std::istreambuf_iterator<char>());
+  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   return Sha256Hex(buf);
 }
 
@@ -61,9 +59,12 @@ std::vector<uint8_t> FromHex(std::string_view hex) {
   std::vector<uint8_t> out;
   out.reserve(hex.size() / 2);
   auto nibble = [](char c) -> int {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= '0' && c <= '9')
+      return c - '0';
+    if (c >= 'a' && c <= 'f')
+      return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F')
+      return c - 'A' + 10;
     throw std::invalid_argument("invalid hex digit");
   };
   for (size_t i = 0; i < hex.size(); i += 2) {
@@ -81,17 +82,20 @@ std::string Sha512HexFile(std::string_view path) {
   if (!in) {
     throw std::runtime_error(std::string("cannot open: ") + std::string(path));
   }
-  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)),
-                           std::istreambuf_iterator<char>());
+  std::vector<uint8_t> buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
   return Sha512Hex(buf);
 }
 
-std::vector<uint8_t> HmacSha512(std::span<const uint8_t> key,
-                                std::span<const uint8_t> data) {
+std::vector<uint8_t> HmacSha512(std::span<const uint8_t> key, std::span<const uint8_t> data) {
   std::vector<uint8_t> out(EVP_MAX_MD_SIZE);
   unsigned int len = 0;
-  if (HMAC(EVP_sha512(), key.data(), static_cast<int>(key.size()), data.data(),
-           data.size(), out.data(), &len) == nullptr) {
+  if (HMAC(EVP_sha512(),
+           key.data(),
+           static_cast<int>(key.size()),
+           data.data(),
+           data.size(),
+           out.data(),
+           &len) == nullptr) {
     throw std::runtime_error("HMAC-SHA512 failed");
   }
   out.resize(len);
@@ -106,7 +110,8 @@ std::string HmacSha512Hex(std::string_view key, std::string_view data) {
 }
 
 bool SecureEqual(std::string_view a, std::string_view b) {
-  if (a.size() != b.size()) return false;
+  if (a.size() != b.size())
+    return false;
   unsigned char diff = 0;
   for (size_t i = 0; i < a.size(); ++i) {
     diff |= static_cast<unsigned char>(a[i]) ^ static_cast<unsigned char>(b[i]);
@@ -114,4 +119,4 @@ bool SecureEqual(std::string_view a, std::string_view b) {
   return diff == 0;
 }
 
-}
+}  // namespace plna::crypto

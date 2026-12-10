@@ -1,14 +1,14 @@
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "plna/sandbox/mount.hpp"
 #include "plna/sandbox/namespace.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -19,11 +19,11 @@ constexpr int kSkip = 77;  // CTest SKIP_RETURN_CODE
 
 bool MountinfoHasNoexec(const std::string& path) {
   std::ifstream in("/proc/self/mountinfo");
-  if (!in) return false;
+  if (!in)
+    return false;
   std::string line;
   while (std::getline(in, line)) {
-    if (line.find(path) != std::string::npos &&
-        line.find("noexec") != std::string::npos) {
+    if (line.find(path) != std::string::npos && line.find("noexec") != std::string::npos) {
       return true;
     }
   }
@@ -45,7 +45,8 @@ int Child() {
   };
   if (!plna::sandbox::EnterNamespaces(ns, err)) {
     std::cerr << "namespace: " << err << "\n";
-    if (LooksLikePrivDenial(err)) return kSkip;
+    if (LooksLikePrivDenial(err))
+      return kSkip;
     return 2;
   }
 
@@ -63,10 +64,10 @@ int Child() {
     std::ofstream(data / "state.txt") << "rw\n";
   }
 
-  if (!plna::sandbox::SetupAppMounts(root.string(), pkg.string(), data.string(),
-                                    err)) {
+  if (!plna::sandbox::SetupAppMounts(root.string(), pkg.string(), data.string(), err)) {
     std::cerr << "SetupAppMounts: " << err << "\n";
-    if (LooksLikePrivDenial(err)) return kSkip;
+    if (LooksLikePrivDenial(err))
+      return kSkip;
     return 3;
   }
 
@@ -77,8 +78,7 @@ int Child() {
     return 4;
   }
   if (!MountinfoHasNoexec(data_canon) && !MountinfoHasNoexec(data.string())) {
-    std::cerr << "data cell missing noexec in mountinfo for " << data_canon
-              << "\n";
+    std::cerr << "data cell missing noexec in mountinfo for " << data_canon << "\n";
     std::ifstream in("/proc/self/mountinfo");
     std::string line;
     while (std::getline(in, line)) {

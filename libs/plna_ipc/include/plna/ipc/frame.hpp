@@ -10,4 +10,4 @@ namespace plna::ipc {
 bool WriteFrame(int fd, std::string_view payload);
 bool ReadFrame(int fd, std::string& payload, std::size_t max_bytes = 1 << 20);
 
-}
+}  // namespace plna::ipc

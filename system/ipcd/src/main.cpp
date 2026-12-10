@@ -1,10 +1,9 @@
-#include <sys/socket.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <sys/socket.h>
 #include <unordered_map>
 #include <vector>
 
@@ -21,14 +20,15 @@ namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
 
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 void Usage() {
-  std::cerr
-      << "ipcd — Zero Trust IPC router\n"
-      << "  ipcd serve --root <sysroot> [--secret <s>]\n"
-      << "  ipcd call  --root <sysroot> --token <tok> --service <svc> "
-         "--method <m> --need-perm <p> [--body <json>]\n";
+  std::cerr << "ipcd — Zero Trust IPC router\n"
+            << "  ipcd serve --root <sysroot> [--secret <s>]\n"
+            << "  ipcd call  --root <sysroot> --token <tok> --service <svc> "
+               "--method <m> --need-perm <p> [--body <json>]\n";
 }
 
 std::string ServiceSocket(const fs::path& root, const std::string& service) {
@@ -53,7 +53,8 @@ std::string ServiceSocket(const fs::path& root, const std::string& service) {
       {"plna.service.securityd/v1", "securityd.sock"},
   };
   const auto it = kMap.find(service);
-  if (it == kMap.end()) return {};
+  if (it == kMap.end())
+    return {};
   return (root / "run" / "plna-ipc" / it->second).string();
 }
 
@@ -74,8 +75,7 @@ plna::ipc::Response ForwardToBackend(const fs::path& root,
       .id = req.id,
       .package = claims.package,
       .method = req.method,
-      .gateway = plna::ipc::MintBackendGateway(req.id, claims.package,
-                                               req.method, secret),
+      .gateway = plna::ipc::MintBackendGateway(req.id, claims.package, req.method, secret),
       .body = req.body,
   };
 
@@ -89,14 +89,12 @@ plna::ipc::Response ForwardToBackend(const fs::path& root,
   }
   if (!plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(be))) {
     plna::ipc::CloseFd(fd);
-    return plna::ipc::Response{
-        .id = req.id, .ok = false, .error = "backend write failed"};
+    return plna::ipc::Response{.id = req.id, .ok = false, .error = "backend write failed"};
   }
   std::string raw;
   if (!plna::ipc::ReadFrame(fd, raw)) {
     plna::ipc::CloseFd(fd);
-    return plna::ipc::Response{
-        .id = req.id, .ok = false, .error = "backend read failed"};
+    return plna::ipc::Response{.id = req.id, .ok = false, .error = "backend read failed"};
   }
   plna::ipc::CloseFd(fd);
   return plna::ipc::ParseResponse(raw);
@@ -139,9 +137,8 @@ void HandleClient(int cfd, const fs::path& root, std::string_view secret) {
       resp.ok = false;
       resp.error = "DENIED: missing permission " + *required;
     } else if (plna::harden::IsOemRestrictedPermission(*required)) {
-      std::cerr << "ipcd: OEM-restricted call package=" << claims.package
-                << " perm=" << *required << " svc=" << req.service
-                << std::endl;
+      std::cerr << "ipcd: OEM-restricted call package=" << claims.package << " perm=" << *required
+                << " svc=" << req.service << std::endl;
       resp = ForwardToBackend(root, req, claims, secret);
       resp.id = req.id;
     } else {
@@ -161,8 +158,10 @@ int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   std::string secret = plna::ipc::DefaultIpcSecret();
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
   }
   if (!plna::ipc::ScaffoldIpcSecretAllowed(secret)) {
     std::cerr << "ipcd: DENIED default plna-dev-secret "
@@ -189,7 +188,8 @@ int CmdServe(const std::vector<std::string>& args) {
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     HandleClient(cfd, root, secret);
@@ -208,12 +208,18 @@ int CmdCall(const std::vector<std::string>& args) {
   std::string need_perm;
   std::string body = "{}";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--token" && i + 1 < args.size()) token = args[++i];
-    else if (args[i] == "--service" && i + 1 < args.size()) service = args[++i];
-    else if (args[i] == "--method" && i + 1 < args.size()) method = args[++i];
-    else if (args[i] == "--need-perm" && i + 1 < args.size()) need_perm = args[++i];
-    else if (args[i] == "--body" && i + 1 < args.size()) body = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--token" && i + 1 < args.size())
+      token = args[++i];
+    else if (args[i] == "--service" && i + 1 < args.size())
+      service = args[++i];
+    else if (args[i] == "--method" && i + 1 < args.size())
+      method = args[++i];
+    else if (args[i] == "--need-perm" && i + 1 < args.size())
+      need_perm = args[++i];
+    else if (args[i] == "--body" && i + 1 < args.size())
+      body = args[++i];
   }
   if (token.empty() || service.empty() || method.empty() || need_perm.empty()) {
     Usage();
@@ -238,7 +244,7 @@ int CmdCall(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -247,10 +253,13 @@ int main(int argc, char** argv) {
   }
   std::string cmd = argv[1];
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (cmd == "serve") return CmdServe(args);
-    if (cmd == "call") return CmdCall(args);
+    if (cmd == "serve")
+      return CmdServe(args);
+    if (cmd == "call")
+      return CmdCall(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

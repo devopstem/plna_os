@@ -5,10 +5,10 @@
 #include "plna/ipc/capability.hpp"
 
 int main() {
-  const auto now = static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::seconds>(
-          std::chrono::system_clock::now().time_since_epoch())
-          .count());
+  const auto now =
+      static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count());
 
   plna::ipc::CapabilityToken claims{
       .id = "t1",
@@ -30,10 +30,8 @@ int main() {
   assert(!plna::ipc::VerifyToken(tok, "wrong", out));
 
   assert(plna::ipc::AudienceAllows("plna.service.*", "plna.service.notifd/v1"));
-  assert(plna::ipc::AudienceAllows("plna.service.notifd/v1",
-                                   "plna.service.notifd/v1"));
-  assert(!plna::ipc::AudienceAllows("plna.service.notifd/v1",
-                                    "plna.service.datad/v1"));
+  assert(plna::ipc::AudienceAllows("plna.service.notifd/v1", "plna.service.notifd/v1"));
+  assert(!plna::ipc::AudienceAllows("plna.service.notifd/v1", "plna.service.datad/v1"));
 
   auto need = plna::ipc::RequiredPermission("plna.service.datad/v1", "exec");
   assert(need && *need == "plna.permission.DATA_WRITE");
@@ -43,29 +41,22 @@ int main() {
   // ADR-013 store broker: every method maps; unknown method denied.
   auto st = plna::ipc::RequiredPermission("plna.service.stored/v1", "status");
   assert(st && *st == "plna.permission.STORE_READ");
-  auto cat =
-      plna::ipc::RequiredPermission("plna.service.stored/v1", "catalog_list");
+  auto cat = plna::ipc::RequiredPermission("plna.service.stored/v1", "catalog_list");
   assert(cat && *cat == "plna.permission.STORE_READ");
-  auto ver =
-      plna::ipc::RequiredPermission("plna.service.stored/v1", "verify_local");
+  auto ver = plna::ipc::RequiredPermission("plna.service.stored/v1", "verify_local");
   assert(ver && *ver == "plna.permission.STORE_READ");
-  auto ing =
-      plna::ipc::RequiredPermission("plna.service.stored/v1", "ingest_local");
+  auto ing = plna::ipc::RequiredPermission("plna.service.stored/v1", "ingest_local");
   assert(ing && *ing == "plna.permission.STORE_WRITE");
-  auto inst =
-      plna::ipc::RequiredPermission("plna.service.stored/v1", "install");
+  auto inst = plna::ipc::RequiredPermission("plna.service.stored/v1", "install");
   assert(inst && *inst == "plna.permission.STORE_WRITE");
   assert(!plna::ipc::RequiredPermission("plna.service.stored/v1", "drop_all"));
-  auto em = plna::ipc::RequiredPermission("plna.service.securityd/v1",
-                                         "enroll.mint");
+  auto em = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.mint");
   assert(em && *em == "plna.permission.ENROLL_MINT");
-  auto ecns = plna::ipc::RequiredPermission("plna.service.securityd/v1",
-                                           "enroll.consume");
+  auto ecns = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.consume");
   assert(ecns && *ecns == "plna.permission.ENROLL_CONSUME");
   assert(!plna::ipc::RequiredPermission("plna.service.securityd/v1", "drop_all"));
 
-  auto wf =
-      plna::ipc::RequiredPermission("plna.service.netd/v1", "wifi_forget");
+  auto wf = plna::ipc::RequiredPermission("plna.service.netd/v1", "wifi_forget");
   assert(wf && *wf == "plna.permission.NETWORK");
 
   const auto gw = plna::ipc::MintBackendGateway("1", "com.x", "query", secret);

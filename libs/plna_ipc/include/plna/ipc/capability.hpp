@@ -18,8 +18,7 @@ struct CapabilityToken {
 
 // HMAC-SHA-512 over canonical JSON body (not length-extendable SHA concat).
 std::string MintToken(const CapabilityToken& claims, std::string_view secret);
-bool VerifyToken(std::string_view token, std::string_view secret,
-                 CapabilityToken& out_claims);
+bool VerifyToken(std::string_view token, std::string_view secret, CapabilityToken& out_claims);
 bool TokenAllows(const CapabilityToken& tok, std::string_view permission);
 
 // Audience: exact match, or claims.audience == "plna.service.*" for any
@@ -27,8 +26,7 @@ bool TokenAllows(const CapabilityToken& tok, std::string_view permission);
 bool AudienceAllows(std::string_view audience, std::string_view service);
 
 // Router-owned method → permission map. Empty optional = unknown/deny.
-std::optional<std::string> RequiredPermission(std::string_view service,
-                                              std::string_view method);
+std::optional<std::string> RequiredPermission(std::string_view service, std::string_view method);
 
 // Shared secret for host scaffold (override via --secret / PLNA_IPC_SECRET).
 std::string DefaultIpcSecret();
@@ -43,11 +41,14 @@ bool DemoModeExact();
 bool ScaffoldIpcSecretAllowed(std::string_view secret);
 
 // ipcd→broker hop MAC so apps cannot call *.sock directly.
-std::string MintBackendGateway(std::string_view id, std::string_view package,
+std::string MintBackendGateway(std::string_view id,
+                               std::string_view package,
                                std::string_view method,
                                std::string_view secret);
-bool VerifyBackendGateway(std::string_view id, std::string_view package,
-                          std::string_view method, std::string_view gateway,
+bool VerifyBackendGateway(std::string_view id,
+                          std::string_view package,
+                          std::string_view method,
+                          std::string_view gateway,
                           std::string_view secret);
 
-}
+}  // namespace plna::ipc

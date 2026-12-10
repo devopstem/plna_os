@@ -24,8 +24,7 @@ struct EnrollBind {
 };
 
 // Reads data/system/enroll.json. Missing file => present=false (unenrolled OK).
-EnrollValidation LoadEnrollBind(const std::filesystem::path& sysroot,
-                                EnrollBind* out);
+EnrollValidation LoadEnrollBind(const std::filesystem::path& sysroot, EnrollBind* out);
 
 // If enrolled: requested empty → enrolled scope; mismatch → DENIED.
 // If exp <= now_unix when enrolled → DENIED.
@@ -36,13 +35,11 @@ EnrollValidation EnforceEnrollScope(const EnrollBind& bind,
 
 // Fail closed: enroll must be present and caps must include
 // iot.room.<scope> or iot.<scope>. Empty caps / !present → DENIED.
-EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind,
-                                    std::string_view scope);
+EnrollValidation EnforceEnrollIotCap(const EnrollBind& bind, std::string_view scope);
 
 // Fail closed: enroll must be present and caps must include
 // session.room.<scope> or session.<scope>. Empty caps / !present → DENIED.
-EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind,
-                                         std::string_view scope);
+EnrollValidation EnforceEnrollSessionCap(const EnrollBind& bind, std::string_view scope);
 
 // Re-verify Ed25519 using data/system/enroll.hub.pub + persisted sig.
 // Missing hub pub while enrolled with sig → DENIED.

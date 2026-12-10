@@ -1,0 +1,25 @@
+# PLNA OS — required owners for TCB paths.
+# Security by devopstem. Branch protection must require CODEOWNER review.
+# https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+*       @devopstem
+
+# Zero Trust IPC / sandbox / crypto / harden — no drive-by merges
+/libs/plna_ipc/          @devopstem
+/libs/plna_sandbox/      @devopstem
+/libs/plna_harden/       @devopstem
+/libs/plna_crypto/       @devopstem
+/libs/plna_catalog/      @devopstem
+/system/ipcd/            @devopstem
+/system/securityd/       @devopstem
+/system/netd/            @devopstem
+/system/datad/           @devopstem
+/system/plna-shell/      @devopstem
+/rust/                   @devopstem
+/scripts/ci_*.sh         @devopstem
+/.github/workflows/      @devopstem
+/ci/                     @devopstem
+/SECURITY.md             @devopstem
+/.clang-format           @devopstem
+/.clang-tidy             @devopstem
+/sonar-project.properties @devopstem

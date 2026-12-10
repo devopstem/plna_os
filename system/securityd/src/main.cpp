@@ -1,14 +1,12 @@
-#include <unistd.h>
-
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
-#include "enroll_serve.hpp"
 #include "plna/harden/owner_pin.hpp"
 #include "plna/harden/policy.hpp"
 #include "plna/harden/ro_attest.hpp"
@@ -17,6 +15,8 @@
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/sealed_token.hpp"
 #include "plna/manifest/manifest.hpp"
+
+#include "enroll_serve.hpp"
 
 namespace fs = std::filesystem;
 
@@ -36,21 +36,23 @@ void Usage() {
             << "            (permissions from installed manifest.json)\n"
             << "  securityd mint-seal --package <id> --perm <p> ... "
                "--out <path> [--oem-allow]\n"
-              << "  securityd check --token <tok> --secret <s> --perm <p>\n"
-              << "  securityd check-seal --file <path> --secret <s> --perm <p>\n"
-              << "  securityd set-owner-pin --root <sysroot> --pin <pin>\n"
-              << "  securityd check-owner-pin --root <sysroot> --pin <pin>\n"
-              << "  securityd set-recovery --root <sysroot> --secret <s>\n"
-              << "  securityd recover-owner --root <sysroot> --secret <s> "
-                 "--new-pin <pin>\n";
+            << "  securityd check --token <tok> --secret <s> --perm <p>\n"
+            << "  securityd check-seal --file <path> --secret <s> --perm <p>\n"
+            << "  securityd set-owner-pin --root <sysroot> --pin <pin>\n"
+            << "  securityd check-owner-pin --root <sysroot> --pin <pin>\n"
+            << "  securityd set-recovery --root <sysroot> --secret <s>\n"
+            << "  securityd recover-owner --root <sysroot> --secret <s> "
+               "--new-pin <pin>\n";
 }
 
 int CmdSetOwnerPin(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   std::string pin;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--pin" && i + 1 < args.size()) pin = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--pin" && i + 1 < args.size())
+      pin = args[++i];
   }
   if (pin.empty()) {
     Usage();
@@ -69,8 +71,10 @@ int CmdCheckOwnerPin(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   std::string pin;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--pin" && i + 1 < args.size()) pin = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--pin" && i + 1 < args.size())
+      pin = args[++i];
   }
   if (pin.empty()) {
     Usage();
@@ -89,8 +93,10 @@ int CmdSetRecovery(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   std::string secret;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
   }
   if (secret.empty()) {
     Usage();
@@ -110,9 +116,12 @@ int CmdRecoverOwner(const std::vector<std::string>& args) {
   std::string secret;
   std::string new_pin;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
-    else if (args[i] == "--new-pin" && i + 1 < args.size()) new_pin = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
+    else if (args[i] == "--new-pin" && i + 1 < args.size())
+      new_pin = args[++i];
   }
   if (secret.empty() || new_pin.empty()) {
     Usage();
@@ -131,11 +140,11 @@ int CmdRecoverOwner(const std::vector<std::string>& args) {
 int CmdTpmStatus(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   const auto st = plna::harden::ProbeTpm(root);
-  std::cout << "trust_level=" << plna::harden::TrustLevelName(st.trust_level)
-            << "\n"
+  std::cout << "trust_level=" << plna::harden::TrustLevelName(st.trust_level) << "\n"
             << "tpm_mode=" << plna::harden::TpmModeName(st.mode) << "\n"
             << "hardware_seal=" << (st.hardware_seal ? "yes" : "no") << "\n"
             << "tss_linked=" << (st.tss_linked ? "yes" : "no") << "\n"
@@ -150,9 +159,12 @@ int CmdTpmSeal(const std::vector<std::string>& args) {
   std::string name;
   std::string data;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--name" && i + 1 < args.size()) name = args[++i];
-    else if (args[i] == "--data" && i + 1 < args.size()) data = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--name" && i + 1 < args.size())
+      name = args[++i];
+    else if (args[i] == "--data" && i + 1 < args.size())
+      data = args[++i];
   }
   if (name.empty() || data.empty()) {
     Usage();
@@ -172,8 +184,10 @@ int CmdTpmUnseal(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   std::string name;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--name" && i + 1 < args.size()) name = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--name" && i + 1 < args.size())
+      name = args[++i];
   }
   if (name.empty()) {
     Usage();
@@ -191,15 +205,15 @@ int CmdTpmUnseal(const std::vector<std::string>& args) {
 
 std::string ReadText(const fs::path& p) {
   std::ifstream in(p);
-  if (!in) throw std::runtime_error("cannot read " + p.string());
+  if (!in)
+    throw std::runtime_error("cannot read " + p.string());
   return {std::istreambuf_iterator<char>(in), {}};
 }
 
 std::uint64_t NowUnix() {
-  return static_cast<std::uint64_t>(
-      std::chrono::duration_cast<std::chrono::seconds>(
-          std::chrono::system_clock::now().time_since_epoch())
-          .count());
+  return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                                        std::chrono::system_clock::now().time_since_epoch())
+                                        .count());
 }
 
 // Load non-OEM permissions from an installed package manifest unless oem_allow.
@@ -210,7 +224,8 @@ std::vector<std::string> PermsFromInstalledPackage(const fs::path& root,
   auto m = plna::manifest::Parse(ReadText(path));
   std::vector<std::string> perms;
   for (const auto& p : m.permissions) {
-    if (!oem_allow && plna::harden::IsOemRestrictedPermission(p)) continue;
+    if (!oem_allow && plna::harden::IsOemRestrictedPermission(p))
+      continue;
     perms.push_back(p);
   }
   if (perms.empty()) {
@@ -221,7 +236,8 @@ std::vector<std::string> PermsFromInstalledPackage(const fs::path& root,
 
 plna::ipc::CapabilityToken MakeClaims(const std::string& package,
                                       const std::vector<std::string>& perms,
-                                      int ttl, const std::string& audience) {
+                                      int ttl,
+                                      const std::string& audience) {
   return plna::ipc::CapabilityToken{
       .id = "cap-" + package + "-" + std::to_string(NowUnix()),
       .package = package,
@@ -231,18 +247,30 @@ plna::ipc::CapabilityToken MakeClaims(const std::string& package,
   };
 }
 
-bool ParseMintArgs(const std::vector<std::string>& args, std::string& package,
-                   std::string& secret, std::string& audience, int& ttl,
-                   std::vector<std::string>& perms, bool& oem_allow,
-                   std::string& root, fs::path* out_path) {
+bool ParseMintArgs(const std::vector<std::string>& args,
+                   std::string& package,
+                   std::string& secret,
+                   std::string& audience,
+                   int& ttl,
+                   std::vector<std::string>& perms,
+                   bool& oem_allow,
+                   std::string& root,
+                   fs::path* out_path) {
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--package" && i + 1 < args.size()) package = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
-    else if (args[i] == "--ttl" && i + 1 < args.size()) ttl = std::stoi(args[++i]);
-    else if (args[i] == "--audience" && i + 1 < args.size()) audience = args[++i];
-    else if (args[i] == "--perm" && i + 1 < args.size()) perms.push_back(args[++i]);
-    else if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--oem-allow") oem_allow = true;
+    if (args[i] == "--package" && i + 1 < args.size())
+      package = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
+    else if (args[i] == "--ttl" && i + 1 < args.size())
+      ttl = std::stoi(args[++i]);
+    else if (args[i] == "--audience" && i + 1 < args.size())
+      audience = args[++i];
+    else if (args[i] == "--perm" && i + 1 < args.size())
+      perms.push_back(args[++i]);
+    else if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--oem-allow")
+      oem_allow = true;
     else if (out_path && args[i] == "--out" && i + 1 < args.size())
       *out_path = args[++i];
   }
@@ -252,7 +280,8 @@ bool ParseMintArgs(const std::vector<std::string>& args, std::string& package,
 int CmdWriteRoManifest(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   std::string err;
   if (!plna::harden::WriteRoManifest(root, err)) {
@@ -272,13 +301,14 @@ int CmdSelfCheck(const std::vector<std::string>& args) {
   std::string root = "sysroot";
   bool require_assets = false;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
-    else if (args[i] == "--require-assets") require_assets = true;
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
+    else if (args[i] == "--require-assets")
+      require_assets = true;
   }
   const auto report = plna::harden::RunSelfCheck(root, require_assets);
   for (const auto& it : report.items) {
-    std::cout << (it.ok ? "OK   " : "FAIL ") << it.id << " — " << it.detail
-              << "\n";
+    std::cout << (it.ok ? "OK   " : "FAIL ") << it.id << " — " << it.detail << "\n";
   }
   std::cout << (report.ok ? "SELFCHECK PASS\n" : "SELFCHECK FAIL\n");
   return report.ok ? 0 : 1;
@@ -292,8 +322,7 @@ int CmdMint(const std::vector<std::string>& args) {
   bool oem_allow = false;
   std::string root;
   std::vector<std::string> perms;
-  if (!ParseMintArgs(args, package, secret, audience, ttl, perms, oem_allow,
-                     root, nullptr)) {
+  if (!ParseMintArgs(args, package, secret, audience, ttl, perms, oem_allow, root, nullptr)) {
     Usage();
     return 2;
   }
@@ -319,8 +348,7 @@ int CmdMintSeal(const std::vector<std::string>& args) {
   std::string root;
   std::vector<std::string> perms;
   fs::path out;
-  if (!ParseMintArgs(args, package, secret, audience, ttl, perms, oem_allow,
-                     root, &out) ||
+  if (!ParseMintArgs(args, package, secret, audience, ttl, perms, oem_allow, root, &out) ||
       out.empty()) {
     Usage();
     return 2;
@@ -351,14 +379,12 @@ int CmdMintSeal(const std::vector<std::string>& args) {
   const bool write_blocked = (w < 0);
   ::close(fd);
 
-  fs::create_directories(out.parent_path().empty() ? fs::path(".")
-                                                   : out.parent_path());
+  fs::create_directories(out.parent_path().empty() ? fs::path(".") : out.parent_path());
   std::ofstream file(out, std::ios::binary | std::ios::trunc);
   file << sealed;
   std::cout << "sealed_token_file=" << out << "\n"
             << "bytes=" << sealed.size() << "\n"
-            << "write_after_seal_blocked=" << (write_blocked ? "yes" : "no")
-            << "\n";
+            << "write_after_seal_blocked=" << (write_blocked ? "yes" : "no") << "\n";
   return write_blocked ? 0 : 1;
 }
 
@@ -367,9 +393,12 @@ int CmdCheck(const std::vector<std::string>& args) {
   std::string secret = plna::ipc::DefaultIpcSecret();
   std::string perm;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--token" && i + 1 < args.size()) token = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
-    else if (args[i] == "--perm" && i + 1 < args.size()) perm = args[++i];
+    if (args[i] == "--token" && i + 1 < args.size())
+      token = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
+    else if (args[i] == "--perm" && i + 1 < args.size())
+      perm = args[++i];
   }
   if (token.empty() || perm.empty()) {
     Usage();
@@ -393,9 +422,12 @@ int CmdCheckSeal(const std::vector<std::string>& args) {
   std::string secret = plna::ipc::DefaultIpcSecret();
   std::string perm;
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--file" && i + 1 < args.size()) file = args[++i];
-    else if (args[i] == "--secret" && i + 1 < args.size()) secret = args[++i];
-    else if (args[i] == "--perm" && i + 1 < args.size()) perm = args[++i];
+    if (args[i] == "--file" && i + 1 < args.size())
+      file = args[++i];
+    else if (args[i] == "--secret" && i + 1 < args.size())
+      secret = args[++i];
+    else if (args[i] == "--perm" && i + 1 < args.size())
+      perm = args[++i];
   }
   if (file.empty() || perm.empty()) {
     Usage();
@@ -410,7 +442,7 @@ int CmdCheckSeal(const std::vector<std::string>& args) {
   return CmdCheck({"--token", token, "--secret", secret, "--perm", perm});
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -419,22 +451,37 @@ int main(int argc, char** argv) {
   }
   std::string cmd = argv[1];
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (cmd == "serve") return plna::securityd::CmdEnrollServe(args);
-    if (cmd == "selfcheck") return CmdSelfCheck(args);
-    if (cmd == "write-ro-manifest") return CmdWriteRoManifest(args);
-    if (cmd == "tpm-status") return CmdTpmStatus(args);
-    if (cmd == "tpm-seal") return CmdTpmSeal(args);
-    if (cmd == "tpm-unseal") return CmdTpmUnseal(args);
-    if (cmd == "mint") return CmdMint(args);
-    if (cmd == "mint-seal") return CmdMintSeal(args);
-    if (cmd == "check") return CmdCheck(args);
-    if (cmd == "check-seal") return CmdCheckSeal(args);
-    if (cmd == "set-owner-pin") return CmdSetOwnerPin(args);
-    if (cmd == "check-owner-pin") return CmdCheckOwnerPin(args);
-    if (cmd == "set-recovery") return CmdSetRecovery(args);
-    if (cmd == "recover-owner") return CmdRecoverOwner(args);
+    if (cmd == "serve")
+      return plna::securityd::CmdEnrollServe(args);
+    if (cmd == "selfcheck")
+      return CmdSelfCheck(args);
+    if (cmd == "write-ro-manifest")
+      return CmdWriteRoManifest(args);
+    if (cmd == "tpm-status")
+      return CmdTpmStatus(args);
+    if (cmd == "tpm-seal")
+      return CmdTpmSeal(args);
+    if (cmd == "tpm-unseal")
+      return CmdTpmUnseal(args);
+    if (cmd == "mint")
+      return CmdMint(args);
+    if (cmd == "mint-seal")
+      return CmdMintSeal(args);
+    if (cmd == "check")
+      return CmdCheck(args);
+    if (cmd == "check-seal")
+      return CmdCheckSeal(args);
+    if (cmd == "set-owner-pin")
+      return CmdSetOwnerPin(args);
+    if (cmd == "check-owner-pin")
+      return CmdCheckOwnerPin(args);
+    if (cmd == "set-recovery")
+      return CmdSetRecovery(args);
+    if (cmd == "recover-owner")
+      return CmdRecoverOwner(args);
     Usage();
     return 2;
   } catch (const std::exception& ex) {

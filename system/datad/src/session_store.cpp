@@ -8,7 +8,8 @@
 namespace plna::datad {
 namespace {
 
-std::string MakeSessionId(std::string_view scope, std::string_view seat_id,
+std::string MakeSessionId(std::string_view scope,
+                          std::string_view seat_id,
                           std::int64_t started_at) {
   std::ostringstream oss;
   oss << scope << ':' << seat_id << ':' << started_at;
@@ -18,17 +19,21 @@ std::string MakeSessionId(std::string_view scope, std::string_view seat_id,
 }  // namespace
 
 bool ValidSeatId(std::string_view seat_id) {
-  if (seat_id.empty() || seat_id.size() > kSeatIdMaxLen) return false;
+  if (seat_id.empty() || seat_id.size() > kSeatIdMaxLen)
+    return false;
   for (unsigned char c : seat_id) {
-    if (std::isalnum(c) || c == '_' || c == '-' || c == '.') continue;
+    if (std::isalnum(c) || c == '_' || c == '-' || c == '.')
+      continue;
     return false;
   }
   return true;
 }
 
 std::int64_t ClampSessionTtl(std::int64_t ttl_sec) {
-  if (ttl_sec < kSessionTtlMinSec) return kSessionTtlMinSec;
-  if (ttl_sec > kSessionTtlMaxSec) return kSessionTtlMaxSec;
+  if (ttl_sec < kSessionTtlMinSec)
+    return kSessionTtlMinSec;
+  if (ttl_sec > kSessionTtlMaxSec)
+    return kSessionTtlMaxSec;
   return ttl_sec;
 }
 
@@ -47,8 +52,7 @@ nlohmann::json SessionToJson(const SessionRecord& s, std::int64_t now_unix) {
 }
 
 SessionStore::SessionStore(std::filesystem::path store_dir)
-    : store_dir_(std::move(store_dir)),
-      state_path_(store_dir_ / "state.json") {
+    : store_dir_(std::move(store_dir)), state_path_(store_dir_ / "state.json") {
   std::filesystem::create_directories(store_dir_);
   std::lock_guard lock(mu_);
   LoadLocked();
@@ -57,14 +61,18 @@ SessionStore::SessionStore(std::filesystem::path store_dir)
 void SessionStore::LoadLocked() {
   sessions_.clear();
   std::error_code ec;
-  if (!std::filesystem::is_regular_file(state_path_, ec)) return;
+  if (!std::filesystem::is_regular_file(state_path_, ec))
+    return;
   std::ifstream in(state_path_);
-  if (!in) return;
+  if (!in)
+    return;
   try {
     const auto j = nlohmann::json::parse(in);
-    if (!j.is_array()) return;
+    if (!j.is_array())
+      return;
     for (const auto& item : j) {
-      if (!item.is_object()) continue;
+      if (!item.is_object())
+        continue;
       SessionRecord r;
       r.session_id = item.value("session_id", "");
       r.scope = item.value("scope", "");
@@ -72,7 +80,8 @@ void SessionStore::LoadLocked() {
       r.active = item.value("active", false);
       r.started_at = item.value("started_at", static_cast<std::int64_t>(0));
       r.ends_at = item.value("ends_at", static_cast<std::int64_t>(0));
-      if (r.scope.empty() || r.seat_id.empty()) continue;
+      if (r.scope.empty() || r.seat_id.empty())
+        continue;
       sessions_.push_back(std::move(r));
     }
   } catch (...) {
@@ -110,10 +119,10 @@ void SessionStore::ExpireLocked(std::int64_t now_unix) {
   }
 }
 
-SessionRecord* SessionStore::FindActiveLocked(std::string_view scope,
-                                              std::string_view seat_id) {
+SessionRecord* SessionStore::FindActiveLocked(std::string_view scope, std::string_view seat_id) {
   for (auto& s : sessions_) {
-    if (s.active && s.scope == scope && s.seat_id == seat_id) return &s;
+    if (s.active && s.scope == scope && s.seat_id == seat_id)
+      return &s;
   }
   return nullptr;
 }
@@ -131,8 +140,7 @@ SessionResult SessionStore::Start(std::string_view scope,
     r.error = "DENIED: invalid seat_id";
     return r;
   }
-  const std::int64_t ttl =
-      ClampSessionTtl(ttl_sec > 0 ? ttl_sec : kSessionTtlDefaultSec);
+  const std::int64_t ttl = ClampSessionTtl(ttl_sec > 0 ? ttl_sec : kSessionTtlDefaultSec);
 
   std::lock_guard lock(mu_);
   ExpireLocked(now_unix);
@@ -185,8 +193,10 @@ SessionResult SessionStore::Get(std::string_view scope,
   if (!seat_id.empty()) {
     const SessionRecord* best = nullptr;
     for (const auto& s : sessions_) {
-      if (s.scope != scope || s.seat_id != seat_id) continue;
-      if (!best || s.started_at > best->started_at) best = &s;
+      if (s.scope != scope || s.seat_id != seat_id)
+        continue;
+      if (!best || s.started_at > best->started_at)
+        best = &s;
     }
     if (!best) {
       r.ok = true;
@@ -206,7 +216,8 @@ SessionResult SessionStore::Get(std::string_view scope,
 
   nlohmann::json arr = nlohmann::json::array();
   for (const auto& s : sessions_) {
-    if (s.scope == scope) arr.push_back(SessionToJson(s, now_unix));
+    if (s.scope == scope)
+      arr.push_back(SessionToJson(s, now_unix));
   }
   r.ok = true;
   r.body = {{"scope", std::string(scope)}, {"sessions", arr}};
@@ -234,7 +245,8 @@ SessionResult SessionStore::Stop(std::string_view scope,
     const bool was_active = active->active;
     const std::int64_t prev_ends = active->ends_at;
     active->active = false;
-    if (active->ends_at > now_unix) active->ends_at = now_unix;
+    if (active->ends_at > now_unix)
+      active->ends_at = now_unix;
     try {
       SaveLocked();
     } catch (const std::exception& ex) {
@@ -251,8 +263,10 @@ SessionResult SessionStore::Stop(std::string_view scope,
   // Idempotent: already stopped / missing → ok inactive snapshot.
   const SessionRecord* best = nullptr;
   for (const auto& s : sessions_) {
-    if (s.scope != scope || s.seat_id != seat_id) continue;
-    if (!best || s.started_at > best->started_at) best = &s;
+    if (s.scope != scope || s.seat_id != seat_id)
+      continue;
+    if (!best || s.started_at > best->started_at)
+      best = &s;
   }
   r.ok = true;
   if (best) {

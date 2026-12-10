@@ -1,16 +1,16 @@
-#include <sys/stat.h>
-
 #include <cassert>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <string>
+#include <sys/stat.h>
 
 #include "plna/catalog/enroll.hpp"
 #include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -63,8 +63,7 @@ int main() {
   Require(plna::catalog::EnrollNonceFormatOk(mint.profile["nonce"].get<std::string>()),
           "nonce format");
   Require(mint.profile.value("exp", 0) == now + 300, "ttl 300");
-  const auto ver =
-      plna::catalog::VerifyEnrollSigned(mint.profile, kp.public_key, now);
+  const auto ver = plna::catalog::VerifyEnrollSigned(mint.profile, kp.public_key, now);
   Require(ver.ok, ver.error.c_str());
 
   // ttl cap
@@ -98,8 +97,7 @@ int main() {
   plna::catalog::EnrollConsumeRequest cexp;
   cexp.nonce = mint2.profile["nonce"].get<std::string>();
   cexp.scope = "vip-13";
-  auto expired =
-      plna::catalog::ConsumeEnrollNonce(root, cexp, now + 120);
+  auto expired = plna::catalog::ConsumeEnrollNonce(root, cexp, now + 120);
   Require(!expired.ok, "expired nonce");
 
   // Local lock
@@ -108,18 +106,15 @@ int main() {
   const auto lock_nonce = std::string(32, 'b');
   auto lr = plna::catalog::LockEnrollNonceLocal(term, lock_nonce);
   Require(lr.ok, lr.error.c_str());
-  Require(plna::catalog::LockEnrollNonceLocal(term, lock_nonce).ok,
-          "lock idempotent");
-  Require(!plna::catalog::LockEnrollNonceLocal(term, std::string(32, 'c')).ok,
-          "lock mismatch");
+  Require(plna::catalog::LockEnrollNonceLocal(term, lock_nonce).ok, "lock idempotent");
+  Require(!plna::catalog::LockEnrollNonceLocal(term, std::string(32, 'c')).ok, "lock mismatch");
 
   // TOFU binding enforce
   plna::catalog::DeviceBinding bind;
   Require(plna::catalog::LoadDeviceBinding(root, "vip-12", &bind).ok, "load bind");
   Require(bind.present, "bind present");
   Require(plna::catalog::EnforceDeviceBinding(bind, device_pub).ok, "bind ok");
-  Require(!plna::catalog::EnforceDeviceBinding(bind, plna::crypto::ToHex(kp2.public_key))
-               .ok,
+  Require(!plna::catalog::EnforceDeviceBinding(bind, plna::crypto::ToHex(kp2.public_key)).ok,
           "bind mismatch");
 
   // Revoke CRL

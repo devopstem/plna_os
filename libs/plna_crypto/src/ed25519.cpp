@@ -1,11 +1,10 @@
 #include "plna/crypto/ed25519.hpp"
 
 #include <fstream>
-#include <stdexcept>
-#include <vector>
-
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <stdexcept>
+#include <vector>
 
 namespace plna::crypto {
 namespace {
@@ -24,16 +23,15 @@ void WriteAll(std::string_view path, std::span<const uint8_t> data) {
   if (!out) {
     throw std::runtime_error(std::string("cannot write: ") + std::string(path));
   }
-  out.write(reinterpret_cast<const char*>(data.data()),
-            static_cast<std::streamsize>(data.size()));
+  out.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 }
 
 EVP_PKEY* PkeyFromSeed(std::span<const uint8_t> seed32) {
   if (seed32.size() != 32) {
     throw std::invalid_argument("Ed25519 seed must be 32 bytes");
   }
-  EVP_PKEY* pkey = EVP_PKEY_new_raw_private_key(
-      EVP_PKEY_ED25519, nullptr, seed32.data(), seed32.size());
+  EVP_PKEY* pkey =
+      EVP_PKEY_new_raw_private_key(EVP_PKEY_ED25519, nullptr, seed32.data(), seed32.size());
   if (!pkey) {
     throw std::runtime_error("EVP_PKEY_new_raw_private_key failed");
   }
@@ -44,15 +42,15 @@ EVP_PKEY* PkeyFromPub(std::span<const uint8_t> pub32) {
   if (pub32.size() != 32) {
     throw std::invalid_argument("Ed25519 public key must be 32 bytes");
   }
-  EVP_PKEY* pkey = EVP_PKEY_new_raw_public_key(
-      EVP_PKEY_ED25519, nullptr, pub32.data(), pub32.size());
+  EVP_PKEY* pkey =
+      EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr, pub32.data(), pub32.size());
   if (!pkey) {
     throw std::runtime_error("EVP_PKEY_new_raw_public_key failed");
   }
   return pkey;
 }
 
-} 
+}  // namespace
 
 Ed25519KeyPair GenerateEd25519KeyPair() {
   EVP_PKEY_CTX* ctx = EVP_PKEY_CTX_new_id(EVP_PKEY_ED25519, nullptr);
@@ -82,9 +80,9 @@ Ed25519KeyPair GenerateEd25519KeyPair() {
   return kp;
 }
 
-bool PublicKeyFromSeed(std::span<const uint8_t> private_seed32,
-                       std::vector<uint8_t>& out32) {
-  if (private_seed32.size() != 32) return false;
+bool PublicKeyFromSeed(std::span<const uint8_t> private_seed32, std::vector<uint8_t>& out32) {
+  if (private_seed32.size() != 32)
+    return false;
   EVP_PKEY* pkey = nullptr;
   try {
     pkey = PkeyFromSeed(private_seed32);
@@ -130,9 +128,8 @@ std::vector<uint8_t> SignEd25519(std::span<const uint8_t> message,
   }
   std::vector<uint8_t> sig(64);
   size_t siglen = sig.size();
-  const bool ok =
-      EVP_DigestSignInit(md, nullptr, nullptr, nullptr, pkey) == 1 &&
-      EVP_DigestSign(md, sig.data(), &siglen, message.data(), message.size()) == 1;
+  const bool ok = EVP_DigestSignInit(md, nullptr, nullptr, nullptr, pkey) == 1 &&
+                  EVP_DigestSign(md, sig.data(), &siglen, message.data(), message.size()) == 1;
   EVP_MD_CTX_free(md);
   EVP_PKEY_free(pkey);
   if (!ok) {
@@ -156,8 +153,8 @@ bool VerifyEd25519(std::span<const uint8_t> message,
   }
   const int rc =
       EVP_DigestVerifyInit(md, nullptr, nullptr, nullptr, pkey) == 1
-          ? EVP_DigestVerify(md, signature64.data(), signature64.size(),
-                             message.data(), message.size())
+          ? EVP_DigestVerify(
+                md, signature64.data(), signature64.size(), message.data(), message.size())
           : 0;
   EVP_MD_CTX_free(md);
   EVP_PKEY_free(pkey);
@@ -181,4 +178,4 @@ bool VerifyFileDetached(std::string_view file_path,
   return VerifyEd25519(data, sig, public_key32);
 }
 
-}
+}  // namespace plna::crypto

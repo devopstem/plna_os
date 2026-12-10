@@ -4,6 +4,7 @@
 #include <iostream>
 
 #include "plna/voice/offline_pipeline.hpp"
+
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -29,10 +30,8 @@ int main() {
   assert(j.contains("command"));
   assert(j["command"] == "plna.cmd.iot.hvac.set");
 
-  const fs::path missing_root =
-      fs::current_path() / "plna-voice-missing-no-such";
-  const auto missing =
-      plna::voice::ResolveModelPaths(missing_root.string());
+  const fs::path missing_root = fs::current_path() / "plna-voice-missing-no-such";
+  const auto missing = plna::voice::ResolveModelPaths(missing_root.string());
   const auto p0 = plna::voice::ProbeModels(missing);
   assert(!p0.asr && !p0.llm && !p0.tts);
 
@@ -45,8 +44,7 @@ int main() {
     std::ofstream(tmp / "plna" / "voice" / "asr" / "ggml-base.bin") << "x";
     std::ofstream(tmp / "plna" / "voice" / "llm" / "toy.gguf") << "y";
     std::ofstream(tmp / "plna" / "voice" / "tts" / "voices" / "v.onnx") << "z";
-    std::ofstream(tmp / "plna" / "voice" / "tts" / "voices" / "v.onnx.json")
-        << "{}";
+    std::ofstream(tmp / "plna" / "voice" / "tts" / "voices" / "v.onnx.json") << "{}";
   }
   const auto paths = plna::voice::ResolveModelPaths(tmp.string());
   const auto p1 = plna::voice::ProbeModels(paths);

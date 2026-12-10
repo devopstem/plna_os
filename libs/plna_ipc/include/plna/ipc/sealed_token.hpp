@@ -12,4 +12,4 @@ int CreateSealedTokenMemfd(std::string_view token, std::string& error);
 // Read entire sealed memfd contents.
 bool ReadSealedTokenMemfd(int fd, std::string& out, std::string& error);
 
-}
+}  // namespace plna::ipc

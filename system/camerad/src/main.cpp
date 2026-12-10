@@ -1,22 +1,20 @@
-#include <fcntl.h>
-#include <linux/videodev2.h>
-#include <sys/ioctl.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
 #include <cairo/cairo.h>
-
 #include <cerrno>
 #include <csignal>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <linux/videodev2.h>
 #include <string>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <vector>
 
 #if defined(PLNA_HAVE_ZBAR)
@@ -25,8 +23,8 @@
 
 #include "plna/crypto/base64.hpp"
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -35,7 +33,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 constexpr uint64_t kMaxPngBytes = 8ull * 1024ull * 1024ull;
 constexpr uint32_t kMaxEdge = 4096;
@@ -46,18 +46,21 @@ bool IsStrictlyInside(const fs::path& root, const fs::path& file) {
   auto bi = base.begin();
   auto fi = full.begin();
   for (; bi != base.end() && fi != full.end(); ++bi, ++fi) {
-    if (*bi != *fi) return false;
+    if (*bi != *fi)
+      return false;
   }
-  if (bi != base.end()) return false;
+  if (bi != base.end())
+    return false;
   return fi != full.end();
 }
 
 // QR PNG inbox only: data/system/oobe_qr.png or data/system/qr/*.png
 // (not the whole sysroot). Symlinks that leave the inbox are DENIED.
-bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
-                         fs::path& out, std::string& error) {
-  if (raw.empty() || raw.size() > 4096 ||
-      raw.find('\0') != std::string::npos) {
+bool ResolvePngUnderRoot(const fs::path& root,
+                         const std::string& raw,
+                         fs::path& out,
+                         std::string& error) {
+  if (raw.empty() || raw.size() > 4096 || raw.find('\0') != std::string::npos) {
     error = "DENIED: png_path";
     return false;
   }
@@ -72,7 +75,8 @@ bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
     return false;
   }
   fs::path candidate{raw};
-  if (candidate.is_relative()) candidate = canon_root / candidate;
+  if (candidate.is_relative())
+    candidate = canon_root / candidate;
   const fs::path canon = fs::weakly_canonical(candidate, ec);
   if (ec || canon.empty() || !canon.is_absolute()) {
     error = "DENIED: png_path escape";
@@ -81,8 +85,7 @@ bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
   const fs::path oobe_drop = canon_root / "data" / "system" / "oobe_qr.png";
   const fs::path qr_inbox = canon_root / "data" / "system" / "qr";
   const bool in_drop = (canon == oobe_drop);
-  const bool in_inbox = IsStrictlyInside(qr_inbox, canon) &&
-                        canon.extension() == ".png";
+  const bool in_inbox = IsStrictlyInside(qr_inbox, canon) && canon.extension() == ".png";
   if (!in_drop && !in_inbox) {
     error = "DENIED: png_path inbox";
     return false;
@@ -91,14 +94,13 @@ bool ResolvePngUnderRoot(const fs::path& root, const std::string& raw,
   return true;
 }
 
-bool ReadRegularFile(const fs::path& path, std::vector<uint8_t>& out,
-                     std::string& error) {
+bool ReadRegularFile(const fs::path& path, std::vector<uint8_t>& out, std::string& error) {
   const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) {
     error = "DENIED: png_path";
     return false;
   }
-  struct stat st {};
+  struct stat st{};
   if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 ||
       static_cast<uint64_t>(st.st_size) > kMaxPngBytes) {
     ::close(fd);
@@ -110,12 +112,14 @@ bool ReadRegularFile(const fs::path& path, std::vector<uint8_t>& out,
   while (off < buf.size()) {
     const ssize_t n = ::read(fd, buf.data() + off, buf.size() - off);
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       ::close(fd);
       error = "DENIED: png_path";
       return false;
     }
-    if (n == 0) break;
+    if (n == 0)
+      break;
     off += static_cast<size_t>(n);
   }
   ::close(fd);
@@ -127,20 +131,21 @@ bool ReadRegularFile(const fs::path& path, std::vector<uint8_t>& out,
   return true;
 }
 
-bool PngDims(const std::vector<uint8_t>& png, uint32_t& width,
-             uint32_t& height) {
+bool PngDims(const std::vector<uint8_t>& png, uint32_t& width, uint32_t& height) {
   static const uint8_t kSig[8] = {137, 80, 78, 71, 13, 10, 26, 10};
-  if (png.size() < 24 || png.size() > kMaxPngBytes) return false;
-  if (std::memcmp(png.data(), kSig, 8) != 0) return false;
+  if (png.size() < 24 || png.size() > kMaxPngBytes)
+    return false;
+  if (std::memcmp(png.data(), kSig, 8) != 0)
+    return false;
   const uint32_t chunk_len = (uint32_t(png[8]) << 24) | (uint32_t(png[9]) << 16) |
                              (uint32_t(png[10]) << 8) | uint32_t(png[11]);
   if (chunk_len != 13 || std::memcmp(png.data() + 12, "IHDR", 4) != 0) {
     return false;
   }
-  width = (uint32_t(png[16]) << 24) | (uint32_t(png[17]) << 16) |
-          (uint32_t(png[18]) << 8) | uint32_t(png[19]);
-  height = (uint32_t(png[20]) << 24) | (uint32_t(png[21]) << 16) |
-           (uint32_t(png[22]) << 8) | uint32_t(png[23]);
+  width = (uint32_t(png[16]) << 24) | (uint32_t(png[17]) << 16) | (uint32_t(png[18]) << 8) |
+          uint32_t(png[19]);
+  height = (uint32_t(png[20]) << 24) | (uint32_t(png[21]) << 16) | (uint32_t(png[22]) << 8) |
+           uint32_t(png[23]);
   if (width == 0 || height == 0 || width > kMaxEdge || height > kMaxEdge) {
     return false;
   }
@@ -154,11 +159,12 @@ struct PngMem {
   size_t off = 0;
 };
 
-bool PngToGray(const std::vector<uint8_t>& png, uint32_t expect_w,
-               uint32_t expect_h, std::vector<uint8_t>& gray) {
+bool PngToGray(const std::vector<uint8_t>& png,
+               uint32_t expect_w,
+               uint32_t expect_h,
+               std::vector<uint8_t>& gray) {
   PngMem mem{png.data(), png.size(), 0};
-  auto read_png = [](void* closure, unsigned char* data,
-                     unsigned int length) -> cairo_status_t {
+  auto read_png = [](void* closure, unsigned char* data, unsigned int length) -> cairo_status_t {
     auto* m = static_cast<PngMem*>(closure);
     if (static_cast<size_t>(length) > m->len - m->off) {
       return CAIRO_STATUS_READ_ERROR;
@@ -167,10 +173,10 @@ bool PngToGray(const std::vector<uint8_t>& png, uint32_t expect_w,
     m->off += length;
     return CAIRO_STATUS_SUCCESS;
   };
-  cairo_surface_t* surface =
-      cairo_image_surface_create_from_png_stream(read_png, &mem);
+  cairo_surface_t* surface = cairo_image_surface_create_from_png_stream(read_png, &mem);
   if (!surface || cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS) {
-    if (surface) cairo_surface_destroy(surface);
+    if (surface)
+      cairo_surface_destroy(surface);
     return false;
   }
   cairo_surface_flush(surface);
@@ -179,25 +185,22 @@ bool PngToGray(const std::vector<uint8_t>& png, uint32_t expect_w,
   const int h = cairo_image_surface_get_height(surface);
   const int stride = cairo_image_surface_get_stride(surface);
   const unsigned char* pixels = cairo_image_surface_get_data(surface);
-  if ((fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24) ||
-      w <= 0 || h <= 0 || static_cast<uint32_t>(w) != expect_w ||
-      static_cast<uint32_t>(h) != expect_h || pixels == nullptr ||
-      stride < w * 4) {
+  if ((fmt != CAIRO_FORMAT_ARGB32 && fmt != CAIRO_FORMAT_RGB24) || w <= 0 || h <= 0 ||
+      static_cast<uint32_t>(w) != expect_w || static_cast<uint32_t>(h) != expect_h ||
+      pixels == nullptr || stride < w * 4) {
     cairo_surface_destroy(surface);
     return false;
   }
   gray.assign(static_cast<size_t>(w) * static_cast<size_t>(h), 0);
   for (int y = 0; y < h; ++y) {
-    const unsigned char* row =
-        pixels + static_cast<size_t>(y) * static_cast<size_t>(stride);
+    const unsigned char* row = pixels + static_cast<size_t>(y) * static_cast<size_t>(stride);
     for (int x = 0; x < w; ++x) {
       uint32_t pix = 0;
       std::memcpy(&pix, row + static_cast<size_t>(x) * 4u, 4);
       const unsigned r = (pix >> 16) & 0xffu;
       const unsigned g = (pix >> 8) & 0xffu;
       const unsigned b = pix & 0xffu;
-      gray[static_cast<size_t>(y) * static_cast<size_t>(w) +
-           static_cast<size_t>(x)] =
+      gray[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] =
           static_cast<uint8_t>((r * 77u + g * 150u + b * 29u) >> 8);
     }
   }
@@ -206,8 +209,11 @@ bool PngToGray(const std::vector<uint8_t>& png, uint32_t expect_w,
 }
 
 // Empty symbol list is success (count 0). Callers fail closed on that.
-bool ScanQr(const std::vector<uint8_t>& gray, uint32_t width, uint32_t height,
-            std::vector<std::string>& texts, std::string& error) {
+bool ScanQr(const std::vector<uint8_t>& gray,
+            uint32_t width,
+            uint32_t height,
+            std::vector<std::string>& texts,
+            std::string& error) {
 #if !defined(PLNA_HAVE_ZBAR)
   (void)gray;
   (void)width;
@@ -230,16 +236,14 @@ bool ScanQr(const std::vector<uint8_t>& gray, uint32_t width, uint32_t height,
       error = "DENIED: decode";
       return false;
     }
-    zbar::Image image(width, height, "Y800", gray.data(),
-                      static_cast<unsigned long>(gray.size()));
+    zbar::Image image(width, height, "Y800", gray.data(), static_cast<unsigned long>(gray.size()));
     const int n = scanner.scan(image);
     if (n < 0) {
       error = "DENIED: decode";
       return false;
     }
     texts.clear();
-    for (zbar::Image::SymbolIterator it = image.symbol_begin();
-         it != image.symbol_end(); ++it) {
+    for (zbar::Image::SymbolIterator it = image.symbol_begin(); it != image.symbol_end(); ++it) {
       texts.push_back(it->get_data());
     }
     return true;
@@ -250,7 +254,8 @@ bool ScanQr(const std::vector<uint8_t>& gray, uint32_t width, uint32_t height,
 #endif
 }
 
-bool DecodePngQr(const std::vector<uint8_t>& png, std::vector<std::string>& texts,
+bool DecodePngQr(const std::vector<uint8_t>& png,
+                 std::vector<std::string>& texts,
                  std::string& error) {
   uint32_t w = 0;
   uint32_t h = 0;
@@ -298,14 +303,12 @@ nlohmann::json ProbeV4L2(const std::string& path) {
 // Apps never touch V4L2. Still capture is mediated; for now we generate a
 // signed-looking still (PNG) tagged with package id. Real V4L2 grab comes later.
 std::vector<uint8_t> MakeStillPng(const std::string& package, int w, int h) {
-  cairo_surface_t* surface =
-      cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
+  cairo_surface_t* surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h);
   cairo_t* cr = cairo_create(surface);
   cairo_set_source_rgb(cr, 0.05, 0.08, 0.1);
   cairo_paint(cr);
   cairo_set_source_rgb(cr, 0.22, 1.0, 0.08);
-  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL,
-                         CAIRO_FONT_WEIGHT_BOLD);
+  cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
   cairo_set_font_size(cr, 28);
   cairo_move_to(cr, 24, 48);
   cairo_show_text(cr, "PLNA CAMERA");
@@ -325,8 +328,8 @@ std::vector<uint8_t> MakeStillPng(const std::string& package, int w, int h) {
 
   // Encode in-memory — never write a world-shared /tmp path.
   std::vector<uint8_t> bytes;
-  auto write_png = [](void* closure, const unsigned char* data,
-                      unsigned int length) -> cairo_status_t {
+  auto write_png =
+      [](void* closure, const unsigned char* data, unsigned int length) -> cairo_status_t {
     auto* out = static_cast<std::vector<uint8_t>*>(closure);
     out->insert(out->end(), data, data + length);
     return CAIRO_STATUS_SUCCESS;
@@ -337,15 +340,15 @@ std::vector<uint8_t> MakeStillPng(const std::string& package, int w, int h) {
   return bytes;
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                             const fs::path& root) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
     if (req.method == "status") {
       const auto nodes = ListVideoNodes();
       nlohmann::json probes = nlohmann::json::array();
-      for (const auto& n : nodes) probes.push_back(ProbeV4L2(n));
+      for (const auto& n : nodes)
+        probes.push_back(ProbeV4L2(n));
       resp.ok = true;
       resp.body = {
           {"service", "camerad"},
@@ -353,8 +356,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"mode", "still-first"},
           {"video_nodes", nodes},
           {"v4l2", probes},
-          {"methods",
-           {"status", "list_devices", "capture_still", "decode_qr"}},
+          {"methods", {"status", "list_devices", "capture_still", "decode_qr"}},
       };
     } else if (req.method == "list_devices") {
       nlohmann::json devices = nlohmann::json::array();
@@ -364,18 +366,21 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         devices.push_back(p);
       }
       if (devices.empty()) {
-        devices.push_back(
-            {{"path", "synthetic:plna-still"}, {"mediated", true}});
+        devices.push_back({{"path", "synthetic:plna-still"}, {"mediated", true}});
       }
       resp.ok = true;
       resp.body = {{"devices", devices}};
     } else if (req.method == "capture_still") {
       int w = req.body.value("width", 640);
       int h = req.body.value("height", 480);
-      if (w < 16) w = 16;
-      if (h < 16) h = 16;
-      if (w > 4096) w = 4096;
-      if (h > 4096) h = 4096;
+      if (w < 16)
+        w = 16;
+      if (h < 16)
+        h = 16;
+      if (w > 4096)
+        w = 4096;
+      if (h > 4096)
+        h = 4096;
       // Full V4L2 frame grab → PNG is next; mediated synthetic until then,
       // but we report real V4L2 presence via ProbeV4L2.
       auto png = MakeStillPng(req.package, w, h);
@@ -384,7 +389,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       if (!nodes.empty()) {
         source = "synthetic+v4l2-present";
         auto p = ProbeV4L2(nodes.front());
-        if (p.value("open", false)) source = "synthetic+v4l2-open-ok";
+        if (p.value("open", false))
+          source = "synthetic+v4l2-open-ok";
       }
       resp.ok = true;
       resp.body = {
@@ -481,11 +487,13 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "camerad.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("camerad")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("camerad"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -499,7 +507,8 @@ int CmdServe(const std::vector<std::string>& args) {
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -513,7 +522,7 @@ int CmdServe(const std::vector<std::string>& args) {
       if (!plna::ipc::AuthorizeBrokerClient(cfd, req, &resp)) {
         // deny already in resp
       } else {
-          resp = Handle(req, root);
+        resp = Handle(req, root);
       }
     } catch (const std::exception& ex) {
       resp.ok = false;
@@ -527,7 +536,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -535,9 +544,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "camerad serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

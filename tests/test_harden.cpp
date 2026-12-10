@@ -1,11 +1,10 @@
 #include <cassert>
+#include <filesystem>
 #include <iostream>
 
 #include "plna/harden/policy.hpp"
 #include "plna/harden/selfcheck.hpp"
 #include "plna/harden/tpm.hpp"
-
-#include <filesystem>
 
 int main() {
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.VOICE_RAW"));
@@ -19,40 +18,38 @@ int main() {
 
   // STORE_WRITE / SYSTEM_UPDATE / ENROLL_MINT stay OEM-restricted. Spawn may
   // keep them only for com.plna.hub.dashboard (not ENROLL_CONSUME).
-  assert(plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
-  assert(plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.SYSTEM_UPDATE"));
-  assert(plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.ENROLL_MINT"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.ENROLL_CONSUME"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.STORE_READ"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.VOICE_RAW"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.GPIO_CONTROL"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", "plna.permission.KIOSK_EXIT"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.club.room", "plna.permission.STORE_WRITE"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.club.room", "plna.permission.SYSTEM_UPDATE"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.club.room", "plna.permission.ENROLL_MINT"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.shell", "plna.permission.STORE_WRITE"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard ", "plna.permission.STORE_WRITE"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "", "plna.permission.STORE_WRITE"));
-  assert(!plna::harden::OemPermAllowedForPackage(
-      "com.plna.hub.dashboard", ""));
+  assert(plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                "plna.permission.STORE_WRITE"));
+  assert(plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                "plna.permission.SYSTEM_UPDATE"));
+  assert(plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                "plna.permission.ENROLL_MINT"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                 "plna.permission.ENROLL_CONSUME"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                 "plna.permission.STORE_READ"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                 "plna.permission.VOICE_RAW"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                 "plna.permission.GPIO_CONTROL"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard",
+                                                 "plna.permission.KIOSK_EXIT"));
+  assert(
+      !plna::harden::OemPermAllowedForPackage("com.plna.club.room", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.club.room",
+                                                 "plna.permission.SYSTEM_UPDATE"));
+  assert(
+      !plna::harden::OemPermAllowedForPackage("com.plna.club.room", "plna.permission.ENROLL_MINT"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.shell", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard ",
+                                                 "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage("", "plna.permission.STORE_WRITE"));
+  assert(!plna::harden::OemPermAllowedForPackage("com.plna.hub.dashboard", ""));
 
   // Same predicate MintFromManifest and --token use: drop OEM unless allowed.
   auto spawn_keeps = [](const char* pkg, const char* perm) {
-    if (!plna::harden::IsOemRestrictedPermission(perm)) return true;
+    if (!plna::harden::IsOemRestrictedPermission(perm))
+      return true;
     return plna::harden::OemPermAllowedForPackage(pkg, perm);
   };
   assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
@@ -69,8 +66,8 @@ int main() {
   auto err = plna::harden::CheckMintPermissions(
       {"plna.permission.NOTIFY", "plna.permission.VOICE_RAW"}, false);
   assert(!err.empty());
-  err = plna::harden::CheckMintPermissions(
-      {"plna.permission.NOTIFY", "plna.permission.VOICE_RAW"}, true);
+  err = plna::harden::CheckMintPermissions({"plna.permission.NOTIFY", "plna.permission.VOICE_RAW"},
+                                           true);
   assert(err.empty());
   err = plna::harden::CheckMintPermissions({"plna.permission.CAMERA"}, false);
   assert(err.empty());
@@ -83,8 +80,7 @@ int main() {
   const auto st = plna::harden::ProbeTpm(tpm_root.string());
   assert(st.seal_supported);
   // Without /dev/tpm* + working TSS, never claim HW-ROOT.
-  if (!std::filesystem::exists("/dev/tpmrm0") &&
-      !std::filesystem::exists("/dev/tpm0")) {
+  if (!std::filesystem::exists("/dev/tpmrm0") && !std::filesystem::exists("/dev/tpm0")) {
     assert(st.trust_level == plna::harden::TrustLevel::NoHwRoot);
     assert(st.mode == plna::harden::TpmMode::SoftwareStub);
     assert(!st.hardware_seal);

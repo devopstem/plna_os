@@ -1,8 +1,4 @@
 #include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <csignal>
 #include <cstdlib>
 #include <deque>
@@ -10,12 +6,15 @@
 #include <fstream>
 #include <iostream>
 #include <mutex>
+#include <netinet/in.h>
 #include <string>
+#include <sys/socket.h>
+#include <unistd.h>
 #include <unordered_set>
 #include <vector>
 
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -24,7 +23,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // System MQTT plane for ESP32 venue devices. Apps never open MQTT sockets.
 struct MqttState {
@@ -54,9 +55,11 @@ nlohmann::json ProbeLocalBroker(const std::string& host, int port) {
   if (host != "127.0.0.1" && host != "localhost") {
     return j;
   }
-  if (::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1) return j;
+  if (::inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr) != 1)
+    return j;
   const int fd = ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return j;
+  if (fd < 0)
+    return j;
   timeval tv{};
   tv.tv_sec = 0;
   tv.tv_usec = 300000;
@@ -73,7 +76,8 @@ bool TopicAllowed(const std::string& topic) {
   for (const auto& pat : g_mqtt.allow_topics) {
     if (pat.size() >= 2 && pat.substr(pat.size() - 2) == "/#") {
       const auto prefix = pat.substr(0, pat.size() - 1);  // keep trailing /
-      if (topic.rfind(prefix, 0) == 0) return true;
+      if (topic.rfind(prefix, 0) == 0)
+        return true;
     } else if (pat == topic) {
       return true;
     }
@@ -81,8 +85,7 @@ bool TopicAllowed(const std::string& topic) {
   return false;
 }
 
-plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& log_path) {
+plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& log_path) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
@@ -97,8 +100,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"outbox", g_mqtt.outbox.size()},
           {"local_broker", ProbeLocalBroker("127.0.0.1", 1883)},
           {"methods",
-           {"status", "list_allow", "publish", "simulate_telemetry", "poll",
-            "probe_broker"}},
+           {"status", "list_allow", "publish", "simulate_telemetry", "poll", "probe_broker"}},
       };
     } else if (req.method == "probe_broker") {
       // Localhost-only: no arbitrary TCP probe (SSRF sibling).
@@ -117,7 +119,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
     } else if (req.method == "list_allow") {
       std::lock_guard lock(g_mqtt.mu);
       nlohmann::json arr = nlohmann::json::array();
-      for (const auto& t : g_mqtt.allow_topics) arr.push_back(t);
+      for (const auto& t : g_mqtt.allow_topics)
+        arr.push_back(t);
       resp.ok = true;
       resp.body = {{"topics", arr}};
     } else if (req.method == "publish") {
@@ -136,7 +139,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           return resp;
         }
         g_mqtt.outbox.push_front(msg);
-        while (g_mqtt.outbox.size() > 64) g_mqtt.outbox.pop_back();
+        while (g_mqtt.outbox.size() > 64)
+          g_mqtt.outbox.pop_back();
       }
       {
         std::ofstream out(log_path, std::ios::app);
@@ -147,8 +151,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       resp.body = {{"published", true}, {"topic", topic}, {"mode", "stub"}};
     } else if (req.method == "simulate_telemetry") {
       // Pretend an ESP32 reported state (tests / demo).
-      const std::string topic =
-          req.body.value("topic", "plna/club/lights/room1/state");
+      const std::string topic = req.body.value("topic", "plna/club/lights/room1/state");
       if (!TopicAllowed(topic)) {
         resp.ok = false;
         resp.error = "topic not on allow-list";
@@ -156,14 +159,14 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       }
       nlohmann::json msg = {
           {"topic", topic},
-          {"payload", req.body.value("payload",
-                                     nlohmann::json{{"on", true}, {"bri", 80}})},
+          {"payload", req.body.value("payload", nlohmann::json{{"on", true}, {"bri", 80}})},
           {"source", "esp32-sim"},
           {"package", req.package},
       };
       std::lock_guard lock(g_mqtt.mu);
       g_mqtt.inbox.push_front(msg);
-      while (g_mqtt.inbox.size() > 64) g_mqtt.inbox.pop_back();
+      while (g_mqtt.inbox.size() > 64)
+        g_mqtt.inbox.pop_back();
       resp.ok = true;
       resp.body = {{"queued", true}, {"topic", topic}};
     } else if (req.method == "poll") {
@@ -172,7 +175,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       for (const auto& m : g_mqtt.inbox) {
         const auto pkg = m.value("package", "");
         // Package-scoped inbox: only own messages (sims must set package).
-        if (pkg == req.package) msgs.push_back(m);
+        if (pkg == req.package)
+          msgs.push_back(m);
       }
       resp.ok = true;
       resp.body = {{"messages", msgs}};
@@ -190,14 +194,16 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   SeedAllowList();
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "data" / "system");
   const auto log_path = root / "data" / "system" / "mqtt.log";
   const auto sock = (root / "run" / "plna-ipc" / "mqttd.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("mqttd")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("mqttd"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -206,13 +212,13 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "mqttd: listening on " << sock << " (ESP32 topic allow-list stub)"
-            << std::endl;
+  std::cout << "mqttd: listening on " << sock << " (ESP32 topic allow-list stub)" << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -240,7 +246,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -248,9 +254,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "mqttd serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

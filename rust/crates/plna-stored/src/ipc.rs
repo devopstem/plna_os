@@ -6,9 +6,7 @@
 #![forbid(unsafe_code)]
 
 use crate::peer::accept_broker_peer;
-use plna_net::{
-    ipc_secret_or_default, read_frame, verify_backend_gateway, write_frame, MAX_FRAME,
-};
+use plna_net::{ipc_secret_or_default, read_frame, verify_backend_gateway, write_frame, MAX_FRAME};
 use plna_pkg::{package_dir_name, PackageDir};
 use plna_store_core::{
     fetch_from_hub, hub_local_package, ingest_local, install_package, load_hub_catalog,
@@ -54,7 +52,11 @@ pub fn bind_broker_socket(sysroot: &Path) -> Result<UnixListener, String> {
     let expect = canon_root.join("run").join("plna-ipc");
     if canon_dir != expect
         || canon_dir.file_name().and_then(|n| n.to_str()) != Some("plna-ipc")
-        || canon_dir.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()) != Some("run")
+        || canon_dir
+            .parent()
+            .and_then(|p| p.file_name())
+            .and_then(|n| n.to_str())
+            != Some("run")
     {
         return Err("DENIED: sock parent escape".into());
     }
@@ -147,8 +149,7 @@ pub fn dispatch(cfg: &StoreConfig, raw: &[u8]) -> Vec<u8> {
         Some(s)
             if !s.is_empty()
                 && s.len() <= 64
-                && s.chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+                && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') =>
         {
             s
         }
@@ -352,8 +353,8 @@ fn verify_jailed_package(
     // Peek publisher with PackageDir only after jail; gates enforce size + nofollow.
     let dir = PackageDir::from_root(src).map_err(|e| as_denied(e.to_string()))?;
     // Cap peek: reject oversized manifest before load_manifest.
-    let meta = fs::symlink_metadata(&dir.manifest_path)
-        .map_err(|_| "DENIED: verify path".to_string())?;
+    let meta =
+        fs::symlink_metadata(&dir.manifest_path).map_err(|_| "DENIED: verify path".to_string())?;
     if meta.file_type().is_symlink() || !meta.is_file() || meta.len() > 512 * 1024 {
         return Err("DENIED: verify path".into());
     }
@@ -486,10 +487,7 @@ fn absolute_plna_dir(raw: &str) -> Result<PathBuf, String> {
     if !meta.is_dir() {
         return Err("DENIED: ingest path".into());
     }
-    let name = lexical
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let name = lexical.file_name().and_then(|s| s.to_str()).unwrap_or("");
     if !name.ends_with(".plna") || name.contains("..") {
         return Err("DENIED: ingest path".into());
     }
@@ -502,7 +500,8 @@ fn absolute_plna_dir(raw: &str) -> Result<PathBuf, String> {
 
 /// Walk `sysroot/rel...` without following symlinks.
 fn anchored(cfg: &StoreConfig, rel: &[&str]) -> Result<PathBuf, String> {
-    let root_meta = fs::symlink_metadata(&cfg.sysroot).map_err(|_| "DENIED: sysroot".to_string())?;
+    let root_meta =
+        fs::symlink_metadata(&cfg.sysroot).map_err(|_| "DENIED: sysroot".to_string())?;
     if root_meta.file_type().is_symlink() || !root_meta.is_dir() {
         return Err("DENIED: sysroot symlink".into());
     }
@@ -640,13 +639,13 @@ mod tests {
             sync["error"].as_str().unwrap_or("").contains("DENIED"),
             "{sync}"
         );
-        let fetch = parsed(&dispatch(&cfg, &backend("fetch_hub", json!({"id":"a.b","version":"1"}))));
+        let fetch = parsed(&dispatch(
+            &cfg,
+            &backend("fetch_hub", json!({"id":"a.b","version":"1"})),
+        ));
         assert_eq!(fetch["ok"], false);
         assert!(
-            fetch["error"]
-                .as_str()
-                .unwrap_or("")
-                .contains("hub mode"),
+            fetch["error"].as_str().unwrap_or("").contains("hub mode"),
             "{fetch}"
         );
     }
@@ -679,10 +678,7 @@ mod tests {
         symlink(&real, &link).unwrap();
         let resp = parsed(&dispatch(
             &cfg,
-            &backend(
-                "publish",
-                json!({"path": link.display().to_string()}),
-            ),
+            &backend("publish", json!({"path": link.display().to_string()})),
         ));
         assert_eq!(resp["ok"], false, "{resp}");
         assert!(
@@ -698,7 +694,11 @@ mod tests {
         let cfg = StoreConfig::for_sysroot(StoreMode::Hub, &root);
         let listener = bind_broker_socket(&cfg.sysroot).unwrap();
         let sock = stored_sock(&cfg.sysroot);
-        assert!(sock.ends_with("run/plna-ipc/stored.sock"), "{}", sock.display());
+        assert!(
+            sock.ends_with("run/plna-ipc/stored.sock"),
+            "{}",
+            sock.display()
+        );
         assert!(
             !sock.to_string_lossy().contains("plna-app-ipc"),
             "{}",

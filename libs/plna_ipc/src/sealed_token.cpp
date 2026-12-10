@@ -3,12 +3,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include <cerrno>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
-
-#include <cerrno>
-#include <cstring>
 
 #ifndef MFD_CLOEXEC
 #define MFD_CLOEXEC 0x0001U
@@ -32,10 +31,10 @@ int CreateSealedTokenMemfd(std::string_view token, std::string& error) {
   }
   ssize_t off = 0;
   while (static_cast<size_t>(off) < token.size()) {
-    const ssize_t n =
-        ::write(fd, token.data() + off, token.size() - static_cast<size_t>(off));
+    const ssize_t n = ::write(fd, token.data() + off, token.size() - static_cast<size_t>(off));
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       error = std::string("write: ") + std::strerror(errno);
       ::close(fd);
       return -1;
@@ -67,14 +66,16 @@ bool ReadSealedTokenMemfd(int fd, std::string& out, std::string& error) {
   while (true) {
     const ssize_t n = ::read(fd, buf, sizeof(buf));
     if (n < 0) {
-      if (errno == EINTR) continue;
+      if (errno == EINTR)
+        continue;
       error = std::string("read: ") + std::strerror(errno);
       return false;
     }
-    if (n == 0) break;
+    if (n == 0)
+      break;
     out.append(buf, static_cast<size_t>(n));
   }
   return true;
 }
 
-}
+}  // namespace plna::ipc

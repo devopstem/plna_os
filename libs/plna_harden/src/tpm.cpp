@@ -1,14 +1,13 @@
 #include "plna/harden/tpm.hpp"
 
-#include "plna/harden/tpm_hw.hpp"
-
+#include <filesystem>
+#include <fstream>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
-
-#include <filesystem>
-#include <fstream>
 #include <vector>
+
+#include "plna/harden/tpm_hw.hpp"
 
 namespace fs = std::filesystem;
 
@@ -33,8 +32,7 @@ fs::path StubKeyPath(const std::string& root) {
   return fs::path(root) / "security" / "attest" / "tpm_stub.key";
 }
 
-std::vector<std::uint8_t> LoadOrCreateStubKey(const std::string& root,
-                                              std::string& error) {
+std::vector<std::uint8_t> LoadOrCreateStubKey(const std::string& root, std::string& error) {
   const auto path = StubKeyPath(root);
   fs::create_directories(path.parent_path());
   if (fs::exists(path)) {
@@ -52,17 +50,18 @@ std::vector<std::uint8_t> LoadOrCreateStubKey(const std::string& root,
     return {};
   }
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
-  out.write(reinterpret_cast<const char*>(key.data()),
-            static_cast<std::streamsize>(key.size()));
-  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write,
-                  fs::perm_options::replace);
+  out.write(reinterpret_cast<const char*>(key.data()), static_cast<std::streamsize>(key.size()));
+  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
   return key;
 }
 
-bool StubSeal(const std::string& root, const std::string& name,
-              const std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool StubSeal(const std::string& root,
+              const std::string& name,
+              const std::vector<std::uint8_t>& plaintext,
+              std::string& error) {
   auto key = LoadOrCreateStubKey(root, error);
-  if (key.empty()) return false;
+  if (key.empty())
+    return false;
 
   std::uint8_t iv[kIvLen];
   if (RAND_bytes(iv, kIvLen) != 1) {
@@ -81,16 +80,17 @@ bool StubSeal(const std::string& root, const std::string& name,
   int out_len = 0;
   bool ok = false;
   do {
-    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key.data(), iv) !=
-        1)
+    if (EVP_EncryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key.data(), iv) != 1)
       break;
     if (!ciphertext.empty()) {
-      if (EVP_EncryptUpdate(ctx, ciphertext.data(), &len, plaintext.data(),
-                            static_cast<int>(plaintext.size())) != 1)
+      if (EVP_EncryptUpdate(
+              ctx, ciphertext.data(), &len, plaintext.data(), static_cast<int>(plaintext.size())) !=
+          1)
         break;
       out_len = len;
     }
-    if (EVP_EncryptFinal_ex(ctx, ciphertext.data() + out_len, &len) != 1) break;
+    if (EVP_EncryptFinal_ex(ctx, ciphertext.data() + out_len, &len) != 1)
+      break;
     out_len += len;
     ciphertext.resize(static_cast<size_t>(out_len));
     if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, kTagLen, tag) != 1)
@@ -115,13 +115,14 @@ bool StubSeal(const std::string& root, const std::string& name,
     out.write(reinterpret_cast<const char*>(ciphertext.data()),
               static_cast<std::streamsize>(ciphertext.size()));
   }
-  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write,
-                  fs::perm_options::replace);
+  fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace);
   return true;
 }
 
-bool StubUnseal(const std::string& root, const std::string& name,
-                std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool StubUnseal(const std::string& root,
+                const std::string& name,
+                std::vector<std::uint8_t>& plaintext,
+                std::string& error) {
   const auto path = SealPath(root, name);
   if (!fs::exists(path)) {
     error = "seal not found";
@@ -146,7 +147,8 @@ bool StubUnseal(const std::string& root, const std::string& name,
   }
 
   auto key = LoadOrCreateStubKey(root, error);
-  if (key.empty()) return false;
+  if (key.empty())
+    return false;
 
   EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
   if (!ctx) {
@@ -158,12 +160,11 @@ bool StubUnseal(const std::string& root, const std::string& name,
   int out_len = 0;
   bool ok = false;
   do {
-    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key.data(), iv) !=
-        1)
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_gcm(), nullptr, key.data(), iv) != 1)
       break;
     if (n > 0) {
-      if (EVP_DecryptUpdate(ctx, plaintext.data(), &len, ciphertext.data(),
-                            static_cast<int>(n)) != 1)
+      if (EVP_DecryptUpdate(ctx, plaintext.data(), &len, ciphertext.data(), static_cast<int>(n)) !=
+          1)
         break;
       out_len = len;
     }
@@ -184,7 +185,8 @@ bool StubUnseal(const std::string& root, const std::string& name,
       OPENSSL_cleanse(plaintext.data(), plaintext.size());
       plaintext.clear();
     }
-    if (error.empty()) error = "AES-GCM decrypt failed";
+    if (error.empty())
+      error = "AES-GCM decrypt failed";
   }
   return ok;
 }
@@ -244,8 +246,7 @@ TpmStatus ProbeTpm(const std::string& root) {
     st.mode = TpmMode::SoftwareStub;
     st.trust_level = TrustLevel::NoHwRoot;
     st.hardware_seal = false;
-    st.detail =
-        "no /dev/tpm* — software seal stub only (NO-HW-ROOT; not a TPM quote)";
+    st.detail = "no /dev/tpm* — software seal stub only (NO-HW-ROOT; not a TPM quote)";
     return st;
   }
 
@@ -267,25 +268,30 @@ TpmStatus ProbeTpm(const std::string& root) {
   return st;
 }
 
-bool TpmSeal(const std::string& root, const std::string& name,
-             const std::vector<std::uint8_t>& plaintext, std::string& error) {
-  if (name.empty() || name.find('/') != std::string::npos ||
-      name.find("..") != std::string::npos) {
+bool TpmSeal(const std::string& root,
+             const std::string& name,
+             const std::vector<std::uint8_t>& plaintext,
+             std::string& error) {
+  if (name.empty() || name.find('/') != std::string::npos || name.find("..") != std::string::npos) {
     error = "invalid seal name";
     return false;
   }
   const auto st = ProbeTpm(root);
   if (st.hardware_seal) {
-    if (TpmHwSeal(root, name, plaintext, error)) return true;
+    if (TpmHwSeal(root, name, plaintext, error))
+      return true;
     // Fail closed for site-hub: never silently stub a claimed HW seal.
-    if (name == "site-hub") return false;
+    if (name == "site-hub")
+      return false;
     error.clear();
   }
   return StubSeal(root, name, plaintext, error);
 }
 
-bool TpmUnseal(const std::string& root, const std::string& name,
-               std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool TpmUnseal(const std::string& root,
+               const std::string& name,
+               std::vector<std::uint8_t>& plaintext,
+               std::string& error) {
   const auto path = SealPath(root, name);
   if (!fs::exists(path)) {
     error = "seal not found";

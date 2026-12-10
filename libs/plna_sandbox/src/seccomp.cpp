@@ -1,5 +1,9 @@
 #include "plna/sandbox/seccomp.hpp"
 
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -7,11 +11,6 @@
 #include <sys/socket.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-
-#include <cerrno>
-#include <cstddef>
-#include <cstdint>
-#include <cstring>
 #include <vector>
 
 namespace plna::sandbox {
@@ -38,8 +37,7 @@ sock_filter Stmt(std::uint16_t code, std::uint32_t k) {
   return sock_filter{code, 0, 0, k};
 }
 
-sock_filter Jump(std::uint16_t code, std::uint32_t k, std::uint8_t jt,
-                 std::uint8_t jf) {
+sock_filter Jump(std::uint16_t code, std::uint32_t k, std::uint8_t jt, std::uint8_t jf) {
   return sock_filter{code, jt, jf, k};
 }
 
@@ -51,29 +49,26 @@ sock_filter Jump(std::uint16_t code, std::uint32_t k, std::uint8_t jt,
 // Block skipped by jf when the syscall number does not match (jf counts
 // instructions after the jump). Size is derived so the offset cannot drift.
 void AppendKillIpDomain(std::vector<sock_filter>& f, std::uint32_t nr) {
-  const std::uint32_t arg0 =
-      static_cast<std::uint32_t>(offsetof(seccomp_data, args[0]));
+  const std::uint32_t arg0 = static_cast<std::uint32_t>(offsetof(seccomp_data, args[0]));
   const sock_filter block[] = {
       Stmt(BPF_LD | BPF_W | BPF_ABS, arg0),
       Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_INET), 0, 1),
       Stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
       Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_INET6), 0, 1),
       Stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-      Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_NETLINK), 0,
-           1),
+      Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_NETLINK), 0, 1),
       Stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
-      Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_PACKET), 0,
-           1),
+      Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(AF_PACKET), 0, 1),
       Stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
       Stmt(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
   };
-  constexpr auto kSkip = static_cast<std::uint8_t>(
-      sizeof(block) / sizeof(block[0]));
+  constexpr auto kSkip = static_cast<std::uint8_t>(sizeof(block) / sizeof(block[0]));
   static_assert(sizeof(block) / sizeof(block[0]) <= 255);
 
   f.push_back(Stmt(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)));
   f.push_back(Jump(BPF_JMP | BPF_JEQ | BPF_K, nr, /*jt=*/0, /*jf=*/kSkip));
-  for (const sock_filter& insn : block) f.push_back(insn);
+  for (const sock_filter& insn : block)
+    f.push_back(insn);
 }
 
 bool InstallFilter(std::vector<sock_filter>& prog, std::string& error) {
@@ -233,7 +228,7 @@ bool ApplySeccompProfile(std::string_view profile, std::string& error) {
 #ifdef __NR_uselib
       __NR_uselib,
 #endif
-      // New mount API would otherwise bypass the __NR_mount deny.
+  // New mount API would otherwise bypass the __NR_mount deny.
 #ifdef __NR_fsopen
       __NR_fsopen,
 #endif
@@ -276,8 +271,7 @@ bool ApplySeccompProfile(std::string_view profile, std::string& error) {
   f.push_back(Stmt(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)));
 
   for (int nr : deny) {
-    f.push_back(Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(nr),
-                     0, 1));
+    f.push_back(Jump(BPF_JMP | BPF_JEQ | BPF_K, static_cast<std::uint32_t>(nr), 0, 1));
     f.push_back(Stmt(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS));
   }
 

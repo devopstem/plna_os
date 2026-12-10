@@ -1,14 +1,13 @@
 #include "plna/sandbox/mount.hpp"
 
-#include <sys/mount.h>
-#include <sys/wait.h>
-#include <unistd.h>
-
 #include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <sys/mount.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <vector>
 
 namespace plna::sandbox {
@@ -18,21 +17,26 @@ namespace {
 
 bool PathIsMountpoint(std::string_view mountpoint) {
   std::ifstream in("/proc/self/mountinfo");
-  if (!in) return false;
+  if (!in)
+    return false;
   const std::string needle = " " + std::string(mountpoint) + " ";
   std::string line;
   while (std::getline(in, line)) {
-    if (line.find(needle) != std::string::npos) return true;
+    if (line.find(needle) != std::string::npos)
+      return true;
   }
   std::error_code ec;
-  if (!fs::is_empty(mountpoint, ec) && !ec) return true;
+  if (!fs::is_empty(mountpoint, ec) && !ec)
+    return true;
   return false;
 }
 
 // Soft-fail bind remount: EPERM/EINVAL on host scaffold is OK (no CAP_SYS_ADMIN
 // outside user ns). Inside a fresh user+mount ns, bind+remount usually works.
-bool BindRemount(const std::string& path, unsigned long extra_flags,
-                 bool required, std::string& error) {
+bool BindRemount(const std::string& path,
+                 unsigned long extra_flags,
+                 bool required,
+                 std::string& error) {
   std::error_code ec;
   if (!fs::exists(path, ec) || ec) {
     if (required) {
@@ -41,20 +45,20 @@ bool BindRemount(const std::string& path, unsigned long extra_flags,
     }
     return true;
   }
-  if (::mount(path.c_str(), path.c_str(), nullptr, MS_BIND | MS_REC, nullptr) !=
-      0) {
+  if (::mount(path.c_str(), path.c_str(), nullptr, MS_BIND | MS_REC, nullptr) != 0) {
     if (errno == EPERM || errno == EINVAL || errno == EACCES) {
-      if (!required) return true;
+      if (!required)
+        return true;
       error = "bind " + path + ": " + std::strerror(errno);
       return false;
     }
     error = "bind " + path + ": " + std::strerror(errno);
     return false;
   }
-  if (::mount(nullptr, path.c_str(), nullptr,
-              MS_BIND | MS_REMOUNT | extra_flags, nullptr) != 0) {
+  if (::mount(nullptr, path.c_str(), nullptr, MS_BIND | MS_REMOUNT | extra_flags, nullptr) != 0) {
     if (errno == EPERM || errno == EINVAL || errno == EACCES) {
-      if (!required) return true;
+      if (!required)
+        return true;
       error = "remount " + path + ": " + std::strerror(errno);
       return false;
     }
@@ -66,8 +70,10 @@ bool BindRemount(const std::string& path, unsigned long extra_flags,
 
 }  // namespace
 
-bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
-                     std::string_view squashfuse_bin, std::string& error) {
+bool MountSquashfuse(std::string_view image,
+                     std::string_view mountpoint,
+                     std::string_view squashfuse_bin,
+                     std::string& error) {
   fs::create_directories(mountpoint);
   if (!fs::exists(image)) {
     error = "squashfs image missing";
@@ -108,7 +114,8 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
       error = std::string("waitpid: ") + std::strerror(errno);
       return false;
     }
-    if (PathIsMountpoint(mountpoint)) return true;
+    if (PathIsMountpoint(mountpoint))
+      return true;
     ::usleep(20000);
   }
 
@@ -119,13 +126,14 @@ bool MountSquashfuse(std::string_view image, std::string_view mountpoint,
 }
 
 bool UnmountFuse(std::string_view mountpoint, std::string& error) {
-  const std::vector<std::string> bins = {"/usr/bin/fusermount3",
-                                         "/bin/fusermount3",
-                                         "/usr/bin/fusermount", "/bin/fusermount"};
+  const std::vector<std::string> bins = {
+      "/usr/bin/fusermount3", "/bin/fusermount3", "/usr/bin/fusermount", "/bin/fusermount"};
   for (const auto& bin : bins) {
-    if (!fs::exists(bin)) continue;
+    if (!fs::exists(bin))
+      continue;
     const pid_t pid = ::fork();
-    if (pid < 0) continue;
+    if (pid < 0)
+      continue;
     if (pid == 0) {
       std::string b{bin};
       std::string m{mountpoint};
@@ -134,8 +142,7 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error) {
       _exit(127);
     }
     int status = 0;
-    if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status) &&
-        WEXITSTATUS(status) == 0) {
+    if (::waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0) {
       return true;
     }
   }
@@ -143,8 +150,10 @@ bool UnmountFuse(std::string_view mountpoint, std::string& error) {
   return false;
 }
 
-bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
-                    std::string_view data_dir, std::string& error) {
+bool SetupAppMounts(std::string_view sysroot,
+                    std::string_view package_root,
+                    std::string_view data_dir,
+                    std::string& error) {
   if (::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0) {
     // Host / locked CI runners: EPERM or EACCES without usable userns caps.
     if (errno != EINVAL && errno != EPERM && errno != EACCES) {
@@ -157,7 +166,8 @@ bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
   if (!package_root.empty()) {
     if (!BindRemount(std::string(package_root),
                      MS_RDONLY | MS_NODEV | MS_NOSUID,
-                     /*required=*/false, error)) {
+                     /*required=*/false,
+                     error)) {
       return false;
     }
   }
@@ -167,7 +177,8 @@ bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
     fs::create_directories(data_dir);
     if (!BindRemount(std::string(data_dir),
                      MS_NODEV | MS_NOSUID | MS_NOEXEC,
-                     /*required=*/true, error)) {
+                     /*required=*/true,
+                     error)) {
       return false;
     }
   }
@@ -176,12 +187,16 @@ bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
   // for dm-verity RO slots).
   if (!sysroot.empty()) {
     const std::string root{sysroot};
-    if (!BindRemount(root + "/system", MS_RDONLY | MS_NODEV | MS_NOSUID,
-                     /*required=*/false, error)) {
+    if (!BindRemount(root + "/system",
+                     MS_RDONLY | MS_NODEV | MS_NOSUID,
+                     /*required=*/false,
+                     error)) {
       return false;
     }
-    if (!BindRemount(root + "/plna", MS_RDONLY | MS_NODEV | MS_NOSUID,
-                     /*required=*/false, error)) {
+    if (!BindRemount(root + "/plna",
+                     MS_RDONLY | MS_NODEV | MS_NOSUID,
+                     /*required=*/false,
+                     error)) {
       return false;
     }
   }
@@ -189,4 +204,4 @@ bool SetupAppMounts(std::string_view sysroot, std::string_view package_root,
   return true;
 }
 
-}
+}  // namespace plna::sandbox

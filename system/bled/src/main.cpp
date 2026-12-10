@@ -1,17 +1,16 @@
-#include <sys/socket.h>
-
-#include <csignal>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <mutex>
 #include <string>
+#include <sys/socket.h>
 #include <vector>
 
 #include "plna/hal/sysfs.hpp"
-#include "plna/ipc/frame.hpp"
 #include "plna/ipc/capability.hpp"
+#include "plna/ipc/frame.hpp"
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 
@@ -20,7 +19,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Indoor positioning stub for Smart Planogram — no real BLE stack yet.
 struct Beacon {
@@ -51,9 +52,11 @@ void SeedBeacons() {
 nlohmann::json Nearest() {
   const Beacon* best = nullptr;
   for (const auto& b : g_ble.beacons) {
-    if (!best || b.rssi > best->rssi) best = &b;
+    if (!best || b.rssi > best->rssi)
+      best = &b;
   }
-  if (!best) return nlohmann::json::object();
+  if (!best)
+    return nlohmann::json::object();
   // Crude distance estimate from RSSI (stub).
   const double dist = std::pow(10.0, (-59.0 - best->rssi) / 20.0);
   return {
@@ -80,8 +83,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
           {"scanning", g_ble.scanning},
           {"beacon_count", g_ble.beacons.size()},
           {"hal", plna::hal::ProbeBluetooth()},
-          {"methods",
-           {"status", "scan_start", "scan_stop", "list_beacons", "nearest"}},
+          {"methods", {"status", "scan_start", "scan_stop", "list_beacons", "nearest"}},
       };
     } else if (req.method == "scan_start") {
       std::lock_guard lock(g_ble.mu);
@@ -108,8 +110,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
     } else if (req.method == "nearest") {
       std::lock_guard lock(g_ble.mu);
       resp.ok = true;
-      resp.body = {{"nearest", Nearest()},
-                   {"note", "indoor Planogram position — no GPS"}};
+      resp.body = {{"nearest", Nearest()}, {"note", "indoor Planogram position — no GPS"}};
     } else {
       resp.ok = false;
       resp.error = "unknown method";
@@ -124,12 +125,14 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req) {
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   SeedBeacons();
   fs::create_directories(root / "run" / "plna-ipc");
   const auto sock = (root / "run" / "plna-ipc" / "bled.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("bled")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("bled"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -143,7 +146,8 @@ int CmdServe(const std::vector<std::string>& args) {
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -171,7 +175,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -179,9 +183,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "bled serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

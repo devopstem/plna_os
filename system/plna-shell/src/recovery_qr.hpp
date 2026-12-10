@@ -16,9 +16,11 @@ inline std::string RecoveryQrPayload(std::string_view secret) {
 
 // Shamir share QR. `encoded_share` is normalized "<index><base32 body>".
 inline std::string RecoveryShareQrPayload(std::string_view encoded_share) {
-  if (encoded_share.size() < 2) return {};
+  if (encoded_share.size() < 2)
+    return {};
   const char idx = encoded_share[0];
-  if (idx < '1' || idx > '5') return {};
+  if (idx < '1' || idx > '5')
+    return {};
   std::string out = "PLNA-RSHARE:1:";
   out.push_back(idx);
   out += "/";
@@ -29,8 +31,8 @@ inline std::string RecoveryShareQrPayload(std::string_view encoded_share) {
 }
 
 struct RecoveryQrMatrix {
-  int size = 0;                 // modules per side
-  std::vector<uint8_t> modules; // row-major, 1 = dark
+  int size = 0;                  // modules per side
+  std::vector<uint8_t> modules;  // row-major, 1 = dark
 };
 
 // ECC medium. Empty matrix on encode failure.

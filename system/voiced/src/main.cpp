@@ -1,8 +1,6 @@
-#include <sys/socket.h>
-
 #include <csignal>
-#include <cstdlib>
 #include <cstdint>
+#include <cstdlib>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -10,6 +8,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <sys/socket.h>
 #include <vector>
 
 #include "plna/ipc/capability.hpp"
@@ -24,7 +23,9 @@ namespace fs = std::filesystem;
 namespace {
 
 volatile std::sig_atomic_t g_stop = 0;
-void OnSignal(int) { g_stop = 1; }
+void OnSignal(int) {
+  g_stop = 1;
+}
 
 // Orchestrator (ADR-010): wake + STT + aid LLM + TTS request.
 // Apps never receive PCM. Real whisper/piper link is PLNA_WITH_VOICE_ENGINES.
@@ -42,27 +43,34 @@ VoiceState g_voice;
 
 void PushHistory(nlohmann::json entry) {
   g_voice.history.push_front(std::move(entry));
-  while (g_voice.history.size() > 32) g_voice.history.pop_back();
+  while (g_voice.history.size() > 32)
+    g_voice.history.pop_back();
 }
 
 // Broker→broker hop: voiced asks aid for allowlisted intent JSON.
 bool WriteWav(const fs::path& path, const std::vector<float>& pcm, int rate) {
-  if (pcm.empty() || rate <= 0) return false;
+  if (pcm.empty() || rate <= 0)
+    return false;
   std::vector<std::int16_t> samples(pcm.size());
   for (size_t i = 0; i < pcm.size(); ++i) {
     float x = pcm[i];
-    if (x > 1.f) x = 1.f;
-    if (x < -1.f) x = -1.f;
+    if (x > 1.f)
+      x = 1.f;
+    if (x < -1.f)
+      x = -1.f;
     samples[i] = static_cast<std::int16_t>(x * 32767.f);
   }
   const std::uint32_t data_bytes =
       static_cast<std::uint32_t>(samples.size() * sizeof(std::int16_t));
   const std::uint32_t riff = 36 + data_bytes;
   std::ofstream out(path, std::ios::binary);
-  if (!out) return false;
+  if (!out)
+    return false;
   auto w32 = [&](std::uint32_t v) {
-    char b[4] = {static_cast<char>(v), static_cast<char>(v >> 8),
-                 static_cast<char>(v >> 16), static_cast<char>(v >> 24)};
+    char b[4] = {static_cast<char>(v),
+                 static_cast<char>(v >> 8),
+                 static_cast<char>(v >> 16),
+                 static_cast<char>(v >> 24)};
     out.write(b, 4);
   };
   auto w16 = [&](std::uint16_t v) {
@@ -89,27 +97,30 @@ bool WriteWav(const fs::path& path, const std::vector<float>& pcm, int rate) {
 bool PathInside(const fs::path& root, const fs::path& file) {
   std::error_code ec;
   const auto base = fs::weakly_canonical(root, ec);
-  if (ec) return false;
+  if (ec)
+    return false;
   const auto full = fs::weakly_canonical(file, ec);
-  if (ec) return false;
+  if (ec)
+    return false;
   const auto b = base.string();
   const auto f = full.string();
-  return f == b || (f.size() > b.size() && f[b.size()] == '/' &&
-                    f.compare(0, b.size(), b) == 0);
+  return f == b || (f.size() > b.size() && f[b.size()] == '/' && f.compare(0, b.size(), b) == 0);
 }
 
-nlohmann::json CompleteViaAid(const fs::path& root, std::string_view package,
+nlohmann::json CompleteViaAid(const fs::path& root,
+                              std::string_view package,
                               std::string_view transcript) {
   const auto sock = (root / "run" / "plna-ipc" / "aid.sock").string();
   const int fd = plna::ipc::ConnectUnix(sock);
-  if (fd < 0) return {};
+  if (fd < 0)
+    return {};
   plna::ipc::BackendRequest be;
   be.id = "voiced-aid-1";
   be.package = std::string(package);
   be.method = "complete_intent";
   be.body = {{"transcript", std::string(transcript)}};
-  be.gateway = plna::ipc::MintBackendGateway(be.id, be.package, be.method,
-                                            plna::ipc::DefaultIpcSecret());
+  be.gateway =
+      plna::ipc::MintBackendGateway(be.id, be.package, be.method, plna::ipc::DefaultIpcSecret());
   if (!plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(be))) {
     plna::ipc::CloseFd(fd);
     return {};
@@ -121,12 +132,14 @@ nlohmann::json CompleteViaAid(const fs::path& root, std::string_view package,
   }
   plna::ipc::CloseFd(fd);
   const auto resp = plna::ipc::ParseResponse(raw);
-  if (!resp.ok) return {};
+  if (!resp.ok)
+    return {};
   return resp.body;
 }
 
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
-                           const fs::path& root, const fs::path& log_path) {
+                           const fs::path& root,
+                           const fs::path& log_path) {
   plna::ipc::Response resp;
   resp.id = req.id;
   const auto paths = plna::voice::ResolveModelPaths(root.string());
@@ -144,33 +157,34 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
           {"daemon", "PLNA Daemon"},
           {"raw_pcm_to_apps", false},
           {"engines_linked", plna::voice::VoiceEnginesLinked()},
-          {"models", {{"asr", presence.asr},
-                      {"llm", presence.llm},
-                      {"tts", presence.tts},
-                      {"detail", presence.detail}}},
+          {"models",
+           {{"asr", presence.asr},
+            {"llm", presence.llm},
+            {"tts", presence.tts},
+            {"detail", presence.detail}}},
           {"methods",
-           {"status", "listen_start", "listen_stop", "push_intent",
-            "last_intent", "utterance", "speak"}},
+           {"status",
+            "listen_start",
+            "listen_stop",
+            "push_intent",
+            "last_intent",
+            "utterance",
+            "speak"}},
       };
     } else if (req.method == "listen_start") {
       std::lock_guard lock(g_voice.mu);
       g_voice.listening = true;
       resp.ok = true;
-      resp.body = {{"listening", true},
-                   {"source", "system-orb"},
-                   {"asr_ready", presence.asr}};
+      resp.body = {{"listening", true}, {"source", "system-orb"}, {"asr_ready", presence.asr}};
     } else if (req.method == "listen_stop") {
       std::lock_guard lock(g_voice.mu);
       g_voice.listening = false;
       resp.ok = true;
       resp.body = {{"listening", false}};
     } else if (req.method == "push_intent") {
-      const std::string transcript =
-          req.body.value("transcript", std::string());
-      const std::string intent =
-          req.body.value("intent", "plna.intent.unknown");
-      if (!plna::voice::IntentAllowed(intent) &&
-          intent != "plna.intent.unknown") {
+      const std::string transcript = req.body.value("transcript", std::string());
+      const std::string intent = req.body.value("intent", "plna.intent.unknown");
+      if (!plna::voice::IntentAllowed(intent) && intent != "plna.intent.unknown") {
         resp.ok = false;
         resp.error = "DENIED: intent not allowlisted";
         return resp;
@@ -192,8 +206,8 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         std::ofstream out(log_path, std::ios::app);
         out << req.package << " | " << intent << " | " << transcript << "\n";
       }
-      std::cout << "voiced: intent [" << req.package << "] " << intent << " — "
-                << transcript << std::endl;
+      std::cout << "voiced: intent [" << req.package << "] " << intent << " — " << transcript
+                << std::endl;
       resp.ok = true;
       resp.body = {{"accepted", true}, {"intent", intent}};
     } else if (req.method == "utterance") {
@@ -204,8 +218,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         const fs::path pcm_path = req.body.value("pcm_path", std::string());
         if (!plna::voice::VoiceEnginesLinked() || !presence.asr) {
           resp.ok = false;
-          resp.error =
-              "STT engine not linked (build with PLNA_WITH_VOICE_ENGINES)";
+          resp.error = "STT engine not linked (build with PLNA_WITH_VOICE_ENGINES)";
           return resp;
         }
         if (!PathInside(root, pcm_path)) {
@@ -225,8 +238,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
         std::vector<float> pcm(static_cast<size_t>(sz) / sizeof(float));
         in.read(reinterpret_cast<char*>(pcm.data()), sz);
         const auto heard =
-            plna::voice::TranscribePcm(paths.asr_model, pcm.data(),
-                                      static_cast<int>(pcm.size()));
+            plna::voice::TranscribePcm(paths.asr_model, pcm.data(), static_cast<int>(pcm.size()));
         if (!heard.ok) {
           resp.ok = false;
           resp.error = heard.error.empty() ? "whisper failed" : heard.error;
@@ -268,11 +280,10 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       }
       {
         std::ofstream log(log_path, std::ios::app);
-        log << req.package << " | " << out.value("intent", "") << " | "
-            << transcript << "\n";
+        log << req.package << " | " << out.value("intent", "") << " | " << transcript << "\n";
       }
-      std::cout << "voiced: utterance → " << out.value("intent", "") << " — "
-                << transcript << " (" << via << ")" << std::endl;
+      std::cout << "voiced: utterance → " << out.value("intent", "") << " — " << transcript << " ("
+                << via << ")" << std::endl;
       resp.ok = true;
       resp.body = std::move(out);
     } else if (req.method == "speak") {
@@ -314,8 +325,7 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
       int samples = 0;
       std::string wav;
       if (plna::voice::VoiceEnginesLinked() && presence.tts) {
-        const auto syn = plna::voice::SynthesizeSpeech(
-            paths.tts_onnx, paths.tts_json, text);
+        const auto syn = plna::voice::SynthesizeSpeech(paths.tts_onnx, paths.tts_json, text);
         if (syn.ok) {
           const auto wav_path = root / "data" / "system" / "last_tts.wav";
           if (WriteWav(wav_path, syn.pcm, syn.sample_rate)) {
@@ -365,14 +375,16 @@ plna::ipc::Response Handle(const plna::ipc::BackendRequest& req,
 int CmdServe(const std::vector<std::string>& args) {
   fs::path root = "sysroot";
   for (size_t i = 0; i < args.size(); ++i) {
-    if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
+    if (args[i] == "--root" && i + 1 < args.size())
+      root = args[++i];
   }
   fs::create_directories(root / "run" / "plna-ipc");
   fs::create_directories(root / "data" / "system");
   fs::create_directories(root / "plna" / "voice" / "asr");
   const auto log_path = root / "data" / "system" / "voice_intents.log";
   const auto sock = (root / "run" / "plna-ipc" / "voiced.sock").string();
-  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("voiced")) return den;
+  if (const int den = plna::ipc::RefuseScaffoldIpcSecret("voiced"))
+    return den;
 
   const int lfd = plna::ipc::ListenUnix(sock);
   if (lfd < 0) {
@@ -381,13 +393,14 @@ int CmdServe(const std::vector<std::string>& args) {
   }
   std::signal(SIGINT, OnSignal);
   std::signal(SIGTERM, OnSignal);
-  std::cout << "voiced: listening on " << sock
-            << " (offline pipeline scaffold, no raw PCM to apps)" << std::endl;
+  std::cout << "voiced: listening on " << sock << " (offline pipeline scaffold, no raw PCM to apps)"
+            << std::endl;
 
   while (!g_stop) {
     const int cfd = ::accept(lfd, nullptr, nullptr);
     if (cfd < 0) {
-      if (g_stop) break;
+      if (g_stop)
+        break;
       continue;
     }
     std::string raw;
@@ -415,7 +428,7 @@ int CmdServe(const std::vector<std::string>& args) {
   return 0;
 }
 
-}
+}  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
@@ -423,9 +436,11 @@ int main(int argc, char** argv) {
     return 2;
   }
   std::vector<std::string> args;
-  for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
+  for (int i = 2; i < argc; ++i)
+    args.emplace_back(argv[i]);
   try {
-    if (std::string(argv[1]) == "serve") return CmdServe(args);
+    if (std::string(argv[1]) == "serve")
+      return CmdServe(args);
     std::cerr << "voiced serve --root <sysroot>\n";
     return 2;
   } catch (const std::exception& ex) {

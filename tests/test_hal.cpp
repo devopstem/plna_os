@@ -16,8 +16,7 @@ int main() {
   assert(snd.contains("backend"));
   auto bt = plna::hal::ProbeBluetooth();
   assert(bt.contains("sysfs"));
-  std::cout << "test_hal OK battery_hal=" << b.source
-            << " ifaces=" << ifaces.size() << " usb=" << usb.size()
-            << " input=" << inp.size() << "\n";
+  std::cout << "test_hal OK battery_hal=" << b.source << " ifaces=" << ifaces.size()
+            << " usb=" << usb.size() << " input=" << inp.size() << "\n";
   return 0;
 }

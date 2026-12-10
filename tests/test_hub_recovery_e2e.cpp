@@ -6,9 +6,10 @@
 #include <iostream>
 #include <unistd.h>
 
+#include "plna/harden/owner_pin.hpp"
+
 #include "hub_claim.hpp"
 #include "recovery_qr.hpp"
-#include "plna/harden/owner_pin.hpp"
 #include "test_tmpdir.hpp"
 
 namespace fs = std::filesystem;
@@ -31,8 +32,7 @@ int main() {
   std::string err;
   std::vector<std::string> shares;
   assert(plna::shell::CompleteHubClaim(root.string(), in, &err, &shares));
-  assert(shares.size() ==
-         static_cast<size_t>(plna::harden::kRecoveryShareCount));
+  assert(shares.size() == static_cast<size_t>(plna::harden::kRecoveryShareCount));
   assert(plna::harden::OwnerPinConfigured(root.string()));
   assert(plna::harden::RecoverySecretConfigured(root.string()));
   assert(plna::harden::CheckOwnerPin(root.string(), "Secure9!").ok);
@@ -45,8 +45,7 @@ int main() {
 
   uint8_t idx = 0;
   std::string body;
-  const auto shown =
-      plna::harden::FormatRecoveryShareDisplay(3, shares[2].substr(1));
+  const auto shown = plna::harden::FormatRecoveryShareDisplay(3, shares[2].substr(1));
   assert(plna::harden::ParseRecoveryShare(shown, &idx, &body).ok);
   assert(idx == 3);
 
@@ -56,16 +55,12 @@ int main() {
       shares[0],
       std::string("2:") + shares[1].substr(1),
   };
-  assert(plna::harden::RecoverOwnerPinFromShares(root.string(), typed,
-                                                 "NewClub8!")
-             .ok);
+  assert(plna::harden::RecoverOwnerPinFromShares(root.string(), typed, "NewClub8!").ok);
   assert(!plna::harden::CheckOwnerPin(root.string(), "Secure9!").ok);
   assert(plna::harden::CheckOwnerPin(root.string(), "NewClub8!").ok);
   assert(!plna::harden::RecoverySecretConfigured(root.string()));
   // Second use of same shares must fail closed.
-  assert(!plna::harden::RecoverOwnerPinFromShares(root.string(), typed,
-                                                  "Other9!")
-              .ok);
+  assert(!plna::harden::RecoverOwnerPinFromShares(root.string(), typed, "Other9!").ok);
   std::cout << "test_hub_recovery_e2e OK\n";
   return 0;
 }
