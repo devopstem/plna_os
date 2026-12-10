@@ -9,8 +9,11 @@
 #include <string>
 #include <vector>
 
+#include <chrono>
+
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/security_epoch.hpp"
 #include "plna/manifest/manifest.hpp"
 
 namespace fs = std::filesystem;
@@ -142,6 +145,27 @@ int CmdInstall(const std::vector<std::string>& args) {
               << " host=" << (host_abi ? *host_abi : std::string{"unknown"})
               << "\n";
     return 1;
+  }
+
+  // Anti-rollback: raise watermark BEFORE mutating install state (fail closed).
+  // If later steps fail, watermark stays high — older packages stay denied.
+  {
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch())
+                         .count();
+    const auto er = plna::harden::CheckPackageSecurityEpoch(
+        root, m.package, m.min_security_epoch);
+    if (!er.ok) {
+      std::cerr << er.error << " (have watermark=" << er.watermark
+                << " package_epoch=" << m.min_security_epoch << ")\n";
+      return 1;
+    }
+    const auto rr = plna::harden::RaisePackageSecurityEpoch(
+        root, m.package, m.min_security_epoch, now);
+    if (!rr.ok) {
+      std::cerr << rr.error << "\n";
+      return 1;
+    }
   }
 
   const auto images = root / "data" / "app-images";

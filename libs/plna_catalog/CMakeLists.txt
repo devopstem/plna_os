@@ -4,6 +4,7 @@ add_library(plna_catalog
   src/enroll.cpp
   src/enroll_apps.cpp
   src/enroll_bind.cpp
+  src/enroll_mint.cpp
 )
 target_include_directories(plna_catalog
   PUBLIC
@@ -14,5 +15,6 @@ target_link_libraries(plna_catalog
     plna_json
     plna_crypto
     plna_manifest
+    plna_harden
 )
 target_compile_options(plna_catalog PRIVATE -Wall -Wextra -Wpedantic)

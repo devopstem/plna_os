@@ -146,7 +146,7 @@ Product app (e.g. Club/Store Dashboard `.plna`), not the kernel:
 - Create **rooms / floors / SCO lanes** (human names like «VIP №12»).
 - Bind IoT: lights, HVAC, doors, PCs in that space → broker ids.
 - Hold the **site package store** (upload signed `.plna`, including apps written by the store’s own developers).
-- Mint **enroll QR** per device/scope (TTL, one-time use preferred).
+- Mint **enroll QR** per device/scope via **securityd** `enroll.mint` (ipcd; apps never hold `site-hub.seed`). Default TTL **300s** (max 900); required one-time `nonce` + `enroll.consume` (or local `enroll.nonce.lock` with residual multi-device risk). Terminal TOFU: device Ed25519 at apply; Hub may bind `device_pub` on consume.
 - Mint / show **owner recovery QR** separately.
 - OTA awareness, hours of operation, who may exit kiosk.
 

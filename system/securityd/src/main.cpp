@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "enroll_serve.hpp"
 #include "plna/harden/owner_pin.hpp"
 #include "plna/harden/policy.hpp"
 #include "plna/harden/ro_attest.hpp"
@@ -23,6 +24,7 @@ namespace {
 
 void Usage() {
   std::cerr << "securityd — capability minting + hard-core gate\n"
+            << "  securityd serve --root <sysroot>\n"
             << "  securityd selfcheck --root <sysroot>\n"
             << "  securityd write-ro-manifest --root <sysroot>\n"
             << "  securityd tpm-status --root <sysroot>\n"
@@ -132,10 +134,15 @@ int CmdTpmStatus(const std::vector<std::string>& args) {
     if (args[i] == "--root" && i + 1 < args.size()) root = args[++i];
   }
   const auto st = plna::harden::ProbeTpm(root);
-  std::cout << "tpm_mode=" << plna::harden::TpmModeName(st.mode) << "\n"
+  std::cout << "trust_level=" << plna::harden::TrustLevelName(st.trust_level)
+            << "\n"
+            << "tpm_mode=" << plna::harden::TpmModeName(st.mode) << "\n"
+            << "hardware_seal=" << (st.hardware_seal ? "yes" : "no") << "\n"
+            << "tss_linked=" << (st.tss_linked ? "yes" : "no") << "\n"
             << "seal_supported=" << (st.seal_supported ? "yes" : "no") << "\n"
             << "detail=" << st.detail << "\n";
-  return st.seal_supported ? 0 : 1;
+  // Exit 0 even on NO-HW-ROOT — status is informational; demos still seal stub.
+  return 0;
 }
 
 int CmdTpmSeal(const std::vector<std::string>& args) {
@@ -414,6 +421,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> args;
   for (int i = 2; i < argc; ++i) args.emplace_back(argv[i]);
   try {
+    if (cmd == "serve") return plna::securityd::CmdEnrollServe(args);
     if (cmd == "selfcheck") return CmdSelfCheck(args);
     if (cmd == "write-ro-manifest") return CmdWriteRoManifest(args);
     if (cmd == "tpm-status") return CmdTpmStatus(args);

@@ -151,7 +151,8 @@
     },
     "nonce": {
       "type": "string",
-      "description": "One-time enroll nonce when hub requires single use"
+      "description": "One-time enroll nonce (required for hub-minted non-site.hub profiles; 32–64 hex)",
+      "pattern": "^[a-f0-9]{32,64}$"
     },
     "sig": {
       "type": "string",
@@ -162,6 +163,21 @@
       "type": "integer",
       "description": "Local apply timestamp (unix). Not signed; stripped before Ed25519 re-verify.",
       "minimum": 1
+    },
+    "device_pub": {
+      "type": "string",
+      "description": "Local TOFU device Ed25519 public key hex (32 bytes). Not signed; stripped before re-verify.",
+      "pattern": "^[a-f0-9]{64}$"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "device_role": { "const": "site.hub" } },
+        "required": ["device_role"]
+      },
+      "then": {},
+      "else": { "required": ["nonce"] }
+    }
+  ]
 }

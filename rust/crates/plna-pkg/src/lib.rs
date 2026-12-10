@@ -33,6 +33,10 @@ pub enum Runtime {
     Art,
 }
 
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
+}
+
 /// Mirrors schemas/manifest.schema.json (required fields + abi).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PackageManifest {
@@ -40,6 +44,9 @@ pub struct PackageManifest {
     pub package: String,
     pub version: String,
     pub version_code: u64,
+    /// Anti-rollback watermark; enforced by C++ `packaged` on install.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    pub min_security_epoch: u64,
     pub runtime: Runtime,
     pub entry: String,
     pub content_hash: String,
@@ -211,6 +218,7 @@ mod tests {
             package: "com.plna.demo.hello".into(),
             version: "1.0.0".into(),
             version_code: 1,
+            min_security_epoch: 0,
             runtime: Runtime::Native,
             entry: "bin/app".into(),
             content_hash: format!("sha512:{}", "a".repeat(128)),
@@ -238,6 +246,7 @@ mod tests {
             package: "com.plna.demo.hello".into(),
             version: "1.0.0".into(),
             version_code: 1,
+            min_security_epoch: 0,
             runtime: Runtime::Native,
             entry: "bin/app".into(),
             content_hash: format!("sha512:{}", "a".repeat(128)),
@@ -260,6 +269,7 @@ mod tests {
             package: "com.x.y".into(),
             version: "1".into(),
             version_code: 1,
+            min_security_epoch: 0,
             runtime: Runtime::Art,
             entry: "x".into(),
             content_hash: "sha256:aa".into(),

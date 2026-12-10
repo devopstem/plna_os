@@ -21,6 +21,11 @@
     },
     "version": { "type": "string" },
     "version_code": { "type": "integer", "minimum": 1 },
+    "min_security_epoch": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Anti-rollback security epoch; install DENIED if below data/system watermark for this package id"
+    },
     "sdk_min": { "type": "integer", "minimum": 1 },
     "sdk_target": { "type": "integer", "minimum": 1 },
     "min_plna": {

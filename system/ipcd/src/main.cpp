@@ -50,6 +50,7 @@ std::string ServiceSocket(const fs::path& root, const std::string& service) {
       {"plna.service.inputd/v1", "inputd.sock"},
       {"plna.service.updated/v1", "updated.sock"},
       {"plna.service.stored/v1", "stored.sock"},
+      {"plna.service.securityd/v1", "securityd.sock"},
   };
   const auto it = kMap.find(service);
   if (it == kMap.end()) return {};

@@ -13,15 +13,16 @@ members = [
 edition = "2021"
 license = "GPL-3.0-only"
 authors = ["devopstem"]
-version = "0.19.2"
+version = "0.20.0"
 
 [workspace.dependencies]
 # Exact pins — no *, no latest (ADR-013 supply-chain). Lockfile is authoritative.
 ed25519-dalek = "=2.1.1"
 sha2 = "=0.10.8"
 hmac = "=0.12.1"
-serde = { version = "=1.0.215", features = ["derive"] }
-serde_json = "=1.0.133"
+# serde_json >=1.0.157 needs serde ^1.0.220 (RUSTSEC-2026-0659).
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.157"
 thiserror = "=2.0.3"
 hex = "=0.4.3"
 # Exact pin — SO_PEERCRED peer gate for brokers (matches C++ AcceptBrokerPeer).

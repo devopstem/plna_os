@@ -1,6 +1,6 @@
 # PLNA OS
 
-**v0.19.2** — Security by **devopstem**.
+**v0.20.0** — Security by **devopstem**.
 
 Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / КСО), **smart home** panels, and related kiosks — **not** a general Linux/Android desktop, sideload playground, or “install like Windows then pick 40 packages.”
 
@@ -88,6 +88,12 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 ```
 
 ---
+
+## v0.20.0 highlights
+
+- **Device revoke** — signed `device_pub` CRL via `securityd enroll.revoke`; terminal wipe-on-fetch ([ADR-014](docs/ADR-014-revoke-epoch-trust.md))
+- **Anti-rollback** — `min_security_epoch` on `.plna` + `data/system/security_epoch.json` watermark
+- **Honest TPM** — `trust_level` `HW-ROOT` / `DEGRADED` / `NO-HW-ROOT`; optional tpm2-tss NV seal for `site-hub`
 
 ## v0.19.2 highlights
 

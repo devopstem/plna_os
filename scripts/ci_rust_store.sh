@@ -11,6 +11,12 @@ if ! command -v cargo >/dev/null 2>&1; then
   exit 1
 fi
 
+echo "==> cargo deny check (advisories / licenses / bans / sources)"
+if ! command -v cargo-deny >/dev/null 2>&1; then
+  cargo install cargo-deny --locked --version 0.22.3
+fi
+cargo deny check
+
 echo "==> cargo test --workspace --locked (plna-stored / store-core)"
 cargo test --workspace --locked -- --test-threads=1
 

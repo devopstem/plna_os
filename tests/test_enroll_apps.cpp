@@ -118,6 +118,7 @@ int main() {
 
   auto draft = plna::catalog::MakeEnrollDraft(
       "retail.merchandiser", "shop-1", "floor-1", "Floor 1", Now() + 86400);
+  draft["nonce"] = std::string(32, 'a');
   draft["apps"] = nlohmann::json::array(
       {{{"id", "com.plna.demo.hello"},
         {"version", "0.1.0"},

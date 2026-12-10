@@ -4,6 +4,7 @@
 #include <map>
 #include <regex>
 
+#include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/ed25519.hpp"
 
@@ -87,6 +88,11 @@ EnrollValidation ValidateEnrollProfile(const nlohmann::json& profile) {
   if (profile["exp"].get<std::int64_t>() < 1) {
     v.error = "exp invalid";
     return v;
+  }
+  // Hub-minted terminal roles require one-time nonce (site.hub claim exempt).
+  {
+    const auto nv = RequireHubMintNonce(profile);
+    if (!nv.ok) return nv;
   }
   if (!profile.contains("apps") || !profile["apps"].is_array()) {
     v.error = "apps array required";

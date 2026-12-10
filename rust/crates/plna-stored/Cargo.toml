@@ -11,9 +11,9 @@ name = "plna-stored"
 path = "src/main.rs"
 
 [dependencies]
-plna-store-core = { path = "../plna-store-core" }
-plna-pkg = { path = "../plna-pkg" }
-plna-net = { path = "../plna-net", default-features = false, features = ["terminal_hub_only"] }
+plna-store-core = { path = "../plna-store-core", version = "0.20.0" }
+plna-pkg = { path = "../plna-pkg", version = "0.20.0" }
+plna-net = { path = "../plna-net", version = "0.20.0", default-features = false, features = ["terminal_hub_only"] }
 serde_json = { workspace = true }
 rustls = { workspace = true }
 rustls-pemfile = { workspace = true }

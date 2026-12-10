@@ -16,7 +16,8 @@
     "plna.permission.NETWORK",
     "plna.permission.STORE_READ",
     "plna.permission.STORE_WRITE",
-    "plna.permission.SYSTEM_UPDATE"
+    "plna.permission.SYSTEM_UPDATE",
+    "plna.permission.ENROLL_MINT"
   ],
   "filesystem_rules": [
     {
@@ -40,7 +41,8 @@
     "plna.service.datad/v1",
     "plna.service.netd/v1",
     "plna.service.stored/v1",
-    "plna.service.updated/v1"
+    "plna.service.updated/v1",
+    "plna.service.securityd/v1"
   ],
   "ui": {
     "theme": "glass_neon",

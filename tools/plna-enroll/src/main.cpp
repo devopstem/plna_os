@@ -8,10 +8,16 @@
 #include <unistd.h>
 #include <vector>
 
+#include <fcntl.h>
+#include <strings.h>
+#include <sys/stat.h>
+
 #include "plna/catalog/enroll.hpp"
 #include "plna/catalog/enroll_apps.hpp"
 #include "plna/catalog/enroll_bind.hpp"
+#include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/ed25519.hpp"
+#include "plna/crypto/hash.hpp"
 
 namespace fs = std::filesystem;
 
@@ -24,14 +30,44 @@ void Usage() {
          "[--name <label>] --exp <unix> --priv <seed32.raw> -o <out.json>\n"
          "                     [--hub-id <id>] [--hub-ipv4 <a.b.c.d>] "
          "[--hub-host <name>] [--hub-port <n>]\n"
+         "                     (operator/debug; production mint = securityd)\n"
       << "  plna-enroll verify --profile <file.json> --pub <pubkey32.raw> "
          "[--now <unix>]\n"
       << "  plna-enroll apply  --root <sysroot> --profile <file.json> "
          "--pub <pubkey32.raw> [--hub-store <dir>] [--packaged <bin>] "
-         "[--now <unix>]\n"
+         "[--consume-root <hub-sysroot>] [--now <unix>]\n"
       << "  plna-enroll qr     --profile <file.json> [-o <payload.txt>]\n"
       << "Fail closed: unsigned, expired, unknown role, non-hub URL, bad sig,\n"
-      << "  sha256 mismatch, publisher key missing, packaged verify/install.\n";
+      << "  missing nonce (non-site.hub), sha256 mismatch, packaged install.\n";
+}
+
+std::string RandomNonceHexCli() {
+  std::vector<uint8_t> raw(16);
+  const int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return {};
+  const ssize_t n = ::read(fd, raw.data(), raw.size());
+  ::close(fd);
+  if (n != 16) return {};
+  return plna::crypto::ToHex(raw);
+}
+
+bool PersistDeviceTofu(const fs::path& cell,
+                       const plna::crypto::Ed25519KeyPair& kp) {
+  if (kp.public_key.size() != 32 || kp.private_key.size() != 32) return false;
+  const auto seed_path = cell / "device.seed";
+  const auto pub_path = cell / "device.pub";
+  {
+    std::ofstream o(seed_path, std::ios::binary | std::ios::trunc);
+    if (!o) return false;
+    o.write(reinterpret_cast<const char*>(kp.private_key.data()), 32);
+  }
+  if (::chmod(seed_path.c_str(), 0600) != 0) return false;
+  {
+    std::ofstream o(pub_path, std::ios::binary | std::ios::trunc);
+    if (!o) return false;
+    o.write(reinterpret_cast<const char*>(kp.public_key.data()), 32);
+  }
+  return ::chmod(pub_path.c_str(), 0644) == 0;
 }
 
 int RunPackagedInstall(const fs::path& packaged_bin, const fs::path& pkg_dir,
@@ -134,6 +170,14 @@ int CmdMint(const std::vector<std::string>& args) {
     return 1;
   }
   auto draft = plna::catalog::MakeEnrollDraft(role, site, scope, name, exp);
+  if (role != "site.hub") {
+    const auto nonce = RandomNonceHexCli();
+    if (!plna::catalog::EnrollNonceFormatOk(nonce)) {
+      std::cerr << "DENIED: nonce entropy\n";
+      return 1;
+    }
+    draft["nonce"] = nonce;
+  }
   if (any_hub) {
     nlohmann::json hub{{"id", hub_id}, {"port", hub_port}};
     if (!hub_ipv4.empty()) hub["ipv4"] = hub_ipv4;
@@ -203,7 +247,7 @@ int CmdVerify(const std::vector<std::string>& args) {
 
 int CmdApply(const std::vector<std::string>& args) {
   std::string root = "sysroot";
-  std::string profile_path, pub_path, hub_store, packaged_bin;
+  std::string profile_path, pub_path, hub_store, packaged_bin, consume_root;
   std::int64_t now = NowUnix();
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& a = args[i];
@@ -212,7 +256,14 @@ int CmdApply(const std::vector<std::string>& args) {
     else if (a == "--pub" && i + 1 < args.size()) pub_path = args[++i];
     else if (a == "--hub-store" && i + 1 < args.size()) hub_store = args[++i];
     else if (a == "--packaged" && i + 1 < args.size()) packaged_bin = args[++i];
+    else if (a == "--consume-root" && i + 1 < args.size())
+      consume_root = args[++i];
     else if (a == "--now" && i + 1 < args.size()) now = std::stoll(args[++i]);
+  }
+  if (consume_root.empty()) {
+    if (const char* e = std::getenv("PLNA_HUB_ROOT")) {
+      if (*e) consume_root = e;
+    }
   }
   if (profile_path.empty() || pub_path.empty()) {
     Usage();
@@ -242,6 +293,94 @@ int CmdApply(const std::vector<std::string>& args) {
   }
 
   const fs::path sys(root);
+  const fs::path cell = sys / "data" / "system";
+  {
+    std::error_code ec;
+    fs::create_directories(cell, ec);
+    if (ec) {
+      std::cerr << "DENIED: cannot create data/system\n";
+      return 1;
+    }
+  }
+
+  // Hub CRL first (before rotating TOFU keys): wipe blank if listed.
+  if (!consume_root.empty()) {
+    const auto wr = plna::catalog::WipeIfDeviceRevoked(sys, consume_root, now);
+    if (!wr.ok) {
+      // REVOKED wipe or corrupt CRL — both fail closed.
+      std::cerr << wr.error << "\n";
+      return 1;
+    }
+  }
+
+  // Generate TOFU in memory; persist to disk only after consume/lock succeeds.
+  plna::crypto::Ed25519KeyPair device_kp;
+  try {
+    device_kp = plna::crypto::GenerateEd25519KeyPair();
+  } catch (...) {
+    std::cerr << "DENIED: device TOFU keygen\n";
+    return 1;
+  }
+  if (device_kp.public_key.size() != 32 || device_kp.private_key.size() != 32) {
+    std::cerr << "DENIED: device TOFU keygen\n";
+    return 1;
+  }
+  const std::string device_pub_hex = plna::crypto::ToHex(device_kp.public_key);
+
+  // One-time nonce: prefer hub consume (securityd nonce store); else local lock.
+  const auto role = profile.value("device_role", "");
+  if (role != "site.hub") {
+    const auto nonce = profile.value("nonce", "");
+    if (!plna::catalog::EnrollNonceFormatOk(nonce)) {
+      std::cerr << "DENIED: nonce required\n";
+      return 1;
+    }
+    bool consumed = false;
+    const fs::path hub_root =
+        consume_root.empty() ? fs::path() : fs::path(consume_root);
+    if (!hub_root.empty()) {
+      plna::catalog::EnrollConsumeRequest creq;
+      creq.nonce = nonce;
+      creq.device_pub_hex = device_pub_hex;
+      creq.scope = profile.value("scope", "");
+      const auto cr =
+          plna::catalog::ConsumeEnrollNonce(hub_root, creq, now);
+      if (cr.ok) {
+        consumed = true;
+      } else if (cr.error.find("already consumed") != std::string::npos ||
+                 cr.error.find("binding mismatch") != std::string::npos ||
+                 cr.error.find("device revoked") != std::string::npos ||
+                 cr.error.find("scope mismatch") != std::string::npos ||
+                 cr.error.find("expired") != std::string::npos) {
+        // Hard deny — never fall through to local lock.
+        std::cerr << "DENIED: " << cr.error << "\n";
+        return 1;
+      }
+      // unknown hub store only → local lock (offline residual risk)
+    }
+    if (!consumed) {
+      const auto lr = plna::catalog::LockEnrollNonceLocal(sys, nonce);
+      if (!lr.ok) {
+        std::cerr << "DENIED: " << lr.error << "\n";
+        return 1;
+      }
+      std::cerr << "NOTE: enroll nonce locked locally; hub online consume "
+                   "still required to stop multi-device replay\n";
+    }
+  }
+
+  if (!PersistDeviceTofu(cell, device_kp)) {
+    if (!device_kp.private_key.empty()) {
+      explicit_bzero(device_kp.private_key.data(), device_kp.private_key.size());
+    }
+    std::cerr << "DENIED: device TOFU persist\n";
+    return 1;
+  }
+  if (!device_kp.private_key.empty()) {
+    explicit_bzero(device_kp.private_key.data(), device_kp.private_key.size());
+    device_kp.private_key.clear();
+  }
+
   const auto apps = profile.value("apps", nlohmann::json::array());
   if (!apps.empty()) {
     if (hub_store.empty()) {
@@ -313,18 +452,13 @@ int CmdApply(const std::vector<std::string>& args) {
     }
   }
 
-  const fs::path cell = sys / "data" / "system";
   std::error_code ec;
-  fs::create_directories(cell, ec);
-  if (ec) {
-    std::cerr << "DENIED: cannot create data/system\n";
-    return 1;
-  }
   fs::remove(cell / "enroll.apply_broken", ec);
 
   // Keep signed fields intact; enrolled_at is local-only (stripped on re-verify).
   nlohmann::json persisted = profile;
   persisted["enrolled_at"] = now;
+  persisted["device_pub"] = device_pub_hex;
   const auto enroll_path = cell / "enroll.json";
   const auto role_path = cell / "device_role";
   const auto hub_pub_dst = cell / "enroll.hub.pub";
@@ -354,7 +488,8 @@ int CmdApply(const std::vector<std::string>& args) {
     o << profile["device_role"].get<std::string>() << "\n";
   }
   std::cout << "applied enroll -> " << enroll_path
-            << " role=" << profile["device_role"].get<std::string>() << "\n";
+            << " role=" << profile["device_role"].get<std::string>()
+            << " device_pub=" << device_pub_hex.substr(0, 16) << "…\n";
   return 0;
 }
 

@@ -7,7 +7,8 @@ PLNA OS is a hardened Zero Trust userspace for retail / smart home / Game Club �
 
 | Version | Supported |
 | ------- | --------- |
-| 0.19.x  | Yes — current scaffold line |
+| 0.20.x  | Yes — current scaffold line |
+| 0.19.x  | Security fixes only |
 | < 0.19  | No — upgrade |
 
 Host scaffold builds are not production device images. Treat anything before a signed factory/BSP release as **developer / demo** surface.
@@ -48,10 +49,13 @@ Documented so operators are not misled:
 - `wifi_connect_trusted` is mediated via `netd` → `nmcli` (fork/exec, trusted SSID allowlist; **PSK only from profile**, never from caller body; list IPC redacts `psk`). Without NetworkManager: **DENIED** unless `PLNA_DEMO=1` (stub-demo). Scan remains `nmcli` list.
 - `powerd` methods: `status` / `battery` / `set_saver` / `hints` only — **no reboot/shutdown API**.
 - `updated` / `mkimage` factory+OTA paths are **host stubs** until a BSP exists.
-- TPM path may report a software seal stub — not a hardware quote.
-- Hub Home **Devices** is a mint list, not a live fleet / terminal inventory.
+- TPM **trust_level** is explicit: `HW-ROOT` only when tpm2-tss seal works against `/dev/tpm*`; otherwise `DEGRADED` (node without usable seal) or `NO-HW-ROOT` (software stub). Never treat stub AES as a hardware quote.
+- Hub Home **Devices** is not live fleet telemetry. Stolen/compromised terminals are killed via signed **device_pub CRL** (`enroll.revoke`); offline devices stay compromised until the next Hub contact (honest residual risk).
 - CodeQL workflow success means analysis **ran**; severity gating is via GitHub code-scanning / branch protection (see CI docs).
-- Hub mint of enroll profiles from the sandboxed Store app still needs a shell-mediated path for `site-hub.seed` (Landlock does not grant broker/key trees to apps).
+- Hub enroll mint is **mediated**: `hub_dashboard` calls `ipcd` → `securityd` `enroll.mint` (`plna.permission.ENROLL_MINT`). Apps never open `site-hub.seed` (mint prefers TPM-unsealed seed when sealed). Mint TTL defaults to **300s** (cap 900). Hub-minted terminal profiles require a one-time `nonce`; `enroll.consume` burns it on the Hub. If the Hub is unreachable at apply, the terminal writes `enroll.nonce.lock` locally — **residual multi-device replay risk until online consume**. Terminal apply also generates a local Ed25519 device key (TOFU) and may bind `device_pub` on Hub consume.
+- `.plna` **anti-rollback**: signed `min_security_epoch` vs per-package watermark in `data/system/security_epoch.json` — downgrade DENIED even if the old package still verifies.
+- Device revoke / epoch / trust_level: [ADR-014](docs/ADR-014-revoke-epoch-trust.md). Revoke CRL is Ed25519-verified under `site-hub.pub` (unsigned/corrupt list fail closed). Enroll mint/consume/revoke ignore client `now` (server wall clock only). Seed bytes scrubbed after sign; TOFU keys persist only after nonce consume/lock.
+- Rust Store: `rust/deny.toml` + `cargo deny check` in `scripts/ci_rust_store.sh`.
 - Hardware **min / recommended** figures are product targets — see [docs/SYSTEM-REQUIREMENTS.md](docs/SYSTEM-REQUIREMENTS.md); do not claim a shipping ROM until BSP flash is real.
 
 ## Security-related tests / CI

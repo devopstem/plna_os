@@ -165,6 +165,7 @@ EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
   // Local-only metadata must not enter the signed canonical payload.
   nlohmann::json profile = out->raw;
   profile.erase("enrolled_at");
+  profile.erase("device_pub");
   return VerifyEnrollSigned(profile, pub, now_unix);
 }
 

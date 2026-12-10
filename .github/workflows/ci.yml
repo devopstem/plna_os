@@ -165,7 +165,7 @@ jobs:
           # Gate must be AI-qualified in SonarCloud UI (Sonar way for agentic AI
           # or PLNA Hard Gate AI). See docs/CI-CD-QUALITY-GATES.md
           args: >
-            --define sonar.projectVersion=0.19.2
+            --define sonar.projectVersion=0.20.0
             --define sonar.cfamily.compile-commands=build/compile_commands.sonar.json
             --define sonar.cpd.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/generated/**,**/tests/**,apps/club_room/**
             --define sonar.exclusions=**/third_party/**,**/nlohmann/**,**/qrcodegen/**,**/json.hpp,**/build/**,**/sysroot/**,**/keys/**,**/generated/**

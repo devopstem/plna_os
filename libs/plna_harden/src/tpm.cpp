@@ -1,5 +1,8 @@
 #include "plna/harden/tpm.hpp"
 
+#include "plna/harden/tpm_hw.hpp"
+
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
 
@@ -13,9 +16,14 @@ namespace plna::harden {
 namespace {
 
 constexpr char kStubMagic[] = "PLNATPM1";
+constexpr char kHwMagic[] = "PLNATPM2";
 constexpr int kKeyLen = 32;
 constexpr int kIvLen = 12;
 constexpr int kTagLen = 16;
+
+bool TpmDevicePresent() {
+  return fs::exists("/dev/tpmrm0") || fs::exists("/dev/tpm0");
+}
 
 fs::path SealPath(const std::string& root, const std::string& name) {
   return fs::path(root) / "security" / "attest" / (name + ".seal");
@@ -46,47 +54,13 @@ std::vector<std::uint8_t> LoadOrCreateStubKey(const std::string& root,
   std::ofstream out(path, std::ios::binary | std::ios::trunc);
   out.write(reinterpret_cast<const char*>(key.data()),
             static_cast<std::streamsize>(key.size()));
-  // Restrictive mode best-effort on host.
   fs::permissions(path, fs::perms::owner_read | fs::perms::owner_write,
                   fs::perm_options::replace);
   return key;
 }
 
-}
-
-std::string TpmModeName(TpmMode m) {
-  switch (m) {
-    case TpmMode::Hardware:
-      return "hardware";
-    case TpmMode::SoftwareStub:
-      return "software-stub";
-    default:
-      return "absent";
-  }
-}
-
-TpmStatus ProbeTpm(const std::string& root) {
-  TpmStatus st;
-  if (fs::exists("/dev/tpmrm0") || fs::exists("/dev/tpm0")) {
-    st.mode = TpmMode::Hardware;
-    st.detail = "TPM device node present — HW path not wired yet; seal uses stub";
-    st.seal_supported = true;  // API available via stub until HW landed
-    return st;
-  }
-  (void)root;
-  st.mode = TpmMode::SoftwareStub;
-  st.detail = "no /dev/tpm* — software seal stub (dev/scaffold only)";
-  st.seal_supported = true;
-  return st;
-}
-
-bool TpmSeal(const std::string& root, const std::string& name,
-             const std::vector<std::uint8_t>& plaintext, std::string& error) {
-  if (name.empty() || name.find('/') != std::string::npos ||
-      name.find("..") != std::string::npos) {
-    error = "invalid seal name";
-    return false;
-  }
+bool StubSeal(const std::string& root, const std::string& name,
+              const std::vector<std::uint8_t>& plaintext, std::string& error) {
   auto key = LoadOrCreateStubKey(root, error);
   if (key.empty()) return false;
 
@@ -146,8 +120,8 @@ bool TpmSeal(const std::string& root, const std::string& name,
   return true;
 }
 
-bool TpmUnseal(const std::string& root, const std::string& name,
-               std::vector<std::uint8_t>& plaintext, std::string& error) {
+bool StubUnseal(const std::string& root, const std::string& name,
+                std::vector<std::uint8_t>& plaintext, std::string& error) {
   const auto path = SealPath(root, name);
   if (!fs::exists(path)) {
     error = "seal not found";
@@ -204,8 +178,132 @@ bool TpmUnseal(const std::string& root, const std::string& name,
     ok = true;
   } while (false);
   EVP_CIPHER_CTX_free(ctx);
-  if (!ok && error.empty()) error = "AES-GCM decrypt failed";
+  if (!ok) {
+    // Never leave unauthenticated plaintext in the caller buffer.
+    if (!plaintext.empty()) {
+      OPENSSL_cleanse(plaintext.data(), plaintext.size());
+      plaintext.clear();
+    }
+    if (error.empty()) error = "AES-GCM decrypt failed";
+  }
   return ok;
 }
 
+}  // namespace
+
+std::string TpmModeName(TpmMode m) {
+  switch (m) {
+    case TpmMode::Hardware:
+      return "hardware";
+    case TpmMode::Degraded:
+      return "degraded";
+    case TpmMode::SoftwareStub:
+      return "software-stub";
+    default:
+      return "absent";
+  }
 }
+
+std::string TrustLevelName(TrustLevel t) {
+  switch (t) {
+    case TrustLevel::HwRoot:
+      return "HW-ROOT";
+    case TrustLevel::Degraded:
+      return "DEGRADED";
+    default:
+      return "NO-HW-ROOT";
+  }
+}
+
+TrustLevel TrustLevelFromMode(TpmMode m) {
+  switch (m) {
+    case TpmMode::Hardware:
+      return TrustLevel::HwRoot;
+    case TpmMode::Degraded:
+      return TrustLevel::Degraded;
+    default:
+      return TrustLevel::NoHwRoot;
+  }
+}
+
+std::string ProbeTrustLevelName(const std::string& root) {
+  return TrustLevelName(ProbeTpm(root).trust_level);
+}
+
+TpmStatus ProbeTpm(const std::string& root) {
+  (void)root;
+  TpmStatus st;
+#if defined(PLNA_HAVE_TPM2_TSS)
+  st.tss_linked = true;
+#else
+  st.tss_linked = false;
+#endif
+  st.seal_supported = true;
+
+  if (!TpmDevicePresent()) {
+    st.mode = TpmMode::SoftwareStub;
+    st.trust_level = TrustLevel::NoHwRoot;
+    st.hardware_seal = false;
+    st.detail =
+        "no /dev/tpm* — software seal stub only (NO-HW-ROOT; not a TPM quote)";
+    return st;
+  }
+
+  if (TpmHwAvailable()) {
+    st.mode = TpmMode::Hardware;
+    st.trust_level = TrustLevel::HwRoot;
+    st.hardware_seal = true;
+    st.tss_linked = true;
+    st.detail = "TPM2 NV seal via tpm2-tss (HW-ROOT)";
+    return st;
+  }
+
+  st.mode = TpmMode::Degraded;
+  st.trust_level = TrustLevel::Degraded;
+  st.hardware_seal = false;
+  st.detail =
+      "/dev/tpm* present but TPM2 seal unavailable — DEGRADED (stub used; "
+      "not HW-ROOT)";
+  return st;
+}
+
+bool TpmSeal(const std::string& root, const std::string& name,
+             const std::vector<std::uint8_t>& plaintext, std::string& error) {
+  if (name.empty() || name.find('/') != std::string::npos ||
+      name.find("..") != std::string::npos) {
+    error = "invalid seal name";
+    return false;
+  }
+  const auto st = ProbeTpm(root);
+  if (st.hardware_seal) {
+    if (TpmHwSeal(root, name, plaintext, error)) return true;
+    // Fail closed for site-hub: never silently stub a claimed HW seal.
+    if (name == "site-hub") return false;
+    error.clear();
+  }
+  return StubSeal(root, name, plaintext, error);
+}
+
+bool TpmUnseal(const std::string& root, const std::string& name,
+               std::vector<std::uint8_t>& plaintext, std::string& error) {
+  const auto path = SealPath(root, name);
+  if (!fs::exists(path)) {
+    error = "seal not found";
+    return false;
+  }
+  std::ifstream in(path, std::ios::binary);
+  char magic[8] = {};
+  in.read(magic, 8);
+  in.close();
+  const std::string m(magic, 8);
+  if (m == kHwMagic) {
+    return TpmHwUnseal(root, name, plaintext, error);
+  }
+  if (m == kStubMagic) {
+    return StubUnseal(root, name, plaintext, error);
+  }
+  error = "unknown seal magic";
+  return false;
+}
+
+}  // namespace plna::harden

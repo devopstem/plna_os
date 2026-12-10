@@ -29,6 +29,8 @@ struct Manifest {
   std::string package;
   std::string version;
   int version_code = 0;
+  // Anti-rollback: monotonic security epoch (0 = legacy / unset).
+  std::int64_t min_security_epoch = 0;
   int sdk_min = 1;
   int sdk_target = 1;
   std::string runtime;  // art | native

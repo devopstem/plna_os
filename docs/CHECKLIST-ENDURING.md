@@ -45,6 +45,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [ ] Hardware-backed key store for site-hub seed on production Hub boards
 - [ ] Enroll profile revocation / site kill-switch story for lost Hub
 - [!] Persisted enroll re-verified (sig + hub pub) before trusting caps
+- [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
 ---
 
@@ -141,7 +142,9 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Device classes: Hub / room-lane / handset — same OS rules ([ADR-011](ADR-011-hub-enroll-blank-device.md))
 - [ ] Board profiles: every new SoC reuses enroll + brokers; no per-OEM trust bypass
 - [ ] Offline-first club/retail day: Hub reachable on LAN without cloud dependency
-- [ ] Lost device: wipe + revoke enroll; Hub can refuse old device id
+- [x] Lost device: wipe + revoke enroll (signed device_pub CRL + terminal wipe-on-fetch); Hub refuse revoked pub ([ADR-014](ADR-014-revoke-epoch-trust.md))
+- [x] `.plna` anti-rollback: `min_security_epoch` + `data/system/security_epoch.json` watermark
+- [x] TPM trust_level honest: `HW-ROOT` / `DEGRADED` / `NO-HW-ROOT` (no stub-as-hardware)
 - [ ] Time sync story (enroll `exp` is meaningless if clock is attacker-controlled)
 - [!] Vertical forks stay in `.plna` + enroll — **not** forked OS trees
 

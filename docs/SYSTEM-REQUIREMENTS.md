@@ -19,7 +19,7 @@ Site brain: Hub OOBE / Home, enroll mint, local `.plna` store, optional offline 
 | **Storage** | **64 GB** SSD (A/B system + userdata) | **256 GB** SSD/NVMe (local Store catalog + packages) |
 | **GPU / display** | DRM/KMS + Wayland-capable output | 1080p+ panel or HDMI |
 | **Network** | Ethernet **or** Wi‑Fi (NetworkManager / `nmcli`) | Ethernet + Wi‑Fi failover |
-| **TPM** | Optional (software seal stub until BSP) | TPM 2.0 when measured boot lands |
+| **TPM** | Optional — status `NO-HW-ROOT` / stub seal without `/dev/tpm*` | TPM 2.0 + tpm2-tss → `HW-ROOT` seal for `site-hub` ([ADR-014](ADR-014-revoke-epoch-trust.md)) |
 | **Partition budget** | ~44 GiB fixed slots in `board.json` + free userdata | leave headroom for `.plna` under `data/hub-store/` |
 
 **Notes**

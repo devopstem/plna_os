@@ -21,6 +21,7 @@
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/harden/owner_pin.hpp"
+#include "plna/harden/tpm.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -447,6 +448,17 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
     scrub_shares();
     RollbackHubClaimCell(root);
     return false;
+  }
+  // Seal site-hub seed: HW NV when available; stub otherwise (trust_level honest).
+  {
+    std::string seal_err;
+    if (!plna::harden::TpmSeal(root, "site-hub", kp.private_key, seal_err)) {
+      ScrubKeyBytes(&kp.private_key);
+      ScrubKeyBytes(&kp.public_key);
+      scrub_shares();
+      RollbackHubClaimCell(root);
+      return fail(std::string("DENIED: site-hub seal: ") + seal_err);
+    }
   }
   {
     std::error_code ec;

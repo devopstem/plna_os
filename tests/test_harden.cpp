@@ -12,15 +12,21 @@ int main() {
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.KIOSK_EXIT"));
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.GPIO_CONTROL"));
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.STORE_WRITE"));
+  assert(plna::harden::IsOemRestrictedPermission("plna.permission.ENROLL_MINT"));
+  assert(plna::harden::IsOemRestrictedPermission("plna.permission.ENROLL_CONSUME"));
   assert(!plna::harden::IsOemRestrictedPermission("plna.permission.STORE_READ"));
   assert(!plna::harden::IsOemRestrictedPermission("plna.permission.NOTIFY"));
 
-  // STORE_WRITE / SYSTEM_UPDATE stay OEM-restricted. Spawn may keep them
-  // only for com.plna.hub.dashboard.
+  // STORE_WRITE / SYSTEM_UPDATE / ENROLL_MINT stay OEM-restricted. Spawn may
+  // keep them only for com.plna.hub.dashboard (not ENROLL_CONSUME).
   assert(plna::harden::OemPermAllowedForPackage(
       "com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
   assert(plna::harden::OemPermAllowedForPackage(
       "com.plna.hub.dashboard", "plna.permission.SYSTEM_UPDATE"));
+  assert(plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.ENROLL_MINT"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.hub.dashboard", "plna.permission.ENROLL_CONSUME"));
   assert(!plna::harden::OemPermAllowedForPackage(
       "com.plna.hub.dashboard", "plna.permission.STORE_READ"));
   assert(!plna::harden::OemPermAllowedForPackage(
@@ -33,6 +39,8 @@ int main() {
       "com.plna.club.room", "plna.permission.STORE_WRITE"));
   assert(!plna::harden::OemPermAllowedForPackage(
       "com.plna.club.room", "plna.permission.SYSTEM_UPDATE"));
+  assert(!plna::harden::OemPermAllowedForPackage(
+      "com.plna.club.room", "plna.permission.ENROLL_MINT"));
   assert(!plna::harden::OemPermAllowedForPackage(
       "com.plna.shell", "plna.permission.STORE_WRITE"));
   assert(!plna::harden::OemPermAllowedForPackage(
@@ -49,8 +57,10 @@ int main() {
   };
   assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_WRITE"));
   assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.SYSTEM_UPDATE"));
+  assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.ENROLL_MINT"));
   assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_READ"));
   assert(spawn_keeps("com.plna.hub.dashboard", "plna.permission.NOTIFY"));
+  assert(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.ENROLL_CONSUME"));
   assert(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.KIOSK_EXIT"));
   assert(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.DATA_EXPORT"));
   assert(!spawn_keeps("com.plna.club.room", "plna.permission.STORE_WRITE"));
@@ -72,6 +82,19 @@ int main() {
   std::filesystem::create_directories(tpm_root / "security" / "attest");
   const auto st = plna::harden::ProbeTpm(tpm_root.string());
   assert(st.seal_supported);
+  // Without /dev/tpm* + working TSS, never claim HW-ROOT.
+  if (!std::filesystem::exists("/dev/tpmrm0") &&
+      !std::filesystem::exists("/dev/tpm0")) {
+    assert(st.trust_level == plna::harden::TrustLevel::NoHwRoot);
+    assert(st.mode == plna::harden::TpmMode::SoftwareStub);
+    assert(!st.hardware_seal);
+    assert(plna::harden::TrustLevelName(st.trust_level) == "NO-HW-ROOT");
+  } else if (!st.hardware_seal) {
+    assert(st.trust_level == plna::harden::TrustLevel::Degraded);
+    assert(plna::harden::TrustLevelName(st.trust_level) == "DEGRADED");
+  } else {
+    assert(st.trust_level == plna::harden::TrustLevel::HwRoot);
+  }
   std::vector<std::uint8_t> secret = {'p', 'l', 'n', 'a'};
   std::string terr;
   assert(plna::harden::TpmSeal(tpm_root.string(), "demo", secret, terr));

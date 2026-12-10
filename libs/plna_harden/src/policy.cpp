@@ -5,7 +5,7 @@
 namespace plna::harden {
 namespace {
 
-constexpr std::array<std::string_view, 8> kOemRestricted = {
+constexpr std::array<std::string_view, 10> kOemRestricted = {
     "plna.permission.VOICE_RAW",
     "plna.permission.SYSTEM_ALERT",
     "plna.permission.SYSTEM_UPDATE",
@@ -15,6 +15,9 @@ constexpr std::array<std::string_view, 8> kOemRestricted = {
     "plna.permission.DATA_EXPORT",
     // Hub catalog mutate / packaged install via plna-stored (ADR-013).
     "plna.permission.STORE_WRITE",
+    // Hub enroll mint/consume via securityd (ADR-011) — never app seed access.
+    "plna.permission.ENROLL_MINT",
+    "plna.permission.ENROLL_CONSUME",
 };
 
 }
@@ -27,10 +30,11 @@ bool IsOemRestrictedPermission(std::string_view perm) {
 }
 
 bool OemPermAllowedForPackage(std::string_view package, std::string_view perm) {
-  // Hub admin console only: store mutate + OTA status (updated broker).
+  // Hub admin console only: store mutate + OTA + enroll mint (securityd).
   if (package != "com.plna.hub.dashboard") return false;
   return perm == "plna.permission.STORE_WRITE" ||
-         perm == "plna.permission.SYSTEM_UPDATE";
+         perm == "plna.permission.SYSTEM_UPDATE" ||
+         perm == "plna.permission.ENROLL_MINT";
 }
 
 std::string CheckMintPermissions(const std::vector<std::string>& perms,

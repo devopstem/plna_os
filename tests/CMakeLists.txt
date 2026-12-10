@@ -75,6 +75,14 @@ add_executable(test_enroll test_enroll.cpp)
 target_link_libraries(test_enroll PRIVATE plna_catalog)
 add_test(NAME test_enroll COMMAND test_enroll)
 
+add_executable(test_enroll_mint test_enroll_mint.cpp)
+target_link_libraries(test_enroll_mint PRIVATE plna_catalog plna_crypto)
+add_test(NAME test_enroll_mint COMMAND test_enroll_mint)
+
+add_executable(test_security_epoch test_security_epoch.cpp)
+target_link_libraries(test_security_epoch PRIVATE plna_harden)
+add_test(NAME test_security_epoch COMMAND test_security_epoch)
+
 add_executable(test_session_pc test_session_pc.cpp
   ${CMAKE_SOURCE_DIR}/system/datad/src/session_store.cpp)
 target_include_directories(test_session_pc PRIVATE

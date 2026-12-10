@@ -1,6 +1,6 @@
 // com.plna.hub.dashboard — enroll mint/list + hub store (ADR-011 / ADR-013).
-// Security by devopstem. Store uses plna::sdk::Client::Call → ipcd only.
-// Enroll forks allowlisted plna-enroll. This app does not open broker sockets.
+// Security by devopstem. Store + enroll mint use plna::sdk::Client → ipcd only.
+// Apps never open site-hub.seed; securityd signs enrolls in-process.
 #include <cairo/cairo.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -68,10 +68,12 @@ constexpr int kHubCellCount = 6;
 constexpr const char kStored[] = "plna.service.stored/v1";
 constexpr const char kNetd[] = "plna.service.netd/v1";
 constexpr const char kUpdated[] = "plna.service.updated/v1";
+constexpr const char kSecurityd[] = "plna.service.securityd/v1";
 constexpr const char kStoreRead[] = "plna.permission.STORE_READ";
 constexpr const char kStoreWrite[] = "plna.permission.STORE_WRITE";
 constexpr const char kNetwork[] = "plna.permission.NETWORK";
 constexpr const char kSysUpdate[] = "plna.permission.SYSTEM_UPDATE";
+constexpr const char kEnrollMint[] = "plna.permission.ENROLL_MINT";
 
 // Sidebar: Home · Installed · Catalog · Updates · Enroll · Settings.
 enum class DashNav { Home, Installed, Catalog, Updates, Enroll, Settings };
@@ -80,8 +82,6 @@ enum class LinkState { Unknown, Online, Offline };
 
 struct Options {
   std::string enrolls_dir = "data/hub/enrolls";
-  std::string enroll_bin;  // absolute only (PLNA_ENROLL_BIN / --enroll-bin)
-  std::string hub_priv;
   std::string hub_id = "site-hub-1";
   std::string hub_ipv4 = "192.168.1.10";
   int hub_port = 8443;
@@ -89,6 +89,7 @@ struct Options {
   std::string site = "demo-site";
   std::string scope = "room-1";
   std::string name = "Room 1";
+  int ttl_sec = 300;
   std::string root;
   std::string token;
   bool headless_list = false;
@@ -644,27 +645,6 @@ void RefreshBrokersIfDue(State& st, bool force = false) {
   }
 }
 
-int RunEnroll(std::vector<std::string> argv) {
-  if (argv.empty() || argv[0].empty() || argv[0][0] != '/' ||
-      argv[0].find("..") != std::string::npos) {
-    return 127;
-  }
-  if (::access(argv[0].c_str(), X_OK) != 0) return 127;
-  const pid_t pid = ::fork();
-  if (pid < 0) return 127;
-  if (pid == 0) {
-    std::vector<char*> av;
-    av.reserve(argv.size() + 1);
-    for (auto& s : argv) av.push_back(s.data());
-    av.push_back(nullptr);
-    ::execv(av[0], av.data());
-    _exit(127);
-  }
-  int st = 0;
-  if (::waitpid(pid, &st, 0) < 0 || !WIFEXITED(st)) return 127;
-  return WEXITSTATUS(st);
-}
-
 void RefreshList(State& st) {
   st.profiles.clear();
   std::error_code ec;
@@ -679,51 +659,11 @@ void RefreshList(State& st) {
   if (st.selected >= static_cast<int>(st.profiles.size())) st.selected = 0;
 }
 
-bool HubPrivPathOk(const std::string& priv_path, std::string* why) {
-  static constexpr const char* kPrefix = "/data/hub/keys/";
-  if (priv_path.size() <= std::strlen(kPrefix) ||
-      priv_path.compare(0, std::strlen(kPrefix), kPrefix) != 0) {
-    if (why) *why = "DENIED: hub priv must start with /data/hub/keys/";
-    return false;
-  }
-  if (priv_path.find("..") != std::string::npos) {
-    if (why) *why = "DENIED: hub priv path";
-    return false;
-  }
-  const int fd = ::open(priv_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd < 0) {
-    if (why) *why = "DENIED: hub priv open";
-    return false;
-  }
-  struct stat st {};
-  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size != 32) {
-    ::close(fd);
-    if (why) *why = "DENIED: hub priv not 32-byte regular file";
-    return false;
-  }
-  if ((st.st_mode & 077) != 0) {
-    ::close(fd);
-    if (why) *why = "DENIED: hub priv mode must be 0600";
-    return false;
-  }
-  ::close(fd);
-  return true;
-}
-
 bool MintProfile(State& st) {
-  if (const char* e = std::getenv("PLNA_HUB_PRIV")) {
-    if (*e) st.opt.hub_priv = e;
-  }
-  std::string why;
-  if (!HubPrivPathOk(st.opt.hub_priv, &why)) {
-    st.status = why;
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
     return false;
   }
-  if (!fs::exists(st.opt.enroll_bin)) {
-    st.status = "DENIED: plna-enroll missing";
-    return false;
-  }
-  fs::create_directories(st.opt.enrolls_dir);
   if (st.opt.scope.find('/') != std::string::npos ||
       st.opt.scope.find("..") != std::string::npos ||
       st.opt.role.find('/') != std::string::npos ||
@@ -731,41 +671,35 @@ bool MintProfile(State& st) {
     st.status = "DENIED: bad scope/role";
     return false;
   }
-  const auto out =
-      fs::path(st.opt.enrolls_dir) /
-      (st.opt.scope + "-" + st.opt.role + ".json");
-  const auto exp = std::to_string(
-      static_cast<long long>(::time(nullptr)) + 7 * 24 * 3600);
-  std::vector<std::string> cmd = {
-      st.opt.enroll_bin,
-      "mint",
-      "--role",
-      st.opt.role,
-      "--site",
-      st.opt.site,
-      "--scope",
-      st.opt.scope,
-      "--name",
-      st.opt.name,
-      "--exp",
-      exp,
-      "--priv",
-      st.opt.hub_priv,
-      "-o",
-      out.string(),
-      "--hub-id",
-      st.opt.hub_id,
-      "--hub-ipv4",
-      st.opt.hub_ipv4,
-      "--hub-port",
-      std::to_string(st.opt.hub_port),
-  };
-  const int rc = RunEnroll(cmd);
-  if (rc != 0) {
-    st.status = "DENIED: mint failed rc=" + std::to_string(rc);
+  int ttl = st.opt.ttl_sec;
+  if (ttl <= 0) ttl = 300;
+  if (ttl > 900) {
+    st.status = "DENIED: ttl_sec exceeds max";
     return false;
   }
-  st.status = "minted " + out.filename().string();
+  nlohmann::json body = {{"role", st.opt.role},
+                         {"site", st.opt.site},
+                         {"scope", st.opt.scope},
+                         {"name", st.opt.name},
+                         {"ttl_sec", ttl},
+                         {"hub_id", st.opt.hub_id},
+                         {"hub_ipv4", st.opt.hub_ipv4},
+                         {"hub_port", st.opt.hub_port}};
+  plna::sdk::Client client(st.opt.root, st.opt.token);
+  const auto res = client.Call(kSecurityd, "enroll.mint", kEnrollMint, body);
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: enroll.mint" : res.error;
+    return false;
+  }
+  const auto path = res.body.value("path", "");
+  const auto leaf = path.empty() ? std::string("enroll")
+                                 : fs::path(path).filename().string();
+  st.status = "minted " + leaf + " (ipcd/securityd)";
+  // Prefer listing under sysroot enrolls (securityd write) when root is set.
+  if (!st.opt.root.empty()) {
+    st.opt.enrolls_dir =
+        (fs::path(st.opt.root) / "data" / "hub" / "enrolls").string();
+  }
   RefreshList(st);
   return true;
 }
@@ -1689,14 +1623,14 @@ void PrintHelp() {
   std::cerr
       << "hub-dashboard — enroll + hub store (Security by devopstem)\n"
       << "  hub-dashboard --list --enrolls-dir <dir>\n"
-      << "  hub-dashboard --mint --hub-priv <seed> --enrolls-dir <dir> ...\n"
+      << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
       << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
       << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
       << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
       << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
-      << "Store calls use plna::sdk::Client → ipcd (run/plna-app-ipc).\n"
-      << "Missing token is DENIED. Ingest only absolute .plna dirs under\n"
-      << "{sysroot}/plna/seed-packages (no .., no symlink components).\n"
+      << "Store + enroll.mint use plna::sdk::Client → ipcd (run/plna-app-ipc).\n"
+      << "Apps never open site-hub.seed. Missing token is DENIED.\n"
+      << "Ingest only absolute .plna dirs under {sysroot}/plna/seed-packages.\n"
       << "PLNA_SYSROOT / PLNA_CAP_TOKEN supply --root / --token when omitted.\n";
 }
 
@@ -1772,12 +1706,9 @@ int HeadlessStoreIngest(const State& st) {
 
 int main(int argc, char** argv) {
   State st;
-  if (const char* e = std::getenv("PLNA_ENROLL_BIN")) st.opt.enroll_bin = e;
   for (int i = 1; i < argc; ++i) {
     const std::string a = argv[i];
     if (a == "--enrolls-dir" && i + 1 < argc) st.opt.enrolls_dir = argv[++i];
-    else if (a == "--enroll-bin" && i + 1 < argc) st.opt.enroll_bin = argv[++i];
-    else if (a == "--hub-priv" && i + 1 < argc) st.opt.hub_priv = argv[++i];
     else if (a == "--hub-id" && i + 1 < argc) st.opt.hub_id = argv[++i];
     else if (a == "--hub-ipv4" && i + 1 < argc) st.opt.hub_ipv4 = argv[++i];
     else if (a == "--hub-port" && i + 1 < argc) st.opt.hub_port = std::stoi(argv[++i]);
@@ -1785,6 +1716,7 @@ int main(int argc, char** argv) {
     else if (a == "--site" && i + 1 < argc) st.opt.site = argv[++i];
     else if (a == "--scope" && i + 1 < argc) st.opt.scope = argv[++i];
     else if (a == "--name" && i + 1 < argc) st.opt.name = argv[++i];
+    else if (a == "--ttl-sec" && i + 1 < argc) st.opt.ttl_sec = std::stoi(argv[++i]);
     else if (a == "--root" && i + 1 < argc) st.opt.root = argv[++i];
     else if (a == "--token" && i + 1 < argc) st.opt.token = argv[++i];
     else if (a == "--list") st.opt.headless_list = true;

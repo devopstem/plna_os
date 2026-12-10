@@ -191,6 +191,18 @@ std::optional<std::string> RequiredPermission(std::string_view service,
       {"plna.service.stored/v1\npublish", "plna.permission.STORE_WRITE"},
       {"plna.service.stored/v1\nsync_remote", "plna.permission.STORE_WRITE"},
       {"plna.service.stored/v1\ninstall", "plna.permission.STORE_WRITE"},
+      // ADR-011 enroll mint via securityd (apps never open site-hub.seed).
+      {"plna.service.securityd/v1\nstatus", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.mint_status",
+       "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.mint", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.revoke", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.revoke_list",
+       "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.consume",
+       "plna.permission.ENROLL_CONSUME"},
+      {"plna.service.securityd/v1\nenroll.register_device",
+       "plna.permission.ENROLL_CONSUME"},
   };
   const std::string key = std::string(service) + "\n" + std::string(method);
   const auto it = kMap.find(key);

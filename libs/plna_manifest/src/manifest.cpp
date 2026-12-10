@@ -38,6 +38,7 @@ Manifest Parse(const std::string& json_text) {
   m.package = j.at("package").get<std::string>();
   m.version = j.at("version").get<std::string>();
   m.version_code = j.value("version_code", 0);
+  m.min_security_epoch = j.value("min_security_epoch", static_cast<std::int64_t>(0));
   m.sdk_min = j.value("sdk_min", 1);
   m.sdk_target = j.value("sdk_target", m.sdk_min);
   m.runtime = j.value("runtime", "native");
@@ -93,6 +94,9 @@ std::string SerializeCanonical(const Manifest& m) {
   j["package"] = m.package;
   j["version"] = m.version;
   j["version_code"] = m.version_code;
+  if (m.min_security_epoch > 0) {
+    j["min_security_epoch"] = m.min_security_epoch;
+  }
   j["sdk_min"] = m.sdk_min;
   j["sdk_target"] = m.sdk_target;
   j["runtime"] = m.runtime;

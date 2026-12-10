@@ -112,6 +112,7 @@ int main() {
   }
   auto draft = plna::catalog::MakeEnrollDraft("club.room", "neon", "vip-12", "VIP",
                                              Now() + 86400);
+  draft["nonce"] = std::string(32, 'a');
   draft["hub"] = {{"id", "neon-hub"},
                   {"ipv4", "127.0.0.1"},
                   {"port", 8743}};

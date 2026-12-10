@@ -7,9 +7,9 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-plna-crypto = { path = "../plna-crypto" }
-plna-pkg = { path = "../plna-pkg" }
-plna-net = { path = "../plna-net", default-features = false, features = ["terminal_hub_only"] }
+plna-crypto = { path = "../plna-crypto", version = "0.20.0" }
+plna-pkg = { path = "../plna-pkg", version = "0.20.0" }
+plna-net = { path = "../plna-net", version = "0.20.0", default-features = false, features = ["terminal_hub_only"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

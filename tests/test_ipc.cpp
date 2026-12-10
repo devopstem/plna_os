@@ -56,6 +56,13 @@ int main() {
       plna::ipc::RequiredPermission("plna.service.stored/v1", "install");
   assert(inst && *inst == "plna.permission.STORE_WRITE");
   assert(!plna::ipc::RequiredPermission("plna.service.stored/v1", "drop_all"));
+  auto em = plna::ipc::RequiredPermission("plna.service.securityd/v1",
+                                         "enroll.mint");
+  assert(em && *em == "plna.permission.ENROLL_MINT");
+  auto ecns = plna::ipc::RequiredPermission("plna.service.securityd/v1",
+                                           "enroll.consume");
+  assert(ecns && *ecns == "plna.permission.ENROLL_CONSUME");
+  assert(!plna::ipc::RequiredPermission("plna.service.securityd/v1", "drop_all"));
 
   auto wf =
       plna::ipc::RequiredPermission("plna.service.netd/v1", "wifi_forget");

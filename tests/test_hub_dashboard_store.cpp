@@ -124,6 +124,12 @@ void AssertOemAllowlist() {
   Require(plna::harden::OemPermAllowedForPackage(
               "com.plna.hub.dashboard", "plna.permission.STORE_WRITE"),
           "dashboard STORE_WRITE");
+  Require(plna::harden::OemPermAllowedForPackage(
+              "com.plna.hub.dashboard", "plna.permission.ENROLL_MINT"),
+          "dashboard ENROLL_MINT");
+  Require(!plna::harden::OemPermAllowedForPackage(
+              "com.plna.hub.dashboard", "plna.permission.ENROLL_CONSUME"),
+          "dashboard ENROLL_CONSUME denied");
   Require(!plna::harden::OemPermAllowedForPackage(
               "com.plna.club.room", "plna.permission.STORE_WRITE"),
           "club.room STORE_WRITE");
@@ -139,6 +145,8 @@ void AssertOemAllowlist() {
   };
   Require(spawn_keeps("com.plna.hub.dashboard", "plna.permission.STORE_WRITE"),
           "spawn keeps dashboard STORE_WRITE");
+  Require(spawn_keeps("com.plna.hub.dashboard", "plna.permission.ENROLL_MINT"),
+          "spawn keeps dashboard ENROLL_MINT");
   Require(spawn_keeps("com.plna.hub.dashboard", "plna.permission.NOTIFY"),
           "spawn keeps ordinary perm");
   Require(!spawn_keeps("com.plna.hub.dashboard", "plna.permission.GPIO_CONTROL"),

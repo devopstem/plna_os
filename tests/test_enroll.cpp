@@ -16,8 +16,14 @@ int main() {
 
   auto draft = plna::catalog::MakeEnrollDraft(
       "club.room", "neon-arena", "vip-12", "VIP №12", 2'000'000'000);
+  draft["nonce"] = std::string(32, 'a');
   auto ok = plna::catalog::ValidateEnrollProfile(draft);
   assert(ok.ok);
+  {
+    auto missing = draft;
+    missing.erase("nonce");
+    assert(!plna::catalog::ValidateEnrollProfile(missing).ok);
+  }
 
   draft["apps"].push_back({
       {"id", "com.plna.club.room"},

@@ -272,12 +272,18 @@ SelfCheckReport RunSelfCheck(const std::string& root, bool require_assets) {
       "language_policy", true,
       "informational: daemons C++20; asm only boot/crypto snippets (ADR-008)"));
 
-  // Probe only. seal_supported on the software stub is not a TPM quote.
+  // Honest trust_level: never treat software stub as a passing HW root.
   const auto tpm = ProbeTpm(root);
+  const bool tpm_hw = tpm.trust_level == TrustLevel::HwRoot;
   report.items.push_back(Item(
-      "tpm", tpm.mode != TpmMode::Absent,
-      std::string(TpmModeName(tpm.mode)) + " — " + tpm.detail +
-          " (not a TPM quote)"));
+      "tpm", true,
+      std::string("trust_level=") + TrustLevelName(tpm.trust_level) + " mode=" +
+          std::string(TpmModeName(tpm.mode)) + " — " + tpm.detail));
+  report.items.push_back(Item(
+      "tpm_hw_root", tpm_hw,
+      tpm_hw ? "HW-ROOT seal available"
+             : std::string(TrustLevelName(tpm.trust_level)) +
+                   " (not a hardware root of trust)"));
 
   ec.clear();
   const bool attest = fs::is_directory(r / "security" / "attest", ec) && !ec;
