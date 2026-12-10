@@ -164,12 +164,17 @@ bool AdvanceRecovery(HubHomeUi* ui, const std::string& root) {
     ui->recovery_view_index = 0;
     ui->recovery_seen_mask = 1u;
     ui->recovery_reissue = true;
+    ui->locked = true;
     ui->status = ru ? "Новые куски — сохраните" : "Save new recovery shares";
   } else {
+    // Fail closed: PIN reset but remint failed — stay locked until remint works.
     for (auto& s : fresh) Scrub(&s);
-    ui->locked = false;
-    ui->panel = HubHomePanel::None;
-    ui->status = ru ? "Пароль сброшен" : "Password reset";
+    ui->locked = true;
+    ui->recovery_reissue = false;
+    ui->lock_error =
+        ru ? "Пароль сброшен, но куски не созданы — F2×5 снова"
+           : "PIN reset; remint failed — F2×5 again";
+    ui->status = ui->lock_error;
   }
   return true;
 }

@@ -85,20 +85,32 @@ bool ShamirSplit(std::span<const uint8_t> secret, int threshold, int n,
     (*out)[static_cast<size_t>(i)].y.assign(secret.size(), 0);
   }
 
+  auto scrub_out = [&]() {
+    for (auto& sh : *out) {
+      if (!sh.y.empty()) {
+        explicit_bzero(sh.y.data(), sh.y.size());
+        sh.y.clear();
+      }
+    }
+    out->clear();
+  };
+
   std::vector<uint8_t> coeffs(static_cast<size_t>(threshold));
   for (size_t b = 0; b < secret.size(); ++b) {
     coeffs[0] = secret[b];
     if (threshold > 1) {
       if (!FillRandom(std::span<uint8_t>(coeffs.data() + 1,
                                          static_cast<size_t>(threshold - 1)))) {
-        out->clear();
+        explicit_bzero(coeffs.data(), coeffs.size());
+        scrub_out();
         return fail("DENIED: urandom failed");
       }
       // Non-zero leading coefficient so degree is exact.
       while (coeffs[static_cast<size_t>(threshold - 1)] == 0) {
         if (!FillRandom(std::span<uint8_t>(
                 coeffs.data() + static_cast<size_t>(threshold - 1), 1))) {
-          out->clear();
+          explicit_bzero(coeffs.data(), coeffs.size());
+          scrub_out();
           return fail("DENIED: urandom failed");
         }
       }

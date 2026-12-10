@@ -385,7 +385,18 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   if (!ValidHubPassword(in.owner_pin, error)) return false;
 
   bool progressed = false;
+  std::vector<std::string> recovery_shares;
+  auto scrub_shares = [&]() {
+    for (auto& s : recovery_shares) {
+      if (!s.empty()) {
+        explicit_bzero(s.data(), s.size());
+        s.clear();
+      }
+    }
+    recovery_shares.clear();
+  };
   auto fail = [&](const std::string& msg) -> bool {
+    scrub_shares();
     if (error) *error = msg;
     if (progressed) RollbackHubClaimCell(root);
     return false;
@@ -398,7 +409,6 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   }
   progressed = true;
 
-  std::vector<std::string> recovery_shares;
   auto rec = plna::harden::MintRecoveryShares(root, &recovery_shares);
   if (!rec.ok) {
     return fail(rec.error.empty() ? "DENIED: recovery mint" : rec.error);
@@ -434,6 +444,7 @@ bool CompleteHubClaim(const std::string& root, const HubClaimInput& in,
   if (!WriteRaw0600(priv, kp.private_key, error)) {
     ScrubKeyBytes(&kp.private_key);
     ScrubKeyBytes(&kp.public_key);
+    scrub_shares();
     RollbackHubClaimCell(root);
     return false;
   }

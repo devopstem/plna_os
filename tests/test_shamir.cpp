@@ -75,6 +75,17 @@ int main() {
     assert(plna::harden::ParseRecoveryShare(disp, &idx, &body).ok);
     assert(idx == 1);
   }
+  // Full QR payload must keep index (not strip i/5 into bare body).
+  {
+    uint8_t idx = 0;
+    std::string body;
+    const std::string qr = std::string("PLNA-RSHARE:1:3/5:") + shares[2].substr(1);
+    assert(plna::harden::ParseRecoveryShare(qr, &idx, &body).ok);
+    assert(idx == 3);
+    assert(body == shares[2].substr(1));
+    // Extra symbol must fail closed (strict base32 length).
+    assert(!plna::harden::ParseRecoveryShare(qr + "A", &idx, &body).ok);
+  }
 
   // Strict 3-of-5 success + burn.
   assert(plna::harden::RecoverOwnerPinFromShares(

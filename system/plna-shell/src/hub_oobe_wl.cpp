@@ -1074,9 +1074,25 @@ bool HubOobeUiClick(HubOobeUi* ui, const std::string& root, double x, double y,
           ui->status =
               ru ? "Новые куски — сохраните снова" : "New shares — save again";
         } else {
+          // Fail closed: do not advance to Login without fresh custody.
           for (auto& s : fresh) Scrub(&s);
-          ui->status =
-              ru ? "Пароль сброшен — войдите" : "PIN reset — sign in";
+          auto retry = plna::harden::MintRecoveryShares(root, &fresh);
+          if (retry.ok &&
+              fresh.size() ==
+                  static_cast<size_t>(plna::harden::kRecoveryShareCount)) {
+            ui->recovery_shares = std::move(fresh);
+            ui->recovery_view_index = 0;
+            ui->recovery_seen_mask = 1u;
+            ui->step = HubOobeStep::Recovery;
+            ui->status =
+                ru ? "Новые куски — сохраните снова" : "New shares — save again";
+          } else {
+            for (auto& s : fresh) Scrub(&s);
+            ui->field_error =
+                ru ? "Пароль сброшен; куски не созданы — F2×5"
+                   : "PIN reset; remint failed — use F2×5";
+            ui->status = ui->field_error;
+          }
         }
         SyncStatus(ui);
         return true;
