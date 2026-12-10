@@ -357,13 +357,15 @@ void XdgSurfaceGetToplevel(wl_client* client, wl_resource* resource,
                            uint32_t id) {
   auto* xdg = static_cast<XdgSurface*>(wl_resource_get_user_data(resource));
   auto* cs = GetClient(client);
+  if (!xdg || !cs || !xdg->resource) return;
   auto top = std::make_unique<XdgToplevel>();
   top->xdg = xdg;
   top->resource =
       wl_resource_create(client, &xdg_toplevel_interface, 1, id);
+  if (!top->resource) return;
   wl_resource_set_implementation(top->resource, &kXdgToplevelImpl, top.get(),
                                  nullptr);
-  if (xdg && xdg->surface) xdg->surface->toplevel_res = top->resource;
+  if (xdg->surface) xdg->surface->toplevel_res = top->resource;
   // Send configure so client can attach first buffer.
   wl_array states;
   wl_array_init(&states);

@@ -895,9 +895,12 @@ void DrawHubHome(cairo_t* cr, State& st) {
             }
           }
         }
-        char label[32];
-        std::snprintf(label, sizeof(label), ru ? "Кусок %d / %d" : "Share %d / %d",
-                      vi + 1, n);
+        char label[48];
+        if (ru) {
+          std::snprintf(label, sizeof(label), "Кусок %d / %d", vi + 1, n);
+        } else {
+          std::snprintf(label, sizeof(label), "Share %d / %d", vi + 1, n);
+        }
         cairo_set_source_rgb(cr, 0.75, 0.88, 0.8);
         cairo_set_font_size(cr, 13);
         cairo_text_extents_t le{};
@@ -967,8 +970,11 @@ void DrawHubHome(cairo_t* cr, State& st) {
           raw = &share_placeholder;
         }
         static char ph_buf[48];
-        std::snprintf(ph_buf, sizeof(ph_buf),
-                      ru ? "кусок %d из 3…" : "share %d of 3…", slot + 1);
+        if (ru) {
+          std::snprintf(ph_buf, sizeof(ph_buf), "кусок %d из 3…", slot + 1);
+        } else {
+          std::snprintf(ph_buf, sizeof(ph_buf), "share %d of 3…", slot + 1);
+        }
         empty_ph = ph_buf;
       } else if (st.hub_home.recovery_phase == 1) {
         raw = &st.hub_home.recovery_new_pin;
@@ -1447,8 +1453,11 @@ void Paint(State& st) {
           cairo_show_text(cr, fail);
         }
         char label[40];
-        std::snprintf(label, sizeof(label),
-                      ru ? "Кусок %d / %d" : "Share %d / %d", vi + 1, n);
+        if (ru) {
+          std::snprintf(label, sizeof(label), "Кусок %d / %d", vi + 1, n);
+        } else {
+          std::snprintf(label, sizeof(label), "Share %d / %d", vi + 1, n);
+        }
         cairo_set_source_rgb(cr, 0.8, 0.9, 0.85);
         cairo_set_font_size(cr, 14);
         cairo_text_extents_t le{};
@@ -1595,8 +1604,11 @@ void Paint(State& st) {
             raw = &empty_share;
           }
           static char ph_buf[48];
-          std::snprintf(ph_buf, sizeof(ph_buf),
-                        ru ? "кусок %d из 3…" : "share %d of 3…", slot + 1);
+          if (ru) {
+            std::snprintf(ph_buf, sizeof(ph_buf), "кусок %d из 3…", slot + 1);
+          } else {
+            std::snprintf(ph_buf, sizeof(ph_buf), "share %d of 3…", slot + 1);
+          }
           empty_ph = ph_buf;
         } else if (st.hub_oobe.recovery_phase == 1) {
           raw = &st.hub_oobe.recovery_new_pin;

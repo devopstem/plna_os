@@ -532,12 +532,50 @@ PinResult RecoverOwnerPinFromShares(std::string_view root,
 
 PinResult ClearRecoverySecret(std::string_view root) {
   PinResult r;
-  const fs::path cell = fs::path(std::string(root)) / "data" / "system";
-  std::error_code ec1, ec2;
-  fs::remove(cell / "recovery_pin.json", ec1);
-  fs::remove(cell / "recovery_pin.salt", ec2);
-  if (fs::exists(cell / "recovery_pin.json") ||
-      fs::exists(cell / "recovery_pin.salt")) {
+  // Fail closed (S2083): fixed leaf names only; reject traversal; require
+  // resolved parent under weakly_canonical(root) before remove.
+  if (root.empty()) {
+    r.error = "DENIED: empty root";
+    return r;
+  }
+  const std::string root_s(root);
+  if (root_s.find("..") != std::string::npos) {
+    r.error = "DENIED: root path";
+    return r;
+  }
+  std::error_code ec;
+  const fs::path root_c = fs::weakly_canonical(fs::path(root_s), ec);
+  if (ec || root_c.empty()) {
+    r.error = "DENIED: root resolve";
+    return r;
+  }
+  const fs::path cell = fs::path(root_s) / "data" / "system";
+  if (cell.generic_string().find("..") != std::string::npos) {
+    r.error = "DENIED: cell path";
+    return r;
+  }
+  auto remove_leaf = [&](const char* leaf) -> bool {
+    if (!leaf || !*leaf || std::string_view(leaf).find('/') != std::string_view::npos ||
+        std::string_view(leaf).find("..") != std::string_view::npos) {
+      return false;
+    }
+    const fs::path cand = cell / leaf;
+    if (cand.generic_string().find("..") != std::string::npos) return false;
+    // If cell does not exist yet, nothing to clear.
+    if (!fs::exists(cell, ec)) return true;
+    const fs::path cell_c = fs::weakly_canonical(cell, ec);
+    if (ec || cell_c.empty()) return false;
+    auto rs = root_c.lexically_normal().string();
+    const auto cs = cell_c.lexically_normal().string();
+    if (!rs.empty() && rs.back() != '/') rs.push_back('/');
+    if (cs != root_c.lexically_normal().string() && cs.rfind(rs, 0) != 0) {
+      return false;
+    }
+    if (!fs::exists(cand, ec)) return true;
+    fs::remove(cand, ec);
+    return !fs::exists(cand, ec);
+  };
+  if (!remove_leaf("recovery_pin.json") || !remove_leaf("recovery_pin.salt")) {
     r.error = "DENIED: recovery secret still present";
     return r;
   }
