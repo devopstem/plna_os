@@ -969,6 +969,7 @@ bool ClickRecovery(HubOobeUi* ui, double x, double y, const HubOobeLayout& L, bo
   return false;
 }
 
+// Login + Shamir recovery entry: CheckOwnerPin / RecoverOwnerPinFromShares (fail closed).
 bool ClickLogin(
     HubOobeUi* ui, const std::string& root, double x, double y, const HubOobeLayout& L, bool ru) {
   if (ui->recovery_entry) {

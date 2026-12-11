@@ -1007,6 +1007,7 @@ void DrawLinkPill(cairo_t* cr, int* x_right, int y, const char* name, LinkState 
   *x_right -= 8;
 }
 
+// Cairo content for each DashNav page (Home/Catalog/…). IPC stays in BrokerCall helpers.
 void PaintNavPages(cairo_t* cr,
                    State& st,
                    double card_a,

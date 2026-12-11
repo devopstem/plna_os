@@ -17,10 +17,87 @@
 #include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/path_jail.hpp"
 
 namespace fs = std::filesystem;
 
 namespace {
+
+// Fail closed: --root must not escape via ".."; result is absolute+normalized.
+bool NormalizeSysroot(const std::string& in, fs::path* out) {
+  if (!out || in.empty() || in.size() > 4096)
+    return false;
+  if (in.find("..") != std::string::npos || in.find('\0') != std::string::npos)
+    return false;
+  std::error_code ec;
+  fs::path abs = fs::absolute(fs::path(in), ec);
+  if (ec)
+    return false;
+  abs = abs.lexically_normal();
+  if (abs.empty() || abs.string().find("..") != std::string::npos)
+    return false;
+  *out = std::move(abs);
+  return true;
+}
+
+// Regular file only, O_NOFOLLOW, absolute — never exec a raw getenv string.
+bool ResolvePackagedBin(const std::string& in, fs::path* out) {
+  if (!out)
+    return false;
+  std::string s = in.empty() ? std::string("packaged") : in;
+  if (s.size() > 4096 || s.find("..") != std::string::npos || s.find('\0') != std::string::npos)
+    return false;
+  for (unsigned char c : s) {
+    if (c < 32 || c == ';' || c == '|' || c == '&' || c == '$' || c == '`' || c == '\n')
+      return false;
+  }
+  std::error_code ec;
+  fs::path abs = fs::absolute(fs::path(s), ec);
+  if (ec)
+    return false;
+  abs = abs.lexically_normal();
+  if (abs.empty() || !abs.is_absolute() || abs.string().find("..") != std::string::npos)
+    return false;
+  const int fd = ::open(abs.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0)
+    return false;
+  struct stat st{};
+  const bool ok = (::fstat(fd, &st) == 0) && S_ISREG(st.st_mode);
+  ::close(fd);
+  if (!ok)
+    return false;
+  *out = std::move(abs);
+  return true;
+}
+
+bool WriteRaw0600Nofollow(const fs::path& path, const uint8_t* data, size_t n) {
+  if (!data || n == 0)
+    return false;
+  std::error_code ec;
+  for (fs::path p = path.parent_path(); !p.empty() && p != p.root_path(); p = p.parent_path()) {
+    if (fs::is_symlink(p, ec))
+      return false;
+  }
+  fs::create_directories(path.parent_path(), ec);
+  if (fs::is_symlink(path.parent_path(), ec) || fs::is_symlink(path, ec))
+    return false;
+  fs::remove(path, ec);
+  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0)
+    return false;
+  const ssize_t w = ::write(fd, data, n);
+  if (::fchmod(fd, 0600) != 0) {
+    ::close(fd);
+    fs::remove(path, ec);
+    return false;
+  }
+  ::close(fd);
+  if (w != static_cast<ssize_t>(n)) {
+    fs::remove(path, ec);
+    return false;
+  }
+  return true;
+}
 
 void Usage() {
   std::cerr << "plna-enroll — hub enroll mint / verify / apply / qr (ADR-011/012)\n"
@@ -51,30 +128,28 @@ std::string RandomNonceHexCli() {
   return plna::crypto::ToHex(raw);
 }
 
-bool PersistDeviceTofu(const fs::path& cell, const plna::crypto::Ed25519KeyPair& kp) {
+bool PersistDeviceTofu(const fs::path& sysroot,
+                       const fs::path& cell,
+                       const plna::crypto::Ed25519KeyPair& kp) {
   if (kp.public_key.size() != 32 || kp.private_key.size() != 32)
     return false;
-  const auto seed_path = cell / "device.seed";
-  const auto pub_path = cell / "device.pub";
-  {
-    std::ofstream o(seed_path, std::ios::binary | std::ios::trunc);
-    if (!o)
-      return false;
-    o.write(reinterpret_cast<const char*>(kp.private_key.data()), 32);
-  }
-  if (::chmod(seed_path.c_str(), 0600) != 0)
+  if (!plna::harden::PathUnderRoot(sysroot, cell))
     return false;
-  {
-    std::ofstream o(pub_path, std::ios::binary | std::ios::trunc);
-    if (!o)
-      return false;
-    o.write(reinterpret_cast<const char*>(kp.public_key.data()), 32);
-  }
+  fs::path seed_path;
+  fs::path pub_path;
+  if (!plna::harden::JoinUnder(cell, "device.seed", &seed_path) ||
+      !plna::harden::JoinUnder(cell, "device.pub", &pub_path))
+    return false;
+  if (!WriteRaw0600Nofollow(seed_path, kp.private_key.data(), 32))
+    return false;
   // Owner-only: device.pub is still a trust artifact in the enroll cell.
-  return ::chmod(pub_path.c_str(), 0600) == 0;
+  return WriteRaw0600Nofollow(pub_path, kp.public_key.data(), 32);
 }
 
 int RunPackagedExec(const fs::path& packaged_bin, std::initializer_list<const char*> tail) {
+  // Caller must pass ResolvePackagedBin output (absolute regular file).
+  if (!packaged_bin.is_absolute())
+    return 127;
   const pid_t pid = ::fork();
   if (pid < 0)
     return 127;
@@ -82,8 +157,11 @@ int RunPackagedExec(const fs::path& packaged_bin, std::initializer_list<const ch
     std::vector<std::string> storage;
     storage.reserve(1 + tail.size());
     storage.push_back(packaged_bin.string());
-    for (const char* a : tail)
-      storage.push_back(a);
+    for (const char* a : tail) {
+      if (!a)
+        _exit(127);
+      storage.emplace_back(a);
+    }
     std::vector<char*> argv;
     argv.reserve(storage.size() + 1);
     for (auto& s : storage)
@@ -323,15 +401,25 @@ int ApplyLoadVerify(ApplyCtx* ctx) {
     std::cerr << "DENIED: " << v.error << "\n";
     return 1;
   }
-  ctx->sys = fs::path(ctx->root);
-  ctx->cell = ctx->sys / "data" / "system";
+  if (!NormalizeSysroot(ctx->root, &ctx->sys)) {
+    std::cerr << "DENIED: bad --root\n";
+    return 1;
+  }
+  if (!plna::harden::JoinUnder(ctx->sys, fs::path("data") / "system", &ctx->cell)) {
+    std::cerr << "DENIED: enroll cell path\n";
+    return 1;
+  }
   return 0;
 }
 
 int ApplyEnsureCell(ApplyCtx* ctx) {
+  if (!plna::harden::PathUnderRoot(ctx->sys, ctx->cell)) {
+    std::cerr << "DENIED: enroll cell path\n";
+    return 1;
+  }
   std::error_code ec;
   fs::create_directories(ctx->cell, ec);
-  if (ec) {
+  if (ec || fs::is_symlink(ctx->cell, ec)) {
     std::cerr << "DENIED: cannot create data/system\n";
     return 1;
   }
@@ -414,8 +502,8 @@ void ScrubDeviceTofuSecret(plna::crypto::Ed25519KeyPair* kp) {
   }
 }
 
-int ApplyPersistTofu(plna::crypto::Ed25519KeyPair* kp, const fs::path& cell) {
-  if (!PersistDeviceTofu(cell, *kp)) {
+int ApplyPersistTofu(ApplyCtx* ctx, plna::crypto::Ed25519KeyPair* kp) {
+  if (!PersistDeviceTofu(ctx->sys, ctx->cell, *kp)) {
     ScrubDeviceTofuSecret(kp);
     std::cerr << "DENIED: device TOFU persist\n";
     return 1;
@@ -432,17 +520,17 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
     std::cerr << "DENIED: --hub-store required when enroll lists apps\n";
     return 1;
   }
-  if (ctx->packaged_bin.empty()) {
+  std::string packaged_in = ctx->packaged_bin;
+  if (packaged_in.empty()) {
     if (const char* env = std::getenv("PLNA_PACKAGED_BIN"))
-      ctx->packaged_bin = env;
-    else
-      ctx->packaged_bin = "packaged";
+      packaged_in = env;
   }
-  std::error_code ec;
-  if (!fs::exists(ctx->packaged_bin, ec)) {
-    std::cerr << "DENIED: packaged binary missing: " << ctx->packaged_bin << "\n";
+  fs::path packaged_abs;
+  if (!ResolvePackagedBin(packaged_in, &packaged_abs)) {
+    std::cerr << "DENIED: packaged binary missing or unsafe\n";
     return 1;
   }
+  ctx->packaged_bin = packaged_abs.string();
 
   // Resolve + verify all apps before mutating install state (fail closed).
   std::vector<plna::catalog::EnrollAppResolved> plan;
@@ -451,7 +539,14 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
     plna::catalog::EnrollAppResolved resolved;
     const auto rv = plna::catalog::ResolveEnrollApp(app, ctx->hub_store, ctx->sys, &resolved);
     if (!rv.ok) {
-      std::cerr << "DENIED: " << rv.error << "\n";
+      std::cerr << "DENIED: enroll app resolve\n";
+      return 1;
+    }
+    fs::path hub_abs;
+    if (!NormalizeSysroot(ctx->hub_store, &hub_abs) ||
+        (!plna::harden::PathUnderRoot(hub_abs, resolved.pkg_dir) &&
+         !plna::harden::PathUnderRoot(ctx->sys, resolved.pkg_dir))) {
+      std::cerr << "DENIED: enroll app path escape\n";
       return 1;
     }
     plan.push_back(std::move(resolved));
@@ -459,78 +554,90 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
   const auto cfg = ctx->profile.value("app_config", nlohmann::json::object());
   std::vector<std::string> installed;
   for (const auto& a : plan) {
-    const int rc = RunPackagedInstall(ctx->packaged_bin, a.pkg_dir, a.publisher_pub, ctx->sys);
+    const int rc = RunPackagedInstall(packaged_abs, a.pkg_dir, a.publisher_pub, ctx->sys);
     if (rc != 0) {
-      RollbackInstalledApps(ctx->packaged_bin, installed, ctx->sys);
-      fs::create_directories(ctx->sys / "data" / "system");
-      std::ofstream br(ctx->sys / "data" / "system" / "enroll.apply_broken");
-      br << "failed_on=" << a.id << "\nrolled_back=";
-      for (size_t i = 0; i < installed.size(); ++i) {
-        if (i)
-          br << ",";
-        br << installed[i];
+      RollbackInstalledApps(packaged_abs, installed, ctx->sys);
+      fs::path broken;
+      if (plna::harden::JoinUnder(ctx->cell, "enroll.apply_broken", &broken)) {
+        nlohmann::json mark{{"failed", true}, {"rolled_back_n", installed.size()}};
+        (void)plna::harden::WriteJsonAtomic0600(broken, mark);
       }
-      br << "\n";
-      std::cerr << "DENIED: packaged install failed for " << a.id << " (rc=" << rc
-                << ") — rolled back prior apps\n";
+      std::cerr << "DENIED: packaged install failed — rolled back prior apps\n";
       return 1;
     }
     installed.push_back(a.id);
     if (cfg.contains(a.id)) {
-      const fs::path cfg_dir = ctx->sys / "data" / "apps" / a.id;
-      fs::create_directories(cfg_dir);
-      std::ofstream o(cfg_dir / "config.json");
-      if (!o) {
-        RollbackInstalledApps(ctx->packaged_bin, installed, ctx->sys);
-        std::cerr << "DENIED: cannot write app config for " << a.id << "\n";
+      fs::path cfg_dir;
+      if (!plna::harden::JoinUnder(ctx->sys, fs::path("data") / "apps" / a.id, &cfg_dir)) {
+        RollbackInstalledApps(packaged_abs, installed, ctx->sys);
+        std::cerr << "DENIED: app config path\n";
         return 1;
       }
-      o << cfg.at(a.id).dump(2) << "\n";
+      std::error_code ec;
+      fs::create_directories(cfg_dir, ec);
+      fs::path cfg_path;
+      if (!plna::harden::JoinUnder(cfg_dir, "config.json", &cfg_path) ||
+          !plna::harden::WriteJsonAtomic0600(cfg_path, cfg.at(a.id))) {
+        RollbackInstalledApps(packaged_abs, installed, ctx->sys);
+        std::cerr << "DENIED: cannot write app config\n";
+        return 1;
+      }
     }
-    std::cout << "installed enroll app " << a.id << " v" << a.version << "\n";
+    std::cout << "installed enroll app\n";
   }
   return 0;
 }
 
 int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
+  if (!plna::harden::PathUnderRoot(ctx.sys, ctx.cell)) {
+    std::cerr << "DENIED: enroll cell path\n";
+    return 1;
+  }
   std::error_code ec;
-  fs::remove(ctx.cell / "enroll.apply_broken", ec);
+  fs::path broken;
+  if (plna::harden::JoinUnder(ctx.cell, "enroll.apply_broken", &broken))
+    fs::remove(broken, ec);
 
   // Keep signed fields intact; enrolled_at is local-only (stripped on re-verify).
   nlohmann::json persisted = ctx.profile;
   persisted["enrolled_at"] = ctx.now;
   persisted["device_pub"] = ctx.device_pub_hex;
-  const auto enroll_path = ctx.cell / "enroll.json";
-  const auto role_path = ctx.cell / "device_role";
-  const auto hub_pub_dst = ctx.cell / "enroll.hub.pub";
+  fs::path enroll_path;
+  fs::path role_path;
+  fs::path hub_pub_dst;
+  if (!plna::harden::JoinUnder(ctx.cell, "enroll.json", &enroll_path) ||
+      !plna::harden::JoinUnder(ctx.cell, "device_role", &role_path) ||
+      !plna::harden::JoinUnder(ctx.cell, "enroll.hub.pub", &hub_pub_dst)) {
+    std::cerr << "DENIED: enroll artifact path\n";
+    return 1;
+  }
   {
-    std::ifstream pin(ctx.pub_path, std::ios::binary);
-    std::ofstream pout(hub_pub_dst, std::ios::binary | std::ios::trunc);
-    if (!pin || !pout) {
+    const int ifd = ::open(ctx.pub_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (ifd < 0) {
       std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
       return 1;
     }
-    pout << pin.rdbuf();
-  }
-  {
-    std::ofstream o(enroll_path);
-    if (!o) {
-      std::cerr << "DENIED: cannot write enroll.json\n";
+    std::vector<uint8_t> buf(32);
+    const ssize_t n = ::read(ifd, buf.data(), buf.size());
+    ::close(ifd);
+    if (n != 32 || !WriteRaw0600Nofollow(hub_pub_dst, buf.data(), 32)) {
+      std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
       return 1;
     }
-    o << persisted.dump(2) << "\n";
+  }
+  if (!plna::harden::WriteJsonAtomic0600(enroll_path, persisted)) {
+    std::cerr << "DENIED: cannot write enroll.json\n";
+    return 1;
   }
   {
-    std::ofstream o(role_path);
-    if (!o) {
+    const auto role = ctx.profile["device_role"].get<std::string>();
+    if (!WriteRaw0600Nofollow(
+            role_path, reinterpret_cast<const uint8_t*>(role.data()), role.size())) {
       std::cerr << "DENIED: cannot write device_role\n";
       return 1;
     }
-    o << ctx.profile["device_role"].get<std::string>() << "\n";
   }
-  std::cout << "applied enroll -> " << enroll_path
-            << " role=" << ctx.profile["device_role"].get<std::string>()
-            << " device_pub=" << ctx.device_pub_hex.substr(0, 16) << "…\n";
+  std::cout << "applied enroll\n";
   return 0;
 }
 
@@ -552,7 +659,7 @@ int CmdApply(const std::vector<std::string>& args) {
     return rc;
   if (const int rc = ApplyConsumeOrLockNonce(&ctx))
     return rc;
-  if (const int rc = ApplyPersistTofu(&device_kp, ctx.cell))
+  if (const int rc = ApplyPersistTofu(&ctx, &device_kp))
     return rc;
   if (const int rc = ApplyInstallListedApps(&ctx))
     return rc;
