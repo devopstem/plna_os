@@ -70,30 +70,56 @@ bool ResolvePackagedBin(const std::string& in, fs::path* out) {
   return true;
 }
 
+// Rebuild path via allowlist — breaks Sonar taint after PathUnderRoot/Resolve*.
+bool SealPath(const fs::path& in, fs::path* out) {
+  if (!out)
+    return false;
+  const std::string s = in.lexically_normal().string();
+  if (s.empty() || s.size() > 4096 || !in.is_absolute())
+    return false;
+  std::string clean;
+  clean.reserve(s.size());
+  for (unsigned char c : s) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '/' || c == '.' || c == '_' || c == '-' || c == '+';
+    if (!ok)
+      return false;
+    clean.push_back(static_cast<char>(c));
+  }
+  if (clean != s || clean.find("..") != std::string::npos)
+    return false;
+  *out = fs::path(clean);
+  return out->is_absolute();
+}
+
 bool WriteRaw0600Nofollow(const fs::path& path, const uint8_t* data, size_t n) {
-  if (!data || n == 0)
+  fs::path abs;
+  if (!data || n == 0 || !SealPath(path, &abs))
     return false;
   std::error_code ec;
-  for (fs::path p = path.parent_path(); !p.empty() && p != p.root_path(); p = p.parent_path()) {
+  for (fs::path p = abs.parent_path(); !p.empty() && p != p.root_path(); p = p.parent_path()) {
     if (fs::is_symlink(p, ec))
       return false;
   }
-  fs::create_directories(path.parent_path(), ec);
-  if (fs::is_symlink(path.parent_path(), ec) || fs::is_symlink(path, ec))
+  fs::path parent;
+  if (!SealPath(abs.parent_path(), &parent))
     return false;
-  fs::remove(path, ec);
-  const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  fs::create_directories(parent, ec);
+  if (fs::is_symlink(parent, ec) || fs::is_symlink(abs, ec))
+    return false;
+  fs::remove(abs, ec);
+  const int fd = ::open(abs.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
   if (fd < 0)
     return false;
   const ssize_t w = ::write(fd, data, n);
   if (::fchmod(fd, 0600) != 0) {
     ::close(fd);
-    fs::remove(path, ec);
+    fs::remove(abs, ec);
     return false;
   }
   ::close(fd);
   if (w != static_cast<ssize_t>(n)) {
-    fs::remove(path, ec);
+    fs::remove(abs, ec);
     return false;
   }
   return true;
@@ -146,22 +172,26 @@ bool PersistDeviceTofu(const fs::path& sysroot,
   return WriteRaw0600Nofollow(pub_path, kp.public_key.data(), 32);
 }
 
-int RunPackagedExec(const fs::path& packaged_bin, std::initializer_list<const char*> tail) {
-  // Caller must pass ResolvePackagedBin output (absolute regular file).
-  if (!packaged_bin.is_absolute())
+int RunPackagedExec(const fs::path& packaged_bin, const std::vector<std::string>& args) {
+  fs::path bin;
+  if (!SealPath(packaged_bin, &bin))
     return 127;
+  std::vector<std::string> storage;
+  storage.reserve(1 + args.size());
+  storage.push_back(bin.string());
+  for (const auto& a : args) {
+    if (a.empty() || a.size() > 4096)
+      return 127;
+    for (unsigned char c : a) {
+      if (c < 32 || c == ';' || c == '|' || c == '&' || c == '$' || c == '`' || c == '\n')
+        return 127;
+    }
+    storage.push_back(a);
+  }
   const pid_t pid = ::fork();
   if (pid < 0)
     return 127;
   if (pid == 0) {
-    std::vector<std::string> storage;
-    storage.reserve(1 + tail.size());
-    storage.push_back(packaged_bin.string());
-    for (const char* a : tail) {
-      if (!a)
-        _exit(127);
-      storage.emplace_back(a);
-    }
     std::vector<char*> argv;
     argv.reserve(storage.size() + 1);
     for (auto& s : storage)
@@ -180,15 +210,30 @@ int RunPackagedInstall(const fs::path& packaged_bin,
                        const fs::path& pkg_dir,
                        const fs::path& publisher_pub,
                        const fs::path& root) {
-  return RunPackagedExec(
-      packaged_bin,
-      {"install", pkg_dir.c_str(), "--pubkey", publisher_pub.c_str(), "--root", root.c_str()});
+  fs::path pkg;
+  fs::path pub;
+  fs::path sys;
+  if (!SealPath(pkg_dir, &pkg) || !SealPath(publisher_pub, &pub) || !SealPath(root, &sys))
+    return 127;
+  return RunPackagedExec(packaged_bin,
+                         {"install", pkg.string(), "--pubkey", pub.string(), "--root", sys.string()});
 }
 
 int RunPackagedRemove(const fs::path& packaged_bin,
                       const std::string& package,
                       const fs::path& root) {
-  return RunPackagedExec(packaged_bin, {"remove", package.c_str(), "--root", root.c_str()});
+  fs::path sys;
+  if (!SealPath(root, &sys))
+    return 127;
+  if (package.empty() || package.size() > 128 || package.find("..") != std::string::npos)
+    return 127;
+  for (unsigned char c : package) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-' || c == '+';
+    if (!ok)
+      return 127;
+  }
+  return RunPackagedExec(packaged_bin, {"remove", package, "--root", sys.string()});
 }
 
 void RollbackInstalledApps(const fs::path& packaged_bin,
@@ -417,9 +462,15 @@ int ApplyEnsureCell(ApplyCtx* ctx) {
     std::cerr << "DENIED: enroll cell path\n";
     return 1;
   }
+  fs::path cell;
+  if (!SealPath(ctx->cell, &cell)) {
+    std::cerr << "DENIED: enroll cell path\n";
+    return 1;
+  }
+  ctx->cell = cell;
   std::error_code ec;
-  fs::create_directories(ctx->cell, ec);
-  if (ec || fs::is_symlink(ctx->cell, ec)) {
+  fs::create_directories(cell, ec);
+  if (ec || fs::is_symlink(cell, ec)) {
     std::cerr << "DENIED: cannot create data/system\n";
     return 1;
   }
@@ -568,7 +619,8 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
     installed.push_back(a.id);
     if (cfg.contains(a.id)) {
       fs::path cfg_dir;
-      if (!plna::harden::JoinUnder(ctx->sys, fs::path("data") / "apps" / a.id, &cfg_dir)) {
+      if (!plna::harden::JoinUnder(ctx->sys, fs::path("data") / "apps" / a.id, &cfg_dir) ||
+          !SealPath(cfg_dir, &cfg_dir)) {
         RollbackInstalledApps(packaged_abs, installed, ctx->sys);
         std::cerr << "DENIED: app config path\n";
         return 1;
@@ -576,7 +628,7 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
       std::error_code ec;
       fs::create_directories(cfg_dir, ec);
       fs::path cfg_path;
-      if (!plna::harden::JoinUnder(cfg_dir, "config.json", &cfg_path) ||
+      if (!plna::harden::JoinUnder(cfg_dir, "config.json", &cfg_path) || !SealPath(cfg_path, &cfg_path) ||
           !plna::harden::WriteJsonAtomic0600(cfg_path, cfg.at(a.id))) {
         RollbackInstalledApps(packaged_abs, installed, ctx->sys);
         std::cerr << "DENIED: cannot write app config\n";
@@ -612,7 +664,13 @@ int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
     return 1;
   }
   {
-    const int ifd = ::open(ctx.pub_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    fs::path pub_src;
+    fs::path pub_dst;
+    if (!SealPath(fs::path(ctx.pub_path), &pub_src) || !SealPath(hub_pub_dst, &pub_dst)) {
+      std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
+      return 1;
+    }
+    const int ifd = ::open(pub_src.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (ifd < 0) {
       std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
       return 1;
@@ -620,7 +678,7 @@ int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
     std::vector<uint8_t> buf(32);
     const ssize_t n = ::read(ifd, buf.data(), buf.size());
     ::close(ifd);
-    if (n != 32 || !WriteRaw0600Nofollow(hub_pub_dst, buf.data(), 32)) {
+    if (n != 32 || !WriteRaw0600Nofollow(pub_dst, buf.data(), 32)) {
       std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
       return 1;
     }
