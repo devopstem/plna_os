@@ -93,6 +93,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 
 - [x] Signed `.plna` only; publisher keys; catalog resign with hub seed ([ADR-013](ADR-013-plna-store.md))
 - [x] Multi-step Store gates (layout→manifest→permissions→abi→publisher→crypto→integrity); `verify_local` IPC
+- [x] One C++ install verify gate (`plna_manifest::VerifySignedPackageDir`) for `packaged` + OOBE — no parallel verifier story
 - [x] Headless Store errors: allowlisted literals only (no log injection / path echo)
 - [~] `updated` / OTA: scaffold until BSP ([ADR-003](ADR-003-verified-boot-ab-images.md))
 - [ ] Field OTA: signed payloads, A/B, automatic rollback on boot failure
@@ -156,6 +157,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 |---|-----------|--------|
 | 1 | Real `wifi_connect_trusted` via `netd`/`nmcli` | **Done** (stub-demo only with `PLNA_DEMO=1`) |
 | — | Store multi-step gates + `verify_local` | **Done** (layout→…→integrity) |
+| — | Shared C++ `.plna` verify (`VerifySignedPackageDir`) for packaged+OOBE | **Done** |
 | 2 | Landlock mandatory on field images (strip demo bypass) | **Done** (runtime field gate + all `--no-*` → DEMO; compile-out follow-up) |
 | 3 | Rust `plna-stored` in CI | **Done** (`ci_rust_store.sh` + toolchain pin) |
 | 4 | Factory-reset / unenroll data matrix | **Done** (WipeSiteCell + verify-gone; terminal+Hub) |
