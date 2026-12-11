@@ -215,8 +215,8 @@ int RunPackagedInstall(const fs::path& packaged_bin,
   fs::path sys;
   if (!SealPath(pkg_dir, &pkg) || !SealPath(publisher_pub, &pub) || !SealPath(root, &sys))
     return 127;
-  return RunPackagedExec(packaged_bin,
-                         {"install", pkg.string(), "--pubkey", pub.string(), "--root", sys.string()});
+  return RunPackagedExec(
+      packaged_bin, {"install", pkg.string(), "--pubkey", pub.string(), "--root", sys.string()});
 }
 
 int RunPackagedRemove(const fs::path& packaged_bin,
@@ -628,7 +628,8 @@ int ApplyInstallListedApps(ApplyCtx* ctx) {
       std::error_code ec;
       fs::create_directories(cfg_dir, ec);
       fs::path cfg_path;
-      if (!plna::harden::JoinUnder(cfg_dir, "config.json", &cfg_path) || !SealPath(cfg_path, &cfg_path) ||
+      if (!plna::harden::JoinUnder(cfg_dir, "config.json", &cfg_path) ||
+          !SealPath(cfg_path, &cfg_path) ||
           !plna::harden::WriteJsonAtomic0600(cfg_path, cfg.at(a.id))) {
         RollbackInstalledApps(packaged_abs, installed, ctx->sys);
         std::cerr << "DENIED: cannot write app config\n";
