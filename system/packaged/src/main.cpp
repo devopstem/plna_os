@@ -10,9 +10,9 @@
 #include <vector>
 
 #include "plna/crypto/ed25519.hpp"
-#include "plna/crypto/hash.hpp"
 #include "plna/harden/security_epoch.hpp"
 #include "plna/manifest/manifest.hpp"
+#include "plna/manifest/package_verify.hpp"
 
 namespace fs = std::filesystem;
 
@@ -40,54 +40,19 @@ bool VerifyPackageDir(const fs::path& dir,
                       const fs::path& pubkey_path,
                       plna::manifest::Manifest* out_m = nullptr) {
   std::vector<uint8_t> pubkey;
-  if (!plna::crypto::LoadPublicKeyRaw(pubkey_path.string(), pubkey)) {
+  if (!plna::crypto::LoadPublicKeyRaw(pubkey_path.string(), pubkey) || pubkey.size() != 32) {
     std::cerr << "error: invalid public key (need 32 raw bytes)\n";
     return false;
   }
-
-  const auto manifest_path = dir / "manifest.json";
-  const auto manifest_sig = dir / "manifest.json.sig";
-  const auto content_path = dir / "content.sqfs";
-  const auto content_sig = dir / "content.sqfs.sig";
-
-  for (const auto& p : {manifest_path, manifest_sig, content_path, content_sig}) {
-    if (!fs::exists(p)) {
-      std::cerr << "error: missing " << p << "\n";
-      return false;
-    }
-  }
-
-  if (!plna::crypto::VerifyFileDetached(manifest_path.string(), manifest_sig.string(), pubkey)) {
-    std::cerr << "error: manifest signature invalid\n";
+  plna::manifest::Manifest m;
+  std::string err;
+  if (!plna::manifest::VerifySignedPackageDir(dir, pubkey, &m, &err, true)) {
+    std::cerr << "error: " << (err.empty() ? "DENIED: package verify" : err) << "\n";
     return false;
   }
-  if (!plna::crypto::VerifyFileDetached(content_path.string(), content_sig.string(), pubkey)) {
-    std::cerr << "error: content signature invalid\n";
-    return false;
-  }
-
-  auto m = plna::manifest::Parse(ReadText(manifest_path));
-  auto errs = plna::manifest::Validate(m);
-  if (!errs.empty()) {
-    for (const auto& e : errs) {
-      std::cerr << "manifest: " << e.field << ": " << e.message << "\n";
-    }
-    return false;
-  }
-
-  const auto actual = plna::crypto::Sha512HexFile(content_path.string());
-  const auto expected = plna::manifest::ContentHashHex(m);
-  if (!plna::crypto::SecureEqual(actual, expected)) {
-    std::cerr << "error: content hash mismatch\n"
-              << "  expected: " << expected << "\n"
-              << "  actual:   " << actual << "\n";
-    return false;
-  }
-
   std::cout << "OK  " << m.package << "  v" << m.version << "  (" << m.runtime << ")\n";
-  if (out_m) {
+  if (out_m)
     *out_m = std::move(m);
-  }
   return true;
 }
 

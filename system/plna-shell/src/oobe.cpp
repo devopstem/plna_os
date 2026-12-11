@@ -25,6 +25,7 @@
 #include "plna/ipc/protocol.hpp"
 #include "plna/ipc/socket_util.hpp"
 #include "plna/manifest/manifest.hpp"
+#include "plna/manifest/package_verify.hpp"
 
 #include "path_guard.hpp"
 
@@ -1184,84 +1185,6 @@ bool PreparePkgDir(const fs::path& store, const fs::path& dest, std::string* err
   return true;
 }
 
-bool PackageLayoutOk(const fs::path& dir, std::string* error) {
-  std::error_code ec;
-  if (fs::is_symlink(dir, ec) || !fs::is_directory(dir)) {
-    if (error)
-      *error = "DENIED: .plna must be a directory";
-    return false;
-  }
-  static constexpr const char* kFiles[] = {
-      "manifest.json", "manifest.json.sig", "content.sqfs", "content.sqfs.sig"};
-  bool seen[4] = {};
-  int n = 0;
-  ec.clear();
-  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-    const fs::path p = it->path();
-    std::error_code sec;
-    if (fs::is_symlink(p, sec)) {
-      if (error)
-        *error = "DENIED: symlink inside .plna";
-      return false;
-    }
-    if (!fs::is_regular_file(p)) {
-      if (error)
-        *error = "DENIED: .plna layout";
-      return false;
-    }
-    const auto fname = p.filename().string();
-    bool known = false;
-    for (int i = 0; i < 4; ++i) {
-      if (fname == kFiles[i]) {
-        seen[i] = true;
-        known = true;
-        break;
-      }
-    }
-    if (!known) {
-      if (error)
-        *error = "DENIED: unexpected file in .plna";
-      return false;
-    }
-    ++n;
-  }
-  if (ec || n != 4) {
-    if (error)
-      *error = "DENIED: .plna layout";
-    return false;
-  }
-  for (bool s : seen) {
-    if (!s) {
-      if (error)
-        *error = "DENIED: .plna layout";
-      return false;
-    }
-  }
-  return true;
-}
-
-bool VerifyPlnaSigs(const fs::path& dir, const std::vector<uint8_t>& pub, std::string* error) {
-  try {
-    if (!plna::crypto::VerifyFileDetached(
-            (dir / "manifest.json").string(), (dir / "manifest.json.sig").string(), pub)) {
-      if (error)
-        *error = "DENIED: manifest signature";
-      return false;
-    }
-    if (!plna::crypto::VerifyFileDetached(
-            (dir / "content.sqfs").string(), (dir / "content.sqfs.sig").string(), pub)) {
-      if (error)
-        *error = "DENIED: content signature";
-      return false;
-    }
-  } catch (...) {
-    if (error)
-      *error = "DENIED: package signature";
-    return false;
-  }
-  return true;
-}
-
 bool LoadPublisherPub(const fs::path& pub_path, std::vector<uint8_t>* pub, std::string* error) {
   std::error_code ec;
   if (fs::is_symlink(pub_path, ec) || !fs::is_regular_file(pub_path)) {
@@ -1306,22 +1229,6 @@ bool ReadManifest(const fs::path& dir, plna::manifest::Manifest* m, std::string*
   if (!SafeToken(m->package) || !SafeToken(m->version) || !SafeToken(m->publisher)) {
     if (error)
       *error = "DENIED: manifest identity";
-    return false;
-  }
-  return true;
-}
-
-bool ContentHashOk(const fs::path& dir, const plna::manifest::Manifest& m, std::string* error) {
-  try {
-    const auto actual = plna::crypto::Sha512HexFile((dir / "content.sqfs").string());
-    if (!plna::crypto::SecureEqual(actual, plna::manifest::ContentHashHex(m))) {
-      if (error)
-        *error = "DENIED: content hash";
-      return false;
-    }
-  } catch (...) {
-    if (error)
-      *error = "DENIED: content hash";
     return false;
   }
   return true;
@@ -1489,7 +1396,7 @@ bool StageOnePlna(const std::string& root,
                   json* entry,
                   std::string* error) {
   const std::string dirname = src.filename().string();
-  if (!PackageLayoutOk(src, error))
+  if (!plna::manifest::PackageLayoutOk(src, error))
     return false;
   plna::manifest::Manifest m;
   if (!ReadManifest(src, &m, error))
@@ -1504,9 +1411,9 @@ bool StageOnePlna(const std::string& root,
   std::vector<uint8_t> pub;
   if (!LoadPublisherPub(pub_path, &pub, error))
     return false;
-  if (!VerifyPlnaSigs(src, pub, error))
+  if (!plna::manifest::VerifyPackageSignatures(src, pub, error))
     return false;
-  if (!ContentHashOk(src, m, error))
+  if (!plna::manifest::ContentHashMatches(src, m, error))
     return false;
 
   static constexpr const char* kFiles[] = {
@@ -1523,13 +1430,13 @@ bool StageOnePlna(const std::string& root,
     if (!CopyPackageFile(src / f, dest_top / f, src.string(), store.string(), error))
       return false;
   }
-  if (!VerifyPlnaSigs(dest_pkgs, pub, error))
+  if (!plna::manifest::VerifyPackageSignatures(dest_pkgs, pub, error))
     return false;
-  if (!ContentHashOk(dest_pkgs, m, error))
+  if (!plna::manifest::ContentHashMatches(dest_pkgs, m, error))
     return false;
-  if (!VerifyPlnaSigs(dest_top, pub, error))
+  if (!plna::manifest::VerifyPackageSignatures(dest_top, pub, error))
     return false;
-  if (!ContentHashOk(dest_top, m, error))
+  if (!plna::manifest::ContentHashMatches(dest_top, m, error))
     return false;
 
   std::string sha256;

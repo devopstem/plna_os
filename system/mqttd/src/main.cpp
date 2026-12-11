@@ -85,105 +85,144 @@ bool TopicAllowed(const std::string& topic) {
   return false;
 }
 
+plna::ipc::Response HandleStatus(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  std::lock_guard lock(g_mqtt.mu);
+  resp.ok = true;
+  resp.body = {
+      {"service", "mqttd"},
+      {"version", 2},
+      {"mode", "broker-stub+probe"},
+      {"allow_topics", g_mqtt.allow_topics.size()},
+      {"outbox", g_mqtt.outbox.size()},
+      {"local_broker", ProbeLocalBroker("127.0.0.1", 1883)},
+      {"methods",
+       {"status", "list_allow", "publish", "simulate_telemetry", "poll", "probe_broker"}},
+  };
+  return resp;
+}
+
+plna::ipc::Response HandleProbeBroker(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  // Localhost-only: no arbitrary TCP probe (SSRF sibling).
+  const auto host = req.body.value("host", "127.0.0.1");
+  const int port = req.body.value("port", 1883);
+  if (host != "127.0.0.1" && host != "::1" && host != "localhost") {
+    resp.ok = false;
+    resp.error = "probe_broker host must be localhost";
+  } else if (port < 1 || port > 65535) {
+    resp.ok = false;
+    resp.error = "invalid port";
+  } else {
+    resp.ok = true;
+    resp.body = ProbeLocalBroker(host, port);
+  }
+  return resp;
+}
+
+plna::ipc::Response HandleListAllow(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  std::lock_guard lock(g_mqtt.mu);
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto& t : g_mqtt.allow_topics)
+    arr.push_back(t);
+  resp.ok = true;
+  resp.body = {{"topics", arr}};
+  return resp;
+}
+
+plna::ipc::Response HandlePublish(const plna::ipc::BackendRequest& req, const fs::path& log_path) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  const std::string topic = req.body.at("topic").get<std::string>();
+  nlohmann::json msg = {
+      {"topic", topic},
+      {"payload", req.body.value("payload", nlohmann::json::object())},
+      {"package", req.package},
+      {"qos", req.body.value("qos", 0)},
+  };
+  {
+    std::lock_guard lock(g_mqtt.mu);
+    if (!TopicAllowed(topic)) {
+      resp.ok = false;
+      resp.error = "topic not on allow-list";
+      return resp;
+    }
+    g_mqtt.outbox.push_front(msg);
+    while (g_mqtt.outbox.size() > 64)
+      g_mqtt.outbox.pop_back();
+  }
+  {
+    std::ofstream out(log_path, std::ios::app);
+    out << req.package << " PUB " << topic << "\n";
+  }
+  std::cout << "mqttd: PUB [" << req.package << "] " << topic << std::endl;
+  resp.ok = true;
+  resp.body = {{"published", true}, {"topic", topic}, {"mode", "stub"}};
+  return resp;
+}
+
+plna::ipc::Response HandleSimulateTelemetry(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  const std::string topic = req.body.value("topic", "plna/club/lights/room1/state");
+  if (!TopicAllowed(topic)) {
+    resp.ok = false;
+    resp.error = "topic not on allow-list";
+    return resp;
+  }
+  nlohmann::json msg = {
+      {"topic", topic},
+      {"payload", req.body.value("payload", nlohmann::json{{"on", true}, {"bri", 80}})},
+      {"source", "esp32-sim"},
+      {"package", req.package},
+  };
+  std::lock_guard lock(g_mqtt.mu);
+  g_mqtt.inbox.push_front(msg);
+  while (g_mqtt.inbox.size() > 64)
+    g_mqtt.inbox.pop_back();
+  resp.ok = true;
+  resp.body = {{"queued", true}, {"topic", topic}};
+  return resp;
+}
+
+plna::ipc::Response HandlePoll(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  std::lock_guard lock(g_mqtt.mu);
+  nlohmann::json msgs = nlohmann::json::array();
+  for (const auto& m : g_mqtt.inbox) {
+    const auto pkg = m.value("package", "");
+    // Package-scoped inbox: only own messages (sims must set package).
+    if (pkg == req.package)
+      msgs.push_back(m);
+  }
+  resp.ok = true;
+  resp.body = {{"messages", msgs}};
+  return resp;
+}
+
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& log_path) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
-    if (req.method == "status") {
-      std::lock_guard lock(g_mqtt.mu);
-      resp.ok = true;
-      resp.body = {
-          {"service", "mqttd"},
-          {"version", 2},
-          {"mode", "broker-stub+probe"},
-          {"allow_topics", g_mqtt.allow_topics.size()},
-          {"outbox", g_mqtt.outbox.size()},
-          {"local_broker", ProbeLocalBroker("127.0.0.1", 1883)},
-          {"methods",
-           {"status", "list_allow", "publish", "simulate_telemetry", "poll", "probe_broker"}},
-      };
-    } else if (req.method == "probe_broker") {
-      // Localhost-only: no arbitrary TCP probe (SSRF sibling).
-      const auto host = req.body.value("host", "127.0.0.1");
-      const int port = req.body.value("port", 1883);
-      if (host != "127.0.0.1" && host != "::1" && host != "localhost") {
-        resp.ok = false;
-        resp.error = "probe_broker host must be localhost";
-      } else if (port < 1 || port > 65535) {
-        resp.ok = false;
-        resp.error = "invalid port";
-      } else {
-        resp.ok = true;
-        resp.body = ProbeLocalBroker(host, port);
-      }
-    } else if (req.method == "list_allow") {
-      std::lock_guard lock(g_mqtt.mu);
-      nlohmann::json arr = nlohmann::json::array();
-      for (const auto& t : g_mqtt.allow_topics)
-        arr.push_back(t);
-      resp.ok = true;
-      resp.body = {{"topics", arr}};
-    } else if (req.method == "publish") {
-      const std::string topic = req.body.at("topic").get<std::string>();
-      nlohmann::json msg = {
-          {"topic", topic},
-          {"payload", req.body.value("payload", nlohmann::json::object())},
-          {"package", req.package},
-          {"qos", req.body.value("qos", 0)},
-      };
-      {
-        std::lock_guard lock(g_mqtt.mu);
-        if (!TopicAllowed(topic)) {
-          resp.ok = false;
-          resp.error = "topic not on allow-list";
-          return resp;
-        }
-        g_mqtt.outbox.push_front(msg);
-        while (g_mqtt.outbox.size() > 64)
-          g_mqtt.outbox.pop_back();
-      }
-      {
-        std::ofstream out(log_path, std::ios::app);
-        out << req.package << " PUB " << topic << "\n";
-      }
-      std::cout << "mqttd: PUB [" << req.package << "] " << topic << std::endl;
-      resp.ok = true;
-      resp.body = {{"published", true}, {"topic", topic}, {"mode", "stub"}};
-    } else if (req.method == "simulate_telemetry") {
-      // Pretend an ESP32 reported state (tests / demo).
-      const std::string topic = req.body.value("topic", "plna/club/lights/room1/state");
-      if (!TopicAllowed(topic)) {
-        resp.ok = false;
-        resp.error = "topic not on allow-list";
-        return resp;
-      }
-      nlohmann::json msg = {
-          {"topic", topic},
-          {"payload", req.body.value("payload", nlohmann::json{{"on", true}, {"bri", 80}})},
-          {"source", "esp32-sim"},
-          {"package", req.package},
-      };
-      std::lock_guard lock(g_mqtt.mu);
-      g_mqtt.inbox.push_front(msg);
-      while (g_mqtt.inbox.size() > 64)
-        g_mqtt.inbox.pop_back();
-      resp.ok = true;
-      resp.body = {{"queued", true}, {"topic", topic}};
-    } else if (req.method == "poll") {
-      std::lock_guard lock(g_mqtt.mu);
-      nlohmann::json msgs = nlohmann::json::array();
-      for (const auto& m : g_mqtt.inbox) {
-        const auto pkg = m.value("package", "");
-        // Package-scoped inbox: only own messages (sims must set package).
-        if (pkg == req.package)
-          msgs.push_back(m);
-      }
-      resp.ok = true;
-      resp.body = {{"messages", msgs}};
-    } else {
-      resp.ok = false;
-      resp.error = "unknown method";
-    }
+    if (req.method == "status")
+      return HandleStatus(req);
+    if (req.method == "probe_broker")
+      return HandleProbeBroker(req);
+    if (req.method == "list_allow")
+      return HandleListAllow(req);
+    if (req.method == "publish")
+      return HandlePublish(req, log_path);
+    if (req.method == "simulate_telemetry")
+      return HandleSimulateTelemetry(req);
+    if (req.method == "poll")
+      return HandlePoll(req);
+    resp.ok = false;
+    resp.error = "unknown method";
   } catch (const std::exception& ex) {
     resp.ok = false;
     resp.error = ex.what();

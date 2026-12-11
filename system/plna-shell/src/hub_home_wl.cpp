@@ -15,23 +15,13 @@
 #include "hub_claim.hpp"
 #include "hub_oobe_wl.hpp"
 #include "scancode_text.hpp"
+#include "wl_util.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
 
 namespace plna::shell {
 namespace {
-
-void Scrub(std::string* s) {
-  if (!s || s->empty())
-    return;
-  explicit_bzero(s->data(), s->size());
-  s->clear();
-}
-
-bool Hit(double x, double y, double bx, double by, double w, double h) {
-  return x >= bx && x <= bx + w && y >= by && y <= by + h;
-}
 
 bool AppendLockKey(std::string* field, uint32_t linux_code, bool shift, size_t max_len, bool caps) {
   return AppendUsQwerty(field, linux_code, shift, max_len, caps);

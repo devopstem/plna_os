@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use plna_crypto::{
-    load_private_key_raw, load_public_key_raw, public_key_from_seed, sign_detached_file,
+    ct_eq, load_private_key_raw, load_public_key_raw, public_key_from_seed, sign_detached_file,
     verify_content_sha512, verify_detached_file, verify_ed25519, CryptoError,
 };
 use plna_net::{HubEndpoint, HubOnlyTransport, NetError, NetdHttpGetHub, Transport};
@@ -626,6 +626,15 @@ pub fn write_and_sign_hub_catalog(
     Ok(())
 }
 
+fn remove_scratch(scratch: &Path) {
+    let _ = fs::remove_file(scratch);
+}
+
+fn abort_ingest_stage(tmp: &Path, scratch: &Path) {
+    remove_tree(tmp);
+    remove_scratch(scratch);
+}
+
 /// Hub-only ingest of a `.plna` directory into `pkgs/<id>-<ver>.plna`.
 ///
 /// Runs Store gates (layout → manifest → permissions → abi → publisher →
@@ -671,68 +680,64 @@ pub fn ingest_local(
     let pass = match verify_store_package_gates(&src, &scratch) {
         Ok(p) => p,
         Err(e) => {
-            let _ = fs::remove_file(&scratch);
+            remove_scratch(&scratch);
             return Err(e);
         }
     };
 
     let pkg_name = package_dir_name(&pass.manifest.package, &pass.manifest.version);
     if !basename_ok(&pkg_name) {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(StoreError::Denied("package name denied".into()));
     }
     let dest = pkgs.join(&pkg_name);
     if dest.parent() != Some(pkgs.as_path()) {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(StoreError::Denied("hub package path denied".into()));
     }
     if src == dest || dest.starts_with(&src) || src.starts_with(&dest) {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(StoreError::Denied("ingest source denied".into()));
     }
 
     let tmp_name = format!(".ingest-{}", urandom_hex(8)?);
     if !basename_ok(&tmp_name) || tmp_name.ends_with(".plna") {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(StoreError::Denied("ingest temp name denied".into()));
     }
     let tmp = pkgs.join(&tmp_name);
     if tmp.parent() != Some(pkgs.as_path()) {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(StoreError::Denied("ingest temp path denied".into()));
     }
     if let Err(e) = fs::create_dir(&tmp) {
-        let _ = fs::remove_file(&scratch);
+        remove_scratch(&scratch);
         return Err(e.into());
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if let Err(e) = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)) {
-            remove_tree(&tmp);
-            let _ = fs::remove_file(&scratch);
+            abort_ingest_stage(&tmp, &scratch);
             return Err(e.into());
         }
     }
     let tmp = match fs::canonicalize(&tmp) {
         Ok(p) if p.starts_with(&pkgs) => p,
         _ => {
-            remove_tree(&tmp);
-            let _ = fs::remove_file(&scratch);
+            abort_ingest_stage(&tmp, &scratch);
             return Err(StoreError::Denied("ingest temp path denied".into()));
         }
     };
     if let Err(e) = copy_allowed_package(&src, &tmp) {
-        remove_tree(&tmp);
-        let _ = fs::remove_file(&scratch);
+        abort_ingest_stage(&tmp, &scratch);
         return Err(e);
     }
     // Re-run all Store gates on the staged copy; catalog uses *this* manifest.
     let staged = match verify_store_package_gates(&tmp, &scratch) {
         Ok(p) => p,
         Err(e) => {
-            remove_tree(&tmp);
-            let _ = fs::remove_file(&scratch);
+            abort_ingest_stage(&tmp, &scratch);
             return Err(e);
         }
     };
@@ -741,8 +746,7 @@ pub fn ingest_local(
         || staged.manifest.publisher != pass.manifest.publisher
         || staged.manifest.content_hash != pass.manifest.content_hash
     {
-        remove_tree(&tmp);
-        let _ = fs::remove_file(&scratch);
+        abort_ingest_stage(&tmp, &scratch);
         return Err(StoreError::Denied(
             "store gate: staged package does not match source".into(),
         ));
@@ -751,17 +755,15 @@ pub fn ingest_local(
     let sqfs_hash = match sha256_file_hex(&tmp.join("content.sqfs")) {
         Ok(h) => h,
         Err(e) => {
-            remove_tree(&tmp);
-            let _ = fs::remove_file(&scratch);
+            abort_ingest_stage(&tmp, &scratch);
             return Err(e);
         }
     };
     if let Err(e) = mirror_publisher(&publishers, &manifest.publisher, &key) {
-        remove_tree(&tmp);
-        let _ = fs::remove_file(&scratch);
+        abort_ingest_stage(&tmp, &scratch);
         return Err(e);
     }
-    let _ = fs::remove_file(&scratch);
+    remove_scratch(&scratch);
 
     let entry = CatalogEntry {
         id: manifest.package.clone(),
@@ -1012,17 +1014,6 @@ fn catalog_entry_ok(entry: &CatalogEntry) -> Result<(), StoreError> {
     Ok(())
 }
 
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
-}
-
 fn real_dir(path: &Path) -> Result<PathBuf, StoreError> {
     let meta = fs::symlink_metadata(path)
         .map_err(|_| StoreError::Denied(format!("directory missing: {}", path.display())))?;
@@ -1043,7 +1034,7 @@ fn deny_if_symlink(path: &Path) -> Result<(), StoreError> {
     }
 }
 
-fn open_nofollow(path: &Path) -> Result<fs::File, StoreError> {
+fn open_nofollow_raw(path: &Path) -> std::io::Result<fs::File> {
     let mut opts = fs::OpenOptions::new();
     opts.read(true);
     #[cfg(target_os = "linux")]
@@ -1051,7 +1042,26 @@ fn open_nofollow(path: &Path) -> Result<fs::File, StoreError> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(0x20000);
     }
-    Ok(opts.open(path)?)
+    opts.open(path)
+}
+
+fn open_nofollow(path: &Path) -> Result<fs::File, StoreError> {
+    Ok(open_nofollow_raw(path)?)
+}
+
+/// Bounded read without following symlinks (Linux `O_NOFOLLOW`). Callers enforce
+/// symlink / type policy when needed.
+pub fn read_file_nofollow(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
+    let mut f = open_nofollow_raw(path)?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf)?;
+    if buf.len() > max {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "too large",
+        ));
+    }
+    Ok(buf)
 }
 
 fn read_key32_nofollow(path: &Path, what: &str) -> Result<[u8; 32], StoreError> {
@@ -1438,7 +1448,8 @@ fn preflight_seed_pkg(
     Ok(())
 }
 
-fn component_ok(s: &str) -> bool {
+/// Package id, version, publisher segment (no path separators).
+pub fn component_ok(s: &str) -> bool {
     if s.is_empty() || s.len() > 128 || s.starts_with('.') || s.contains("..") {
         return false;
     }
@@ -1446,7 +1457,8 @@ fn component_ok(s: &str) -> bool {
         .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
 }
 
-fn basename_ok(name: &str) -> bool {
+/// Single path component basename (hub files, bundle names).
+pub fn basename_ok(name: &str) -> bool {
     if name.is_empty() || name.len() > 300 || name == "." || name == ".." || name.contains("..") {
         return false;
     }
@@ -1603,21 +1615,7 @@ fn read_regular_nofollow(path: &Path, max: usize) -> Result<Vec<u8>, StoreError>
     if meta.len() as usize > max {
         return Err(StoreError::Denied("package file too large".into()));
     }
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Linux O_NOFOLLOW — do not follow a swapped-in symlink.
-        opts.custom_flags(0x20000);
-    }
-    let mut f = opts.open(path)?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
-    if buf.len() > max {
-        return Err(StoreError::Denied("package file too large".into()));
-    }
-    Ok(buf)
+    read_file_nofollow(path, max).map_err(StoreError::Io)
 }
 
 fn make_staging_mutable(dir: &Path) -> Result<(), StoreError> {

@@ -74,27 +74,22 @@ bool PersistDeviceTofu(const fs::path& cell, const plna::crypto::Ed25519KeyPair&
   return ::chmod(pub_path.c_str(), 0600) == 0;
 }
 
-int RunPackagedInstall(const fs::path& packaged_bin,
-                       const fs::path& pkg_dir,
-                       const fs::path& publisher_pub,
-                       const fs::path& root) {
+int RunPackagedExec(const fs::path& packaged_bin, std::initializer_list<const char*> tail) {
   const pid_t pid = ::fork();
   if (pid < 0)
     return 127;
   if (pid == 0) {
-    std::string bin = packaged_bin.string();
-    std::string dir = pkg_dir.string();
-    std::string pub = publisher_pub.string();
-    std::string rt = root.string();
-    char* argv[] = {bin.data(),
-                    const_cast<char*>("install"),
-                    dir.data(),
-                    const_cast<char*>("--pubkey"),
-                    pub.data(),
-                    const_cast<char*>("--root"),
-                    rt.data(),
-                    nullptr};
-    ::execv(argv[0], argv);
+    std::vector<std::string> storage;
+    storage.reserve(1 + tail.size());
+    storage.push_back(packaged_bin.string());
+    for (const char* a : tail)
+      storage.push_back(a);
+    std::vector<char*> argv;
+    argv.reserve(storage.size() + 1);
+    for (auto& s : storage)
+      argv.push_back(s.data());
+    argv.push_back(nullptr);
+    ::execv(argv[0], argv.data());
     _exit(127);
   }
   int st = 0;
@@ -103,29 +98,49 @@ int RunPackagedInstall(const fs::path& packaged_bin,
   return WEXITSTATUS(st);
 }
 
+int RunPackagedInstall(const fs::path& packaged_bin,
+                       const fs::path& pkg_dir,
+                       const fs::path& publisher_pub,
+                       const fs::path& root) {
+  return RunPackagedExec(
+      packaged_bin,
+      {"install", pkg_dir.c_str(), "--pubkey", publisher_pub.c_str(), "--root", root.c_str()});
+}
+
 int RunPackagedRemove(const fs::path& packaged_bin,
                       const std::string& package,
                       const fs::path& root) {
-  const pid_t pid = ::fork();
-  if (pid < 0)
-    return 127;
-  if (pid == 0) {
-    std::string bin = packaged_bin.string();
-    std::string pkg = package;
-    std::string rt = root.string();
-    char* argv[] = {bin.data(),
-                    const_cast<char*>("remove"),
-                    pkg.data(),
-                    const_cast<char*>("--root"),
-                    rt.data(),
-                    nullptr};
-    ::execv(argv[0], argv);
-    _exit(127);
+  return RunPackagedExec(packaged_bin, {"remove", package.c_str(), "--root", root.c_str()});
+}
+
+void RollbackInstalledApps(const fs::path& packaged_bin,
+                           const std::vector<std::string>& installed,
+                           const fs::path& sys) {
+  for (const auto& id : installed)
+    (void)RunPackagedRemove(packaged_bin, id, sys);
+}
+
+int LoadProfileJson(const std::string& profile_path, nlohmann::json* profile) {
+  std::ifstream in(profile_path);
+  if (!in) {
+    std::cerr << "DENIED: cannot read profile\n";
+    return 1;
   }
-  int st = 0;
-  if (::waitpid(pid, &st, 0) < 0 || !WIFEXITED(st))
-    return 127;
-  return WEXITSTATUS(st);
+  try {
+    *profile = nlohmann::json::parse(in);
+  } catch (const std::exception& ex) {
+    std::cerr << "DENIED: bad JSON: " << ex.what() << "\n";
+    return 1;
+  }
+  return 0;
+}
+
+int LoadHubPub32(const std::string& pub_path, std::vector<uint8_t>* pub) {
+  if (!plna::crypto::LoadPublicKeyRaw(pub_path, *pub) || pub->size() != 32) {
+    std::cerr << "DENIED: cannot load hub public key\n";
+    return 1;
+  }
+  return 0;
 }
 
 std::int64_t NowUnix() {
@@ -239,23 +254,12 @@ int CmdVerify(const std::vector<std::string>& args) {
     Usage();
     return 2;
   }
-  std::ifstream in(profile_path);
-  if (!in) {
-    std::cerr << "DENIED: cannot read profile\n";
-    return 1;
-  }
   nlohmann::json profile;
-  try {
-    profile = nlohmann::json::parse(in);
-  } catch (const std::exception& ex) {
-    std::cerr << "DENIED: bad JSON: " << ex.what() << "\n";
-    return 1;
-  }
+  if (const int rc = LoadProfileJson(profile_path, &profile))
+    return rc;
   std::vector<uint8_t> pub;
-  if (!plna::crypto::LoadPublicKeyRaw(pub_path, pub) || pub.size() != 32) {
-    std::cerr << "DENIED: cannot load hub public key\n";
-    return 1;
-  }
+  if (const int rc = LoadHubPub32(pub_path, &pub))
+    return rc;
   const auto v = plna::catalog::VerifyEnrollSigned(profile, pub, now);
   if (!v.ok) {
     std::cerr << "DENIED: " << v.error << "\n";
@@ -267,229 +271,240 @@ int CmdVerify(const std::vector<std::string>& args) {
   return 0;
 }
 
-int CmdApply(const std::vector<std::string>& args) {
+struct ApplyCtx {
   std::string root = "sysroot";
-  std::string profile_path, pub_path, hub_store, packaged_bin, consume_root;
-  std::int64_t now = NowUnix();
+  std::string profile_path;
+  std::string pub_path;
+  std::string hub_store;
+  std::string packaged_bin;
+  std::string consume_root;
+  std::int64_t now = 0;
+  nlohmann::json profile;
+  std::vector<uint8_t> hub_pub;
+  fs::path sys;
+  fs::path cell;
+  std::string device_pub_hex;
+};
+
+bool ParseApplyArgs(const std::vector<std::string>& args, ApplyCtx* ctx) {
   for (size_t i = 0; i < args.size(); ++i) {
     const auto& a = args[i];
     if (a == "--root" && i + 1 < args.size())
-      root = args[++i];
+      ctx->root = args[++i];
     else if (a == "--profile" && i + 1 < args.size())
-      profile_path = args[++i];
+      ctx->profile_path = args[++i];
     else if (a == "--pub" && i + 1 < args.size())
-      pub_path = args[++i];
+      ctx->pub_path = args[++i];
     else if (a == "--hub-store" && i + 1 < args.size())
-      hub_store = args[++i];
+      ctx->hub_store = args[++i];
     else if (a == "--packaged" && i + 1 < args.size())
-      packaged_bin = args[++i];
+      ctx->packaged_bin = args[++i];
     else if (a == "--consume-root" && i + 1 < args.size())
-      consume_root = args[++i];
+      ctx->consume_root = args[++i];
     else if (a == "--now" && i + 1 < args.size())
-      now = std::stoll(args[++i]);
+      ctx->now = std::stoll(args[++i]);
   }
-  if (consume_root.empty()) {
+  if (ctx->consume_root.empty()) {
     if (const char* e = std::getenv("PLNA_HUB_ROOT")) {
       if (*e)
-        consume_root = e;
+        ctx->consume_root = e;
     }
   }
-  if (profile_path.empty() || pub_path.empty()) {
-    Usage();
-    return 2;
-  }
-  std::ifstream in(profile_path);
-  if (!in) {
-    std::cerr << "DENIED: cannot read profile\n";
-    return 1;
-  }
-  nlohmann::json profile;
-  try {
-    profile = nlohmann::json::parse(in);
-  } catch (const std::exception& ex) {
-    std::cerr << "DENIED: bad JSON: " << ex.what() << "\n";
-    return 1;
-  }
-  std::vector<uint8_t> pub;
-  if (!plna::crypto::LoadPublicKeyRaw(pub_path, pub) || pub.size() != 32) {
-    std::cerr << "DENIED: cannot load hub public key\n";
-    return 1;
-  }
-  const auto v = plna::catalog::VerifyEnrollSigned(profile, pub, now);
+  return !ctx->profile_path.empty() && !ctx->pub_path.empty();
+}
+
+int ApplyLoadVerify(ApplyCtx* ctx) {
+  if (const int rc = LoadProfileJson(ctx->profile_path, &ctx->profile))
+    return rc;
+  if (const int rc = LoadHubPub32(ctx->pub_path, &ctx->hub_pub))
+    return rc;
+  const auto v = plna::catalog::VerifyEnrollSigned(ctx->profile, ctx->hub_pub, ctx->now);
   if (!v.ok) {
     std::cerr << "DENIED: " << v.error << "\n";
     return 1;
   }
+  ctx->sys = fs::path(ctx->root);
+  ctx->cell = ctx->sys / "data" / "system";
+  return 0;
+}
 
-  const fs::path sys(root);
-  const fs::path cell = sys / "data" / "system";
-  {
-    std::error_code ec;
-    fs::create_directories(cell, ec);
-    if (ec) {
-      std::cerr << "DENIED: cannot create data/system\n";
-      return 1;
-    }
+int ApplyEnsureCell(ApplyCtx* ctx) {
+  std::error_code ec;
+  fs::create_directories(ctx->cell, ec);
+  if (ec) {
+    std::cerr << "DENIED: cannot create data/system\n";
+    return 1;
   }
+  return 0;
+}
 
-  // Hub CRL first (before rotating TOFU keys): wipe blank if listed.
-  if (!consume_root.empty()) {
-    const auto wr = plna::catalog::WipeIfDeviceRevoked(sys, consume_root, now);
-    if (!wr.ok) {
-      // REVOKED wipe or corrupt CRL — both fail closed.
-      std::cerr << wr.error << "\n";
-      return 1;
-    }
+int ApplyHubRevokeWipe(const ApplyCtx& ctx) {
+  if (ctx.consume_root.empty())
+    return 0;
+  const auto wr = plna::catalog::WipeIfDeviceRevoked(ctx.sys, ctx.consume_root, ctx.now);
+  if (!wr.ok) {
+    // REVOKED wipe or corrupt CRL — both fail closed.
+    std::cerr << wr.error << "\n";
+    return 1;
   }
+  return 0;
+}
 
-  // Generate TOFU in memory; persist to disk only after consume/lock succeeds.
-  plna::crypto::Ed25519KeyPair device_kp;
+int ApplyGenDeviceTofu(plna::crypto::Ed25519KeyPair* kp, std::string* pub_hex) {
   try {
-    device_kp = plna::crypto::GenerateEd25519KeyPair();
+    *kp = plna::crypto::GenerateEd25519KeyPair();
   } catch (...) {
     std::cerr << "DENIED: device TOFU keygen\n";
     return 1;
   }
-  if (device_kp.public_key.size() != 32 || device_kp.private_key.size() != 32) {
+  if (kp->public_key.size() != 32 || kp->private_key.size() != 32) {
     std::cerr << "DENIED: device TOFU keygen\n";
     return 1;
   }
-  const std::string device_pub_hex = plna::crypto::ToHex(device_kp.public_key);
+  *pub_hex = plna::crypto::ToHex(kp->public_key);
+  return 0;
+}
 
-  // One-time nonce: prefer hub consume (securityd nonce store); else local lock.
-  const auto role = profile.value("device_role", "");
-  if (role != "site.hub") {
-    const auto nonce = profile.value("nonce", "");
-    if (!plna::catalog::EnrollNonceFormatOk(nonce)) {
-      std::cerr << "DENIED: nonce required\n";
+int ApplyConsumeOrLockNonce(ApplyCtx* ctx) {
+  const auto role = ctx->profile.value("device_role", "");
+  if (role == "site.hub")
+    return 0;
+  const auto nonce = ctx->profile.value("nonce", "");
+  if (!plna::catalog::EnrollNonceFormatOk(nonce)) {
+    std::cerr << "DENIED: nonce required\n";
+    return 1;
+  }
+  bool consumed = false;
+  const fs::path hub_root = ctx->consume_root.empty() ? fs::path() : fs::path(ctx->consume_root);
+  if (!hub_root.empty()) {
+    plna::catalog::EnrollConsumeRequest creq;
+    creq.nonce = nonce;
+    creq.device_pub_hex = ctx->device_pub_hex;
+    creq.scope = ctx->profile.value("scope", "");
+    const auto cr = plna::catalog::ConsumeEnrollNonce(hub_root, creq, ctx->now);
+    if (cr.ok) {
+      consumed = true;
+    } else if (cr.error.find("already consumed") != std::string::npos ||
+               cr.error.find("binding mismatch") != std::string::npos ||
+               cr.error.find("device revoked") != std::string::npos ||
+               cr.error.find("scope mismatch") != std::string::npos ||
+               cr.error.find("expired") != std::string::npos) {
+      // Hard deny — never fall through to local lock.
+      std::cerr << "DENIED: " << cr.error << "\n";
       return 1;
     }
-    bool consumed = false;
-    const fs::path hub_root = consume_root.empty() ? fs::path() : fs::path(consume_root);
-    if (!hub_root.empty()) {
-      plna::catalog::EnrollConsumeRequest creq;
-      creq.nonce = nonce;
-      creq.device_pub_hex = device_pub_hex;
-      creq.scope = profile.value("scope", "");
-      const auto cr = plna::catalog::ConsumeEnrollNonce(hub_root, creq, now);
-      if (cr.ok) {
-        consumed = true;
-      } else if (cr.error.find("already consumed") != std::string::npos ||
-                 cr.error.find("binding mismatch") != std::string::npos ||
-                 cr.error.find("device revoked") != std::string::npos ||
-                 cr.error.find("scope mismatch") != std::string::npos ||
-                 cr.error.find("expired") != std::string::npos) {
-        // Hard deny — never fall through to local lock.
-        std::cerr << "DENIED: " << cr.error << "\n";
-        return 1;
-      }
-      // unknown hub store only → local lock (offline residual risk)
-    }
-    if (!consumed) {
-      const auto lr = plna::catalog::LockEnrollNonceLocal(sys, nonce);
-      if (!lr.ok) {
-        std::cerr << "DENIED: " << lr.error << "\n";
-        return 1;
-      }
-      std::cerr << "NOTE: enroll nonce locked locally; hub online consume "
-                   "still required to stop multi-device replay\n";
-    }
+    // unknown hub store only → local lock (offline residual risk)
   }
-
-  if (!PersistDeviceTofu(cell, device_kp)) {
-    if (!device_kp.private_key.empty()) {
-      explicit_bzero(device_kp.private_key.data(), device_kp.private_key.size());
+  if (!consumed) {
+    const auto lr = plna::catalog::LockEnrollNonceLocal(ctx->sys, nonce);
+    if (!lr.ok) {
+      std::cerr << "DENIED: " << lr.error << "\n";
+      return 1;
     }
+    std::cerr << "NOTE: enroll nonce locked locally; hub online consume "
+                 "still required to stop multi-device replay\n";
+  }
+  return 0;
+}
+
+void ScrubDeviceTofuSecret(plna::crypto::Ed25519KeyPair* kp) {
+  if (!kp->private_key.empty()) {
+    explicit_bzero(kp->private_key.data(), kp->private_key.size());
+    kp->private_key.clear();
+  }
+}
+
+int ApplyPersistTofu(plna::crypto::Ed25519KeyPair* kp, const fs::path& cell) {
+  if (!PersistDeviceTofu(cell, *kp)) {
+    ScrubDeviceTofuSecret(kp);
     std::cerr << "DENIED: device TOFU persist\n";
     return 1;
   }
-  if (!device_kp.private_key.empty()) {
-    explicit_bzero(device_kp.private_key.data(), device_kp.private_key.size());
-    device_kp.private_key.clear();
+  ScrubDeviceTofuSecret(kp);
+  return 0;
+}
+
+int ApplyInstallListedApps(ApplyCtx* ctx) {
+  const auto apps = ctx->profile.value("apps", nlohmann::json::array());
+  if (apps.empty())
+    return 0;
+  if (ctx->hub_store.empty()) {
+    std::cerr << "DENIED: --hub-store required when enroll lists apps\n";
+    return 1;
   }
-
-  const auto apps = profile.value("apps", nlohmann::json::array());
-  if (!apps.empty()) {
-    if (hub_store.empty()) {
-      std::cerr << "DENIED: --hub-store required when enroll lists apps\n";
-      return 1;
-    }
-    if (packaged_bin.empty()) {
-      if (const char* env = std::getenv("PLNA_PACKAGED_BIN")) {
-        packaged_bin = env;
-      } else {
-        packaged_bin = "packaged";
-      }
-    }
-    std::error_code ec;
-    if (!fs::exists(packaged_bin, ec)) {
-      std::cerr << "DENIED: packaged binary missing: " << packaged_bin << "\n";
-      return 1;
-    }
-
-    // Resolve + verify all apps before mutating install state (fail closed).
-    std::vector<plna::catalog::EnrollAppResolved> plan;
-    plan.reserve(apps.size());
-    for (const auto& app : apps) {
-      plna::catalog::EnrollAppResolved resolved;
-      const auto rv = plna::catalog::ResolveEnrollApp(app, hub_store, sys, &resolved);
-      if (!rv.ok) {
-        std::cerr << "DENIED: " << rv.error << "\n";
-        return 1;
-      }
-      plan.push_back(std::move(resolved));
-    }
-    std::vector<std::string> installed;
-    for (const auto& a : plan) {
-      const int rc = RunPackagedInstall(packaged_bin, a.pkg_dir, a.publisher_pub, sys);
-      if (rc != 0) {
-        for (const auto& id : installed) {
-          (void)RunPackagedRemove(packaged_bin, id, sys);
-        }
-        fs::create_directories(sys / "data" / "system");
-        std::ofstream br(sys / "data" / "system" / "enroll.apply_broken");
-        br << "failed_on=" << a.id << "\nrolled_back=";
-        for (size_t i = 0; i < installed.size(); ++i) {
-          if (i)
-            br << ",";
-          br << installed[i];
-        }
-        br << "\n";
-        std::cerr << "DENIED: packaged install failed for " << a.id << " (rc=" << rc
-                  << ") — rolled back prior apps\n";
-        return 1;
-      }
-      installed.push_back(a.id);
-      const auto cfg = profile.value("app_config", nlohmann::json::object());
-      if (cfg.contains(a.id)) {
-        const fs::path cfg_dir = sys / "data" / "apps" / a.id;
-        fs::create_directories(cfg_dir);
-        std::ofstream o(cfg_dir / "config.json");
-        if (!o) {
-          for (const auto& id : installed) {
-            (void)RunPackagedRemove(packaged_bin, id, sys);
-          }
-          std::cerr << "DENIED: cannot write app config for " << a.id << "\n";
-          return 1;
-        }
-        o << cfg.at(a.id).dump(2) << "\n";
-      }
-      std::cout << "installed enroll app " << a.id << " v" << a.version << "\n";
-    }
+  if (ctx->packaged_bin.empty()) {
+    if (const char* env = std::getenv("PLNA_PACKAGED_BIN"))
+      ctx->packaged_bin = env;
+    else
+      ctx->packaged_bin = "packaged";
   }
-
   std::error_code ec;
-  fs::remove(cell / "enroll.apply_broken", ec);
+  if (!fs::exists(ctx->packaged_bin, ec)) {
+    std::cerr << "DENIED: packaged binary missing: " << ctx->packaged_bin << "\n";
+    return 1;
+  }
+
+  // Resolve + verify all apps before mutating install state (fail closed).
+  std::vector<plna::catalog::EnrollAppResolved> plan;
+  plan.reserve(apps.size());
+  for (const auto& app : apps) {
+    plna::catalog::EnrollAppResolved resolved;
+    const auto rv = plna::catalog::ResolveEnrollApp(app, ctx->hub_store, ctx->sys, &resolved);
+    if (!rv.ok) {
+      std::cerr << "DENIED: " << rv.error << "\n";
+      return 1;
+    }
+    plan.push_back(std::move(resolved));
+  }
+  const auto cfg = ctx->profile.value("app_config", nlohmann::json::object());
+  std::vector<std::string> installed;
+  for (const auto& a : plan) {
+    const int rc = RunPackagedInstall(ctx->packaged_bin, a.pkg_dir, a.publisher_pub, ctx->sys);
+    if (rc != 0) {
+      RollbackInstalledApps(ctx->packaged_bin, installed, ctx->sys);
+      fs::create_directories(ctx->sys / "data" / "system");
+      std::ofstream br(ctx->sys / "data" / "system" / "enroll.apply_broken");
+      br << "failed_on=" << a.id << "\nrolled_back=";
+      for (size_t i = 0; i < installed.size(); ++i) {
+        if (i)
+          br << ",";
+        br << installed[i];
+      }
+      br << "\n";
+      std::cerr << "DENIED: packaged install failed for " << a.id << " (rc=" << rc
+                << ") — rolled back prior apps\n";
+      return 1;
+    }
+    installed.push_back(a.id);
+    if (cfg.contains(a.id)) {
+      const fs::path cfg_dir = ctx->sys / "data" / "apps" / a.id;
+      fs::create_directories(cfg_dir);
+      std::ofstream o(cfg_dir / "config.json");
+      if (!o) {
+        RollbackInstalledApps(ctx->packaged_bin, installed, ctx->sys);
+        std::cerr << "DENIED: cannot write app config for " << a.id << "\n";
+        return 1;
+      }
+      o << cfg.at(a.id).dump(2) << "\n";
+    }
+    std::cout << "installed enroll app " << a.id << " v" << a.version << "\n";
+  }
+  return 0;
+}
+
+int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
+  std::error_code ec;
+  fs::remove(ctx.cell / "enroll.apply_broken", ec);
 
   // Keep signed fields intact; enrolled_at is local-only (stripped on re-verify).
-  nlohmann::json persisted = profile;
-  persisted["enrolled_at"] = now;
-  persisted["device_pub"] = device_pub_hex;
-  const auto enroll_path = cell / "enroll.json";
-  const auto role_path = cell / "device_role";
-  const auto hub_pub_dst = cell / "enroll.hub.pub";
+  nlohmann::json persisted = ctx.profile;
+  persisted["enrolled_at"] = ctx.now;
+  persisted["device_pub"] = ctx.device_pub_hex;
+  const auto enroll_path = ctx.cell / "enroll.json";
+  const auto role_path = ctx.cell / "device_role";
+  const auto hub_pub_dst = ctx.cell / "enroll.hub.pub";
   {
-    std::ifstream pin(pub_path, std::ios::binary);
+    std::ifstream pin(ctx.pub_path, std::ios::binary);
     std::ofstream pout(hub_pub_dst, std::ios::binary | std::ios::trunc);
     if (!pin || !pout) {
       std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
@@ -511,12 +526,37 @@ int CmdApply(const std::vector<std::string>& args) {
       std::cerr << "DENIED: cannot write device_role\n";
       return 1;
     }
-    o << profile["device_role"].get<std::string>() << "\n";
+    o << ctx.profile["device_role"].get<std::string>() << "\n";
   }
   std::cout << "applied enroll -> " << enroll_path
-            << " role=" << profile["device_role"].get<std::string>()
-            << " device_pub=" << device_pub_hex.substr(0, 16) << "…\n";
+            << " role=" << ctx.profile["device_role"].get<std::string>()
+            << " device_pub=" << ctx.device_pub_hex.substr(0, 16) << "…\n";
   return 0;
+}
+
+int CmdApply(const std::vector<std::string>& args) {
+  ApplyCtx ctx;
+  ctx.now = NowUnix();
+  if (!ParseApplyArgs(args, &ctx)) {
+    Usage();
+    return 2;
+  }
+  if (const int rc = ApplyLoadVerify(&ctx))
+    return rc;
+  if (const int rc = ApplyEnsureCell(&ctx))
+    return rc;
+  if (const int rc = ApplyHubRevokeWipe(ctx))
+    return rc;
+  plna::crypto::Ed25519KeyPair device_kp;
+  if (const int rc = ApplyGenDeviceTofu(&device_kp, &ctx.device_pub_hex))
+    return rc;
+  if (const int rc = ApplyConsumeOrLockNonce(&ctx))
+    return rc;
+  if (const int rc = ApplyPersistTofu(&device_kp, ctx.cell))
+    return rc;
+  if (const int rc = ApplyInstallListedApps(&ctx))
+    return rc;
+  return ApplyWriteEnrollArtifacts(ctx);
 }
 
 int CmdQr(const std::vector<std::string>& args) {
@@ -532,18 +572,9 @@ int CmdQr(const std::vector<std::string>& args) {
     Usage();
     return 2;
   }
-  std::ifstream in(profile_path);
-  if (!in) {
-    std::cerr << "DENIED: cannot read profile\n";
-    return 1;
-  }
   nlohmann::json profile;
-  try {
-    profile = nlohmann::json::parse(in);
-  } catch (const std::exception& ex) {
-    std::cerr << "DENIED: bad JSON: " << ex.what() << "\n";
-    return 1;
-  }
+  if (const int rc = LoadProfileJson(profile_path, &profile))
+    return rc;
   auto check = plna::catalog::ValidateEnrollProfile(profile);
   if (!check.ok) {
     std::cerr << "DENIED: " << check.error << "\n";

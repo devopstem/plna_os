@@ -1,5 +1,6 @@
 add_library(plna_manifest
   src/manifest.cpp
+  src/package_verify.cpp
 )
 target_include_directories(plna_manifest
   PUBLIC
@@ -8,5 +9,7 @@ target_include_directories(plna_manifest
 target_link_libraries(plna_manifest
   PUBLIC
     plna_json
+  PRIVATE
+    plna_crypto
 )
 target_compile_options(plna_manifest PRIVATE -Wall -Wextra -Wpedantic)

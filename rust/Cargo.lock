@@ -384,6 +384,7 @@ version = "0.20.0"
 dependencies = [
  "hex",
  "hmac",
+ "plna-crypto",
  "serde",
  "serde_json",
  "sha2",

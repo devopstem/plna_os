@@ -9,8 +9,9 @@ use crate::peer::accept_broker_peer;
 use plna_net::{ipc_secret_or_default, read_frame, verify_backend_gateway, write_frame, MAX_FRAME};
 use plna_pkg::{package_dir_name, PackageDir};
 use plna_store_core::{
-    fetch_from_hub, hub_local_package, ingest_local, install_package, load_hub_catalog,
-    verify_hub_catalog_index, verify_store_package_gates, StoreConfig, StoreError, StoreMode,
+    basename_ok, component_ok, fetch_from_hub, hub_local_package, ingest_local, install_package,
+    load_hub_catalog, verify_hub_catalog_index, verify_store_package_gates, StoreConfig,
+    StoreError, StoreMode,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -162,36 +163,47 @@ pub fn dispatch(cfg: &StoreConfig, raw: &[u8]) -> Vec<u8> {
             None => return deny(&id, "DENIED: bad backend request"),
         },
     };
+    let empty_body = json!({});
     let body = match v.get("body") {
-        None => json!({}),
-        Some(b) if b.is_object() => b.clone(),
+        None => &empty_body,
+        Some(b) if b.is_object() => b,
         Some(_) => return deny(&id, "DENIED: bad backend request"),
     };
     let secret = ipc_secret_or_default(std::env::var("PLNA_IPC_SECRET").ok().as_deref());
     if !verify_backend_gateway(&id, package, method, gateway, &secret) {
         return deny(&id, GATEWAY_DENY);
     }
-    match handle(cfg, method, &body) {
+    match handle(cfg, method, body) {
         Ok(body) => ok_body(&id, body),
         Err(e) => deny(&id, &as_denied(e)),
     }
 }
 
 fn handle(cfg: &StoreConfig, method: &str, body: &Value) -> Result<Value, String> {
-    match (cfg.mode, method) {
-        (_, "status") => status(cfg),
-        (_, "catalog_list") => catalog_list(cfg),
-        (_, "verify_local") => verify_local_method(cfg, body),
-        (StoreMode::Hub, "ingest_local" | "publish") => ingest_method(cfg, body),
-        (StoreMode::Hub, "install") => install_hub(cfg, body),
-        (StoreMode::Terminal, "fetch_hub") => fetch_hub(cfg, body),
-        (StoreMode::Terminal, "install") => install_terminal(cfg, body),
-        (_, "sync_remote") => Err("DENIED: sync_remote not implemented".into()),
-        (StoreMode::Hub, "fetch_hub") => Err("DENIED: fetch_hub denied in hub mode".into()),
-        (StoreMode::Terminal, "ingest_local") => {
-            Err("DENIED: ingest_local denied in terminal mode".into())
+    match method {
+        "status" => status(cfg),
+        "catalog_list" => catalog_list(cfg),
+        "verify_local" => verify_local_method(cfg, body),
+        "sync_remote" => Err("DENIED: sync_remote not implemented".into()),
+        "ingest_local" | "publish" => {
+            if cfg.mode != StoreMode::Hub {
+                let deny = if method == "ingest_local" {
+                    "DENIED: ingest_local denied in terminal mode"
+                } else {
+                    "DENIED: publish denied in terminal mode"
+                };
+                return Err(deny.into());
+            }
+            ingest_method(cfg, body)
         }
-        (StoreMode::Terminal, "publish") => Err("DENIED: publish denied in terminal mode".into()),
+        "install" => match cfg.mode {
+            StoreMode::Hub => install_hub(cfg, body),
+            StoreMode::Terminal => install_terminal(cfg, body),
+        },
+        "fetch_hub" => match cfg.mode {
+            StoreMode::Terminal => fetch_hub(cfg, body),
+            StoreMode::Hub => Err("DENIED: fetch_hub denied in hub mode".into()),
+        },
         _ => Err("DENIED: unknown method".into()),
     }
 }
@@ -419,32 +431,10 @@ fn fetch_hub(cfg: &StoreConfig, body: &Value) -> Result<Value, String> {
 fn id_version(body: &Value) -> Result<(&str, &str), String> {
     let id = body.get("id").and_then(|x| x.as_str()).unwrap_or("");
     let version = body.get("version").and_then(|x| x.as_str()).unwrap_or("");
-    if !ident_ok(id) || !ident_ok(version) {
+    if !component_ok(id) || !component_ok(version) {
         return Err("DENIED: package id/version denied".into());
     }
     Ok((id, version))
-}
-
-fn ident_ok(s: &str) -> bool {
-    !s.is_empty()
-        && s.len() <= 128
-        && !s.starts_with('.')
-        && !s.contains("..")
-        && !s.contains('/')
-        && !s.contains('\\')
-        && !s.contains('\0')
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
-}
-
-fn basename_ok(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 300
-        && !name.contains("..")
-        && !name.contains('/')
-        && !name.contains('\\')
-        && !name.contains('\0')
-        && Path::new(name).components().count() == 1
 }
 
 /// Absolute `.plna` directory. `..`, non-absolute paths, and any symlink

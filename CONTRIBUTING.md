@@ -45,6 +45,19 @@ pipx install semgrep
 semgrep --config ci/semgrep/plna-zero-trust.yml --error
 ```
 
+### Optional: Gilfoyle siren (local only)
+
+Joke / homage — **off by default**, never used in CI. If you want a harsh beep when a local gate fails:
+
+```bash
+export PLNA_GILFOYLE_SIREN=1   # required — without this, wrap stays silent
+# optional: export PLNA_GILFOYLE_SIREN_FILE=/path/to/track.ogg
+bash scripts/gilfoyle_siren.sh --wrap -- bash scripts/ci_style.sh
+bash scripts/gilfoyle_siren.sh --wrap -- bash scripts/ci_rust_store.sh
+```
+
+Needs Pulse/`paplay` (or `pw-play`). Without `PLNA_GILFOYLE_SIREN=1` there is no sound — by design. Skip it if you do not care.
+
 ## Pull request rules
 
 - One concern per PR; no drive-by refactors mixed with security fixes.

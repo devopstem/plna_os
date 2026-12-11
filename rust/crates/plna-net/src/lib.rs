@@ -7,6 +7,7 @@
 #![forbid(unsafe_code)]
 
 use hmac::{Hmac, Mac};
+use plna_crypto::ct_eq;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::Sha512;
@@ -175,17 +176,6 @@ pub fn verify_backend_gateway(
         return false;
     };
     ct_eq(expect.as_bytes(), gateway.as_bytes())
-}
-
-fn ct_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 fn hmac_sha512_hex(key: &[u8], data: &[u8]) -> Result<String, NetError> {

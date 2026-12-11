@@ -26,6 +26,7 @@
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 #include "plna/catalog/enroll_bind.hpp"
@@ -991,269 +992,341 @@ nlohmann::json HttpGet(const std::string& host,
   };
 }
 
+using NetdMethodFn = void (*)(const plna::ipc::BackendRequest&,
+                              const fs::path&,
+                              plna::ipc::Response&);
+
+std::vector<std::string> SplitNmcliTerseFields(const std::string& row) {
+  std::vector<std::string> parts;
+  std::string cur;
+  for (size_t i = 0; i < row.size(); ++i) {
+    if (row[i] == '\\' && i + 1 < row.size()) {
+      cur.push_back(row[++i]);
+      continue;
+    }
+    if (row[i] == ':') {
+      parts.push_back(cur);
+      cur.clear();
+      continue;
+    }
+    cur.push_back(row[i]);
+  }
+  parts.push_back(cur);
+  return parts;
+}
+
+nlohmann::json WifiScanBody() {
+  nlohmann::json networks = nlohmann::json::array();
+  FILE* pipe = ::popen("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
+  if (!pipe)
+    return {{"networks", networks}, {"source", "empty"}};
+  char line[512];
+  while (std::fgets(line, sizeof(line), pipe) && networks.size() < 24) {
+    std::string row(line);
+    while (!row.empty() && (row.back() == '\n' || row.back() == '\r')) {
+      row.pop_back();
+    }
+    if (row.empty())
+      continue;
+    const auto parts = SplitNmcliTerseFields(row);
+    if (parts.empty())
+      continue;
+    std::string ssid = parts[0];
+    if (ssid.empty() || ssid == "--")
+      continue;
+    bool bad = false;
+    for (unsigned char ch : ssid) {
+      if (ch < 32 || ch > 126) {
+        bad = true;
+        break;
+      }
+    }
+    if (bad || ssid.size() > 32)
+      continue;
+    int signal = 0;
+    std::string security;
+    if (parts.size() >= 2) {
+      try {
+        signal = std::stoi(parts[1]);
+      } catch (...) {
+        signal = 0;
+      }
+    }
+    if (parts.size() >= 3) {
+      security = parts[2];
+      for (size_t i = 3; i < parts.size(); ++i) {
+        security.push_back(':');
+        security += parts[i];
+      }
+    }
+    networks.push_back({{"ssid", ssid}, {"signal", signal}, {"security", security}});
+  }
+  ::pclose(pipe);
+  return {{"networks", networks}, {"source", networks.empty() ? "empty" : "nmcli"}};
+}
+
+void HandleStatus(const plna::ipc::BackendRequest&, const fs::path&, plna::ipc::Response& resp) {
+  std::lock_guard lock(g_wifi.mu);
+  auto ifaces = plna::hal::ListNetworkInterfaces();
+  resp.ok = true;
+  resp.body = {
+      {"service", "netd"},
+      {"version", 3},
+      {"policy", "block-local-and-rfc1918"},
+      {"wifi_link", g_wifi.link},
+      {"wifi_active_ssid", g_wifi.active_ssid},
+      {"ifaces", ifaces},
+      {"methods",
+       {"status",
+        "resolve",
+        "http_get",
+        "http_get_hub",
+        "wifi_status",
+        "ifaces",
+        "wifi_list_trusted",
+        "wifi_scan",
+        "wifi_connect_trusted",
+        "wifi_forget",
+        "wifi_failover"}},
+      {"hub_fetch", "enroll-bound only (ADR-013)"},
+  };
+}
+
+void HandleIfaces(const plna::ipc::BackendRequest&, const fs::path&, plna::ipc::Response& resp) {
+  resp.ok = true;
+  resp.body = {{"ifaces", plna::hal::ListNetworkInterfaces()}, {"hal", "sysfs"}};
+}
+
+void HandleResolve(const plna::ipc::BackendRequest& req,
+                   const fs::path&,
+                   plna::ipc::Response& resp) {
+  resp.body = ResolveHost(req.body.at("host").get<std::string>());
+  resp.ok = true;
+}
+
+void HandleHttpGet(const plna::ipc::BackendRequest& req,
+                   const fs::path&,
+                   plna::ipc::Response& resp) {
+  const std::string host = req.body.at("host").get<std::string>();
+  const std::string path = req.body.value("path", "/");
+  const int port = req.body.value("port", 80);
+  const size_t max_bytes = req.body.value("max_bytes", 65536);
+  resp.body = HttpGet(host, path, port, max_bytes);
+  resp.ok = true;
+}
+
+void HandleHttpGetHub(const plna::ipc::BackendRequest& req,
+                      const fs::path& root,
+                      plna::ipc::Response& resp) {
+  const auto ep = LoadEnrolledHubEndpoint(root);
+  if (req.body.contains("host")) {
+    const auto h = req.body.at("host").get<std::string>();
+    if (h != ep.host_header && h != ep.connect_host) {
+      throw std::runtime_error("DENIED: hub destination mismatch");
+    }
+  }
+  if (req.body.contains("port")) {
+    const int p = req.body.at("port").get<int>();
+    if (p != ep.port) {
+      throw std::runtime_error("DENIED: hub destination mismatch");
+    }
+  }
+  const std::string path = req.body.value("path", "/");
+  size_t max_bytes = req.body.value("max_bytes", 65536);
+  constexpr size_t kMax = 4u * 1024u * 1024u;
+  if (max_bytes > kMax)
+    max_bytes = kMax;
+  const bool use_tls = WantHubTls(req.body, ep);
+  resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
+  resp.ok = true;
+}
+
+void HandleWifiStatus(const plna::ipc::BackendRequest&,
+                      const fs::path&,
+                      plna::ipc::Response& resp) {
+  const bool nm = NmcliPresent();
+  auto ifaces = plna::hal::ListNetworkInterfaces();
+  std::string wlan_state = "absent";
+  for (const auto& i : ifaces) {
+    if (i.value("type", "") == "wifi") {
+      wlan_state = i.value("operstate", "unknown");
+      break;
+    }
+  }
+  std::string link;
+  std::string active;
+  size_t trusted_n = 0;
+  {
+    std::lock_guard lock(g_wifi.mu);
+    link = g_wifi.link;
+    active = g_wifi.active_ssid;
+    trusted_n = g_wifi.trusted.size();
+  }
+  resp.ok = true;
+  resp.body = {
+      {"mode", "hal+nmcli"},
+      {"link", link},
+      {"active_ssid", active},
+      {"trusted_count", trusted_n},
+      {"wlan_operstate", wlan_state},
+      {"ifaces", ifaces},
+      {"nmcli", nm},
+  };
+}
+
+void HandleWifiListTrusted(const plna::ipc::BackendRequest&,
+                           const fs::path& root,
+                           plna::ipc::Response& resp) {
+  std::lock_guard lock(g_wifi.mu);
+  ReloadWifiProfilesLocked(root);
+  nlohmann::json redacted = nlohmann::json::array();
+  for (const auto& p : g_wifi.trusted) {
+    nlohmann::json row = p;
+    row.erase("psk");
+    redacted.push_back(std::move(row));
+  }
+  resp.ok = true;
+  resp.body = {{"trusted", redacted}};
+}
+
+void HandleWifiScan(const plna::ipc::BackendRequest&, const fs::path&, plna::ipc::Response& resp) {
+  resp.ok = true;
+  resp.body = WifiScanBody();
+}
+
+void HandleWifiConnectTrusted(const plna::ipc::BackendRequest& req,
+                              const fs::path& root,
+                              plna::ipc::Response& resp) {
+  const std::string ssid = req.body.at("ssid").get<std::string>();
+  if (!SsidSafe(ssid)) {
+    resp.ok = false;
+    resp.error = "DENIED: invalid ssid";
+    return;
+  }
+  if (req.body.contains("psk")) {
+    resp.ok = false;
+    resp.error = "DENIED: psk from caller";
+    return;
+  }
+  std::string psk;
+  bool trusted = false;
+  {
+    std::lock_guard lock(g_wifi.mu);
+    ReloadWifiProfilesLocked(root);
+    for (const auto& p : g_wifi.trusted) {
+      if (p.value("ssid", "") != ssid)
+        continue;
+      trusted = true;
+      if (p.contains("psk") && p["psk"].is_string()) {
+        psk = p["psk"].get<std::string>();
+      }
+      break;
+    }
+  }
+  if (!trusted) {
+    resp.ok = false;
+    resp.error = "ssid not in trusted profiles";
+    explicit_bzero(psk.data(), psk.size());
+    return;
+  }
+  if (psk.size() > 63) {
+    resp.ok = false;
+    resp.error = "DENIED: invalid psk";
+    explicit_bzero(psk.data(), psk.size());
+    return;
+  }
+  if (NmcliPresent()) {
+    std::string detail;
+    if (!WifiAssociateNmcli(ssid, psk, &detail)) {
+      resp.ok = false;
+      resp.error = detail.empty() ? "nmcli connect failed" : detail;
+      explicit_bzero(psk.data(), psk.size());
+      return;
+    }
+    std::lock_guard lock(g_wifi.mu);
+    g_wifi.active_ssid = ssid;
+    g_wifi.link = "wifi";
+    SaveWifiProfiles(root);
+    resp.ok = true;
+    resp.body = {{"connected", true}, {"ssid", ssid}, {"link", "wifi"}, {"source", "nmcli"}};
+    explicit_bzero(psk.data(), psk.size());
+    return;
+  }
+  if (DemoModeExact()) {
+    std::lock_guard lock(g_wifi.mu);
+    g_wifi.active_ssid = ssid;
+    g_wifi.link = "stub-wifi";
+    SaveWifiProfiles(root);
+    resp.ok = true;
+    resp.body = {
+        {"connected", true}, {"ssid", ssid}, {"link", "stub-wifi"}, {"source", "stub-demo"}};
+    explicit_bzero(psk.data(), psk.size());
+    return;
+  }
+  resp.ok = false;
+  resp.error = "DENIED: nmcli unavailable";
+  explicit_bzero(psk.data(), psk.size());
+}
+
+void HandleWifiForget(const plna::ipc::BackendRequest&,
+                      const fs::path& root,
+                      plna::ipc::Response& resp) {
+  const bool had_nm = NmcliPresent();
+  if (had_nm)
+    WifiDisconnectNmcliBestEffort();
+  std::lock_guard lock(g_wifi.mu);
+  g_wifi.active_ssid.clear();
+  g_wifi.link = "offline";
+  SaveWifiProfiles(root);
+  resp.ok = true;
+  resp.body = {{"forgotten", true},
+               {"link", g_wifi.link},
+               {"active_ssid", g_wifi.active_ssid},
+               {"radio", had_nm ? "nmcli" : "offline"}};
+}
+
+void HandleWifiFailover(const plna::ipc::BackendRequest&,
+                        const fs::path& root,
+                        plna::ipc::Response& resp) {
+  std::lock_guard lock(g_wifi.mu);
+  g_wifi.link = "stub-cellular";
+  SaveWifiProfiles(root);
+  resp.ok = true;
+  resp.body = {{"link", g_wifi.link},
+               {"active_ssid", g_wifi.active_ssid},
+               {"failover", true},
+               {"note", "policy flag; modem path not driven"}};
+}
+
+const std::unordered_map<std::string, NetdMethodFn>& NetdMethodTable() {
+  static const std::unordered_map<std::string, NetdMethodFn> kTable = {
+      {"status", HandleStatus},
+      {"ifaces", HandleIfaces},
+      {"resolve", HandleResolve},
+      {"http_get", HandleHttpGet},
+      {"http_get_hub", HandleHttpGetHub},
+      {"wifi_status", HandleWifiStatus},
+      {"wifi_list_trusted", HandleWifiListTrusted},
+      {"wifi_scan", HandleWifiScan},
+      {"wifi_connect_trusted", HandleWifiConnectTrusted},
+      {"wifi_forget", HandleWifiForget},
+      {"wifi_failover", HandleWifiFailover},
+  };
+  return kTable;
+}
+
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
-    if (req.method == "status") {
-      std::lock_guard lock(g_wifi.mu);
-      auto ifaces = plna::hal::ListNetworkInterfaces();
-      resp.ok = true;
-      resp.body = {
-          {"service", "netd"},
-          {"version", 3},
-          {"policy", "block-local-and-rfc1918"},
-          {"wifi_link", g_wifi.link},
-          {"wifi_active_ssid", g_wifi.active_ssid},
-          {"ifaces", ifaces},
-          {"methods",
-           {"status",
-            "resolve",
-            "http_get",
-            "http_get_hub",
-            "wifi_status",
-            "ifaces",
-            "wifi_list_trusted",
-            "wifi_scan",
-            "wifi_connect_trusted",
-            "wifi_forget",
-            "wifi_failover"}},
-          {"hub_fetch", "enroll-bound only (ADR-013)"},
-      };
-    } else if (req.method == "ifaces") {
-      resp.ok = true;
-      resp.body = {{"ifaces", plna::hal::ListNetworkInterfaces()}, {"hal", "sysfs"}};
-    } else if (req.method == "resolve") {
-      resp.body = ResolveHost(req.body.at("host").get<std::string>());
-      resp.ok = true;
-    } else if (req.method == "http_get") {
-      const std::string host = req.body.at("host").get<std::string>();
-      const std::string path = req.body.value("path", "/");
-      const int port = req.body.value("port", 80);
-      const size_t max_bytes = req.body.value("max_bytes", 65536);
-      resp.body = HttpGet(host, path, port, max_bytes);
-      resp.ok = true;
-    } else if (req.method == "http_get_hub") {
-      const auto ep = LoadEnrolledHubEndpoint(root);
-      if (req.body.contains("host")) {
-        const auto h = req.body.at("host").get<std::string>();
-        if (h != ep.host_header && h != ep.connect_host) {
-          throw std::runtime_error("DENIED: hub destination mismatch");
-        }
-      }
-      if (req.body.contains("port")) {
-        const int p = req.body.at("port").get<int>();
-        if (p != ep.port) {
-          throw std::runtime_error("DENIED: hub destination mismatch");
-        }
-      }
-      const std::string path = req.body.value("path", "/");
-      size_t max_bytes = req.body.value("max_bytes", 65536);
-      constexpr size_t kMax = 4u * 1024u * 1024u;
-      if (max_bytes > kMax)
-        max_bytes = kMax;
-      const bool use_tls = WantHubTls(req.body, ep);
-      resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
-      resp.ok = true;
-    } else if (req.method == "wifi_status") {
-      const bool nm = NmcliPresent();
-      auto ifaces = plna::hal::ListNetworkInterfaces();
-      std::string wlan_state = "absent";
-      for (const auto& i : ifaces) {
-        if (i.value("type", "") == "wifi") {
-          wlan_state = i.value("operstate", "unknown");
-          break;
-        }
-      }
-      std::string link;
-      std::string active;
-      size_t trusted_n = 0;
-      {
-        std::lock_guard lock(g_wifi.mu);
-        link = g_wifi.link;
-        active = g_wifi.active_ssid;
-        trusted_n = g_wifi.trusted.size();
-      }
-      resp.ok = true;
-      resp.body = {
-          {"mode", "hal+nmcli"},
-          {"link", link},
-          {"active_ssid", active},
-          {"trusted_count", trusted_n},
-          {"wlan_operstate", wlan_state},
-          {"ifaces", ifaces},
-          {"nmcli", nm},
-      };
-    } else if (req.method == "wifi_list_trusted") {
-      std::lock_guard lock(g_wifi.mu);
-      ReloadWifiProfilesLocked(root);
-      // Never return PSK material to NETWORK callers (Landlock cells stay secret).
-      nlohmann::json redacted = nlohmann::json::array();
-      for (const auto& p : g_wifi.trusted) {
-        nlohmann::json row = p;
-        row.erase("psk");
-        redacted.push_back(std::move(row));
-      }
-      resp.ok = true;
-      resp.body = {{"trusted", redacted}};
-    } else if (req.method == "wifi_scan") {
-      // Mediated scan (nmcli). Apps cannot dial netd.sock (Landlock app-ipc only),
-      // but any package with NETWORK may reach this via ipcd — intentional for now;
-      // tighten to shell-only perm if SSID privacy becomes a product requirement.
-      // nmcli -t escapes ':' as '\:' — split with unescape, do not use raw find(':').
-      auto split_nmcli = [](const std::string& row) {
-        std::vector<std::string> parts;
-        std::string cur;
-        for (size_t i = 0; i < row.size(); ++i) {
-          if (row[i] == '\\' && i + 1 < row.size()) {
-            cur.push_back(row[++i]);
-            continue;
-          }
-          if (row[i] == ':') {
-            parts.push_back(cur);
-            cur.clear();
-            continue;
-          }
-          cur.push_back(row[i]);
-        }
-        parts.push_back(cur);
-        return parts;
-      };
-      nlohmann::json networks = nlohmann::json::array();
-      FILE* pipe = ::popen("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
-      if (pipe) {
-        char line[512];
-        while (std::fgets(line, sizeof(line), pipe) && networks.size() < 24) {
-          std::string row(line);
-          while (!row.empty() && (row.back() == '\n' || row.back() == '\r')) {
-            row.pop_back();
-          }
-          if (row.empty())
-            continue;
-          const auto parts = split_nmcli(row);
-          if (parts.empty())
-            continue;
-          std::string ssid = parts[0];
-          if (ssid.empty() || ssid == "--")
-            continue;
-          bool bad = false;
-          for (unsigned char ch : ssid) {
-            if (ch < 32 || ch > 126) {
-              bad = true;
-              break;
-            }
-          }
-          if (bad || ssid.size() > 32)
-            continue;
-          int signal = 0;
-          std::string security;
-          if (parts.size() >= 2) {
-            try {
-              signal = std::stoi(parts[1]);
-            } catch (...) {
-              signal = 0;
-            }
-          }
-          if (parts.size() >= 3) {
-            security = parts[2];
-            for (size_t i = 3; i < parts.size(); ++i) {
-              security.push_back(':');
-              security += parts[i];
-            }
-          }
-          networks.push_back({{"ssid", ssid}, {"signal", signal}, {"security", security}});
-        }
-        ::pclose(pipe);
-      }
-      resp.ok = true;
-      resp.body = {{"networks", networks}, {"source", networks.empty() ? "empty" : "nmcli"}};
-    } else if (req.method == "wifi_connect_trusted") {
-      const std::string ssid = req.body.at("ssid").get<std::string>();
-      if (!SsidSafe(ssid)) {
-        resp.ok = false;
-        resp.error = "DENIED: invalid ssid";
-      } else if (req.body.contains("psk")) {
-        // NETWORK callers must not supply a PSK — only the trusted profile may.
-        resp.ok = false;
-        resp.error = "DENIED: psk from caller";
-      } else {
-        std::string psk;
-        bool trusted = false;
-        {
-          std::lock_guard lock(g_wifi.mu);
-          ReloadWifiProfilesLocked(root);
-          for (const auto& p : g_wifi.trusted) {
-            if (p.value("ssid", "") != ssid)
-              continue;
-            trusted = true;
-            if (p.contains("psk") && p["psk"].is_string()) {
-              psk = p["psk"].get<std::string>();
-            }
-            break;
-          }
-        }
-        if (!trusted) {
-          resp.ok = false;
-          resp.error = "ssid not in trusted profiles";
-        } else if (psk.size() > 63) {
-          resp.ok = false;
-          resp.error = "DENIED: invalid psk";
-        } else if (NmcliPresent()) {
-          // Associate outside the mutex — never fork while holding g_wifi.mu.
-          std::string detail;
-          if (!WifiAssociateNmcli(ssid, psk, &detail)) {
-            resp.ok = false;
-            resp.error = detail.empty() ? "nmcli connect failed" : detail;
-          } else {
-            std::lock_guard lock(g_wifi.mu);
-            g_wifi.active_ssid = ssid;
-            g_wifi.link = "wifi";
-            SaveWifiProfiles(root);
-            resp.ok = true;
-            resp.body = {
-                {"connected", true}, {"ssid", ssid}, {"link", "wifi"}, {"source", "nmcli"}};
-          }
-        } else if (DemoModeExact()) {
-          std::lock_guard lock(g_wifi.mu);
-          g_wifi.active_ssid = ssid;
-          g_wifi.link = "stub-wifi";
-          SaveWifiProfiles(root);
-          resp.ok = true;
-          resp.body = {
-              {"connected", true}, {"ssid", ssid}, {"link", "stub-wifi"}, {"source", "stub-demo"}};
-        } else {
-          resp.ok = false;
-          resp.error = "DENIED: nmcli unavailable";
-        }
-        explicit_bzero(psk.data(), psk.size());
-      }
-    } else if (req.method == "wifi_forget") {
-      const bool had_nm = NmcliPresent();
-      if (had_nm)
-        WifiDisconnectNmcliBestEffort();
-      std::lock_guard lock(g_wifi.mu);
-      g_wifi.active_ssid.clear();
-      g_wifi.link = "offline";
-      SaveWifiProfiles(root);
-      resp.ok = true;
-      resp.body = {{"forgotten", true},
-                   {"link", g_wifi.link},
-                   {"active_ssid", g_wifi.active_ssid},
-                   {"radio", had_nm ? "nmcli" : "offline"}};
-    } else if (req.method == "wifi_failover") {
-      // Policy mark only — cellular bring-up is board-specific (not fake radio).
-      std::lock_guard lock(g_wifi.mu);
-      g_wifi.link = "stub-cellular";
-      SaveWifiProfiles(root);
-      resp.ok = true;
-      resp.body = {{"link", g_wifi.link},
-                   {"active_ssid", g_wifi.active_ssid},
-                   {"failover", true},
-                   {"note", "policy flag; modem path not driven"}};
-    } else {
+    const auto& table = NetdMethodTable();
+    const auto it = table.find(req.method);
+    if (it == table.end()) {
       resp.ok = false;
       resp.error = "unknown method";
+      return resp;
     }
+    it->second(req, root, resp);
   } catch (const std::exception& ex) {
     resp.ok = false;
     resp.error = ex.what();

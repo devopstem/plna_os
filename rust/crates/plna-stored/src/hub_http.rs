@@ -19,7 +19,7 @@
 //! enroll hub object carries `tls_pin_sha256` (SHA-256 hex of the cert DER).
 //! This broker does not copy the cert onto terminals.
 
-use plna_store_core::pack_plna1_dir;
+use plna_store_core::{component_ok, pack_plna1_dir, read_file_nofollow};
 use rcgen::{
     CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, KeyPair, KeyUsagePurpose,
 };
@@ -44,9 +44,14 @@ pub(crate) struct HubReply {
 }
 
 enum Kind<'a> {
-    Catalog,
-    CatalogSig,
-    Bundle { id: &'a str, version: &'a str },
+    RootFile {
+        name: &'static str,
+        content_type: &'static str,
+    },
+    Bundle {
+        id: &'a str,
+        version: &'a str,
+    },
 }
 
 fn path_bytes_ok(path: &str) -> bool {
@@ -67,30 +72,28 @@ fn path_bytes_ok(path: &str) -> bool {
     true
 }
 
-fn seg_ok(s: &str) -> bool {
-    if s.is_empty() || s.len() > 128 || s.starts_with('.') || s.contains("..") {
-        return false;
-    }
-    s.chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'))
-}
-
 fn classify(path: &str) -> Option<Kind<'_>> {
     if !path_bytes_ok(path) {
         return None;
     }
     if path == "/v1/catalog" {
-        return Some(Kind::Catalog);
+        return Some(Kind::RootFile {
+            name: "index.json",
+            content_type: "application/json",
+        });
     }
     if path == "/v1/catalog.sig" {
-        return Some(Kind::CatalogSig);
+        return Some(Kind::RootFile {
+            name: "index.json.sig",
+            content_type: "application/octet-stream",
+        });
     }
     let rest = path.strip_prefix("/v1/pkgs/")?;
     let mut it = rest.split('/');
     let id = it.next()?;
     let ver = it.next()?;
     let tail = it.next()?;
-    if it.next().is_some() || tail != "bundle" || !seg_ok(id) || !seg_ok(ver) {
+    if it.next().is_some() || tail != "bundle" || !component_ok(id) || !component_ok(ver) {
         return None;
     }
     Some(Kind::Bundle { id, version: ver })
@@ -117,7 +120,7 @@ fn canonical_root(hub_store: &Path) -> Option<PathBuf> {
 }
 
 fn read_root_file(root: &Path, name: &str) -> Option<Vec<u8>> {
-    if !seg_ok(name) {
+    if !component_ok(name) {
         return None;
     }
     let path = root.join(name);
@@ -129,12 +132,12 @@ fn read_root_file(root: &Path, name: &str) -> Option<Vec<u8>> {
     if ft.is_symlink() || !ft.is_file() || meta.len() > MAX_SERVE {
         return None;
     }
-    read_nofollow(&path, MAX_SERVE as usize).ok()
+    read_file_nofollow(&path, MAX_SERVE as usize).ok()
 }
 
 /// Package directory must be a real child of `{root}/pkgs`, never a symlink.
 fn bundle_dir(root: &Path, id: &str, version: &str) -> Option<PathBuf> {
-    if !seg_ok(id) || !seg_ok(version) {
+    if !component_ok(id) || !component_ok(version) {
         return None;
     }
     let name = format!("{id}-{version}.plna");
@@ -168,26 +171,6 @@ fn bundle_dir(root: &Path, id: &str, version: &str) -> Option<PathBuf> {
     Some(canon)
 }
 
-fn read_nofollow(path: &Path, max: usize) -> std::io::Result<Vec<u8>> {
-    let mut opts = fs::OpenOptions::new();
-    opts.read(true);
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(0x20000); // O_NOFOLLOW
-    }
-    let mut f = opts.open(path)?;
-    let mut buf = Vec::new();
-    f.read_to_end(&mut buf)?;
-    if buf.len() > max {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "too large",
-        ));
-    }
-    Ok(buf)
-}
-
 pub(crate) fn hub_reply(hub_store: &Path, method: &str, path: &str) -> HubReply {
     if method != "GET" {
         return denied(405);
@@ -199,12 +182,8 @@ pub(crate) fn hub_reply(hub_store: &Path, method: &str, path: &str) -> HubReply 
         return denied(404);
     };
     match kind {
-        Kind::Catalog => match read_root_file(&root, "index.json") {
-            Some(body) => ok("application/json", body),
-            None => denied(404),
-        },
-        Kind::CatalogSig => match read_root_file(&root, "index.json.sig") {
-            Some(body) => ok("application/octet-stream", body),
+        Kind::RootFile { name, content_type } => match read_root_file(&root, name) {
+            Some(body) => ok(content_type, body),
             None => denied(404),
         },
         Kind::Bundle { id, version } => {
@@ -324,7 +303,7 @@ pub fn ensure_site_token(hub_store: &Path) -> Result<String, String> {
                 return Err("DENIED: site.token mode must be 0600".into());
             }
         }
-        let raw = read_nofollow(&path, 256).map_err(|e| format!("DENIED: site.token: {e}"))?;
+        let raw = read_file_nofollow(&path, 256).map_err(|e| format!("DENIED: site.token: {e}"))?;
         let tok = String::from_utf8(raw)
             .map_err(|_| "DENIED: site.token".to_string())?
             .trim()
@@ -541,9 +520,9 @@ fn load_key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, String> {
 pub(crate) fn hub_tls_config(hub_store: &Path) -> Result<Arc<ServerConfig>, String> {
     ensure_hub_tls(hub_store)?;
     let dir = hub_store.join("tls");
-    let cert_pem = read_nofollow(&dir.join("hub.crt"), 64 * 1024)
+    let cert_pem = read_file_nofollow(&dir.join("hub.crt"), 64 * 1024)
         .map_err(|e| format!("DENIED: hub tls cert: {e}"))?;
-    let key_pem = read_nofollow(&dir.join("hub.key"), 64 * 1024)
+    let key_pem = read_file_nofollow(&dir.join("hub.key"), 64 * 1024)
         .map_err(|e| format!("DENIED: hub tls key: {e}"))?;
     let certs = load_certs(&cert_pem)?;
     let key = load_key(&key_pem)?;

@@ -6,14 +6,7 @@
 
 #include "plna/harden/owner_pin.hpp"
 
-namespace {
-void ScrubString(std::string* s) {
-  if (!s || s->empty())
-    return;
-  explicit_bzero(s->data(), s->size());
-  s->clear();
-}
-}  // namespace
+#include "wl_util.hpp"
 
 namespace plna::shell {
 namespace {
@@ -140,8 +133,8 @@ static bool FinishPin(OobeUi* ui, const std::string& root) {
     return true;
   }
   auto r = plna::harden::SetOwnerPin(root, ui->pin);
-  ScrubString(&ui->pin);
-  ScrubString(&ui->pin_confirm);
+  Scrub(&ui->pin);
+  Scrub(&ui->pin_confirm);
   if (!r.ok) {
     ui->status = r.error;
     ui->focus_path = true;

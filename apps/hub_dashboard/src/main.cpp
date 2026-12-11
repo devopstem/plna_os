@@ -417,14 +417,22 @@ struct CallOutcome {
   nlohmann::json body = nlohmann::json::object();
 };
 
+auto BrokerCall(const Options& opt,
+                const char* service,
+                const char* method,
+                const char* perm,
+                const nlohmann::json& body) {
+  plna::sdk::Client client(opt.root, opt.token);
+  return client.Call(service, method, perm, body);
+}
+
 CatalogOutcome DoCatalog(const Options& opt) {
   CatalogOutcome out;
   if (opt.token.empty()) {
     out.status = "DENIED: missing capability token";
     return out;
   }
-  plna::sdk::Client client(opt.root, opt.token);
-  const auto res = client.Call(kStored, "catalog_list", kStoreRead, nlohmann::json::object());
+  const auto res = BrokerCall(opt, kStored, "catalog_list", kStoreRead, nlohmann::json::object());
   if (!res.ok) {
     out.status = AsDenied(res.error);
     return out;
@@ -481,8 +489,7 @@ CallOutcome DoInstall(const Options& opt, const std::string& id, const std::stri
   nlohmann::json body = nlohmann::json::object();
   body["id"] = id;
   body["version"] = ver;
-  plna::sdk::Client client(opt.root, opt.token);
-  const auto res = client.Call(kStored, "install", kStoreWrite, body);
+  const auto res = BrokerCall(opt, kStored, "install", kStoreWrite, body);
   if (!res.ok || !res.body.is_object()) {
     out.status = AsDenied(res.ok ? std::string("install") : res.error);
     return out;
@@ -507,8 +514,7 @@ CallOutcome DoIngest(const Options& opt, const std::string& raw) {
   }
   nlohmann::json body = nlohmann::json::object();
   body["path"] = clean;
-  plna::sdk::Client client(opt.root, opt.token);
-  const auto res = client.Call(kStored, "ingest_local", kStoreWrite, body);
+  const auto res = BrokerCall(opt, kStored, "ingest_local", kStoreWrite, body);
   if (!res.ok || !res.body.is_object()) {
     out.status = AsDenied(res.ok ? std::string("ingest") : res.error);
     return out;
@@ -642,12 +648,11 @@ void RefreshBrokers(State& st) {
     st.update_status = "DENIED: missing capability token";
     return;
   }
-  plna::sdk::Client client(st.opt.root, st.opt.token);
-  const auto stored = client.Call(kStored, "status", kStoreRead, nlohmann::json::object());
+  const auto stored = BrokerCall(st.opt, kStored, "status", kStoreRead, nlohmann::json::object());
   st.stored_link = ClassifyBroker(stored);
-  const auto netd = client.Call(kNetd, "status", kNetwork, nlohmann::json::object());
+  const auto netd = BrokerCall(st.opt, kNetd, "status", kNetwork, nlohmann::json::object());
   st.netd_link = ClassifyBroker(netd);
-  const auto upd = client.Call(kUpdated, "status", kSysUpdate, nlohmann::json::object());
+  const auto upd = BrokerCall(st.opt, kUpdated, "status", kSysUpdate, nlohmann::json::object());
   st.updated_link = ClassifyBroker(upd);
   if (upd.ok && upd.body.is_object()) {
     st.update_slot = upd.body.value("active_slot", std::string("-"));
@@ -719,8 +724,7 @@ bool MintProfile(State& st) {
                          {"hub_id", st.opt.hub_id},
                          {"hub_ipv4", st.opt.hub_ipv4},
                          {"hub_port", st.opt.hub_port}};
-  plna::sdk::Client client(st.opt.root, st.opt.token);
-  const auto res = client.Call(kSecurityd, "enroll.mint", kEnrollMint, body);
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.mint", kEnrollMint, body);
   if (!res.ok) {
     st.status = res.error.empty() ? "DENIED: enroll.mint" : res.error;
     return false;
@@ -1003,61 +1007,14 @@ void DrawLinkPill(cairo_t* cr, int* x_right, int y, const char* name, LinkState 
   *x_right -= 8;
 }
 
-void Paint(State& st) {
-  if (!st.pixels || st.width < 64 || st.height < 64)
-    return;
-  cairo_surface_t* cs = cairo_image_surface_create_for_data(static_cast<unsigned char*>(st.pixels),
-                                                            CAIRO_FORMAT_ARGB32,
-                                                            st.width,
-                                                            st.height,
-                                                            st.width * 4);
-  cairo_t* cr = cairo_create(cs);
-
-  // Dark Hub shell (matches PLNA OS HUD).
-  cairo_set_source_rgb(cr, 0.027, 0.039, 0.059);
-  cairo_paint(cr);
-
-  cairo_rectangle(cr, 0, 0, kSideW, st.height);
-  cairo_set_source_rgb(cr, 0.035, 0.048, 0.070);
-  cairo_fill(cr);
-  cairo_set_source_rgb(cr, 0.08, 0.12, 0.10);
-  cairo_set_line_width(cr, 1.0);
-  cairo_move_to(cr, kSideW - 0.5, 0);
-  cairo_line_to(cr, kSideW - 0.5, st.height);
-  cairo_stroke(cr);
-
-  cairo_set_source_rgb(cr, 0.22, 1.0, 0.08);
-  cairo_set_font_size(cr, 22);
-  cairo_move_to(cr, 24, 42);
-  cairo_show_text(cr, "PLNA");
-  cairo_set_source_rgb(cr, 0.55, 0.65, 0.58);
-  cairo_set_font_size(cr, 12);
-  cairo_move_to(cr, 24, 62);
-  cairo_show_text(cr, "Store  ·  devopstem");
-
-  DrawNavItem(cr, 0, "Home", st.nav == DashNav::Home);
-  DrawNavItem(cr, 1, "Installed", st.nav == DashNav::Installed);
-  DrawNavItem(cr, 2, "Catalog", st.nav == DashNav::Catalog);
-  DrawNavItem(cr, 3, "Updates", st.nav == DashNav::Updates);
-  DrawNavItem(cr, 4, "Enroll", st.nav == DashNav::Enroll);
-  DrawNavItem(cr, 5, "Settings", st.nav == DashNav::Settings);
-
-  // Broker health — top-right (admin glance).
-  int pill_x = st.width - 16;
-  DrawLinkPill(cr, &pill_x, 14, "netd", st.netd_link);
-  DrawLinkPill(cr, &pill_x, 14, "ipcd", st.ipcd_link);
-
-  const std::string& line = (st.nav == DashNav::Enroll)    ? st.status
-                            : (st.nav == DashNav::Updates) ? st.update_status
-                                                           : st.store_status;
-  cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
-  cairo_set_font_size(cr, 12);
-  cairo_move_to(cr, kContentX, 48);
-  cairo_show_text(cr, Clip(line, 70).c_str());
-
-  const double card_a = 0.08, card_b = 0.10, card_c = 0.14;
-  const double card_a2 = 0.09, card_b2 = 0.12, card_c2 = 0.11;
-
+void PaintNavPages(cairo_t* cr,
+                   State& st,
+                   double card_a,
+                   double card_b,
+                   double card_c,
+                   double card_a2,
+                   double card_b2,
+                   double card_c2) {
   if (st.nav == DashNav::Home) {
     const std::string apps_sub = std::to_string(st.installed.size()) + " on device";
     const std::string cat_sub = std::to_string(st.store_rows.size()) + " signed";
@@ -1331,6 +1288,64 @@ void Paint(State& st) {
     cairo_move_to(cr, kBtnX, 230);
     cairo_show_text(cr, Clip(meta, 40).c_str());
   }
+}
+
+void Paint(State& st) {
+  if (!st.pixels || st.width < 64 || st.height < 64)
+    return;
+  cairo_surface_t* cs = cairo_image_surface_create_for_data(static_cast<unsigned char*>(st.pixels),
+                                                            CAIRO_FORMAT_ARGB32,
+                                                            st.width,
+                                                            st.height,
+                                                            st.width * 4);
+  cairo_t* cr = cairo_create(cs);
+
+  // Dark Hub shell (matches PLNA OS HUD).
+  cairo_set_source_rgb(cr, 0.027, 0.039, 0.059);
+  cairo_paint(cr);
+
+  cairo_rectangle(cr, 0, 0, kSideW, st.height);
+  cairo_set_source_rgb(cr, 0.035, 0.048, 0.070);
+  cairo_fill(cr);
+  cairo_set_source_rgb(cr, 0.08, 0.12, 0.10);
+  cairo_set_line_width(cr, 1.0);
+  cairo_move_to(cr, kSideW - 0.5, 0);
+  cairo_line_to(cr, kSideW - 0.5, st.height);
+  cairo_stroke(cr);
+
+  cairo_set_source_rgb(cr, 0.22, 1.0, 0.08);
+  cairo_set_font_size(cr, 22);
+  cairo_move_to(cr, 24, 42);
+  cairo_show_text(cr, "PLNA");
+  cairo_set_source_rgb(cr, 0.55, 0.65, 0.58);
+  cairo_set_font_size(cr, 12);
+  cairo_move_to(cr, 24, 62);
+  cairo_show_text(cr, "Store  ·  devopstem");
+
+  DrawNavItem(cr, 0, "Home", st.nav == DashNav::Home);
+  DrawNavItem(cr, 1, "Installed", st.nav == DashNav::Installed);
+  DrawNavItem(cr, 2, "Catalog", st.nav == DashNav::Catalog);
+  DrawNavItem(cr, 3, "Updates", st.nav == DashNav::Updates);
+  DrawNavItem(cr, 4, "Enroll", st.nav == DashNav::Enroll);
+  DrawNavItem(cr, 5, "Settings", st.nav == DashNav::Settings);
+
+  // Broker health — top-right (admin glance).
+  int pill_x = st.width - 16;
+  DrawLinkPill(cr, &pill_x, 14, "netd", st.netd_link);
+  DrawLinkPill(cr, &pill_x, 14, "ipcd", st.ipcd_link);
+
+  const std::string& line = (st.nav == DashNav::Enroll)    ? st.status
+                            : (st.nav == DashNav::Updates) ? st.update_status
+                                                           : st.store_status;
+  cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
+  cairo_set_font_size(cr, 12);
+  cairo_move_to(cr, kContentX, 48);
+  cairo_show_text(cr, Clip(line, 70).c_str());
+
+  const double card_a = 0.08, card_b = 0.10, card_c = 0.14;
+  const double card_a2 = 0.09, card_b2 = 0.12, card_c2 = 0.11;
+
+  PaintNavPages(cr, st, card_a, card_b, card_c, card_a2, card_b2, card_c2);
 
   cairo_destroy(cr);
   cairo_surface_destroy(cs);

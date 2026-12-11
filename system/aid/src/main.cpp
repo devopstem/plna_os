@@ -26,83 +26,99 @@ void OnSignal(int) {
 // Local LLM worker (ADR-010). Scaffold: rule NLU when GGUF absent.
 // When PLNA_WITH_VOICE_ENGINES lands, llama.cpp loads /plna/voice/llm/*.gguf
 // and must still emit allowlisted plna.intent.* JSON only — never shell/apt.
+plna::ipc::Response HandleStatus(const plna::ipc::BackendRequest& req,
+                                 const plna::voice::ModelPaths& paths,
+                                 const plna::voice::ModelPresence& presence) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  resp.ok = true;
+  resp.body = {
+      {"service", "aid"},
+      {"version", 1},
+      {"role", "offline-llm-intent"},
+      {"engine",
+       plna::voice::VoiceEnginesLinked() && presence.llm
+           ? "gguf"
+           : (presence.llm ? "gguf-pending-link" : "rules-fallback")},
+      {"engines_linked", plna::voice::VoiceEnginesLinked()},
+      {"models",
+       {{"asr", presence.asr},
+        {"llm", presence.llm},
+        {"tts", presence.tts},
+        {"detail", presence.detail}}},
+      {"llm_path", paths.llm_model},
+      {"raw_shell", false},
+      {"intent_catalog", plna::catalog::BuiltinIntents().size()},
+      {"methods", {"status", "complete_intent"}},
+  };
+  return resp;
+}
+
+plna::ipc::Response HandleCompleteIntent(const plna::ipc::BackendRequest& req,
+                                         const plna::voice::ModelPaths& paths,
+                                         const plna::voice::ModelPresence& presence) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  const std::string transcript = req.body.value("transcript", std::string());
+  if (transcript.empty()) {
+    resp.ok = false;
+    resp.error = "transcript required";
+    return resp;
+  }
+  nlohmann::json out = plna::voice::InferIntentRules(transcript);
+  out["llm_weights"] = presence.llm;
+  if (plna::voice::VoiceEnginesLinked() && presence.llm) {
+    const auto eng = plna::voice::CompleteIntentLlm(paths.llm_model, transcript);
+    if (eng.ok) {
+      try {
+        auto parsed = nlohmann::json::parse(eng.text);
+        if (parsed.is_object() && parsed.contains("intent")) {
+          out = std::move(parsed);
+          out["engine"] = "gguf";
+          out["transcript"] = transcript;
+          if (!out.contains("slots"))
+            out["slots"] = nlohmann::json::object();
+          if (!out.contains("reply"))
+            out["reply"] = "";
+        }
+      } catch (const std::exception& ex) {
+        out["note"] =
+            std::string("llm JSON rejected: ") + ex.what() + " raw=" + eng.text.substr(0, 180);
+      }
+    } else {
+      out["note"] = eng.error.empty() ? "llm failed; used rules-fallback" : eng.error;
+    }
+  } else if (presence.llm) {
+    out["note"] = "GGUF present but engine not linked; used rules-fallback";
+  }
+  const std::string intent = out.value("intent", "");
+  if (!plna::voice::IntentAllowed(intent)) {
+    resp.ok = false;
+    resp.error = "DENIED: intent not allowlisted";
+    return resp;
+  }
+  if (auto cmd = plna::catalog::IntentToCommand(intent)) {
+    out["command"] = *cmd;
+  } else {
+    out.erase("command");
+  }
+  resp.ok = true;
+  resp.body = std::move(out);
+  return resp;
+}
+
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   const auto paths = plna::voice::ResolveModelPaths(root.string());
   const auto presence = plna::voice::ProbeModels(paths);
   try {
-    if (req.method == "status") {
-      resp.ok = true;
-      resp.body = {
-          {"service", "aid"},
-          {"version", 1},
-          {"role", "offline-llm-intent"},
-          {"engine",
-           plna::voice::VoiceEnginesLinked() && presence.llm
-               ? "gguf"
-               : (presence.llm ? "gguf-pending-link" : "rules-fallback")},
-          {"engines_linked", plna::voice::VoiceEnginesLinked()},
-          {"models",
-           {{"asr", presence.asr},
-            {"llm", presence.llm},
-            {"tts", presence.tts},
-            {"detail", presence.detail}}},
-          {"llm_path", paths.llm_model},
-          {"raw_shell", false},
-          {"intent_catalog", plna::catalog::BuiltinIntents().size()},
-          {"methods", {"status", "complete_intent"}},
-      };
-    } else if (req.method == "complete_intent") {
-      const std::string transcript = req.body.value("transcript", std::string());
-      if (transcript.empty()) {
-        resp.ok = false;
-        resp.error = "transcript required";
-        return resp;
-      }
-      nlohmann::json out = plna::voice::InferIntentRules(transcript);
-      out["llm_weights"] = presence.llm;
-      if (plna::voice::VoiceEnginesLinked() && presence.llm) {
-        const auto eng = plna::voice::CompleteIntentLlm(paths.llm_model, transcript);
-        if (eng.ok) {
-          try {
-            auto parsed = nlohmann::json::parse(eng.text);
-            if (parsed.is_object() && parsed.contains("intent")) {
-              out = std::move(parsed);
-              out["engine"] = "gguf";
-              out["transcript"] = transcript;
-              if (!out.contains("slots"))
-                out["slots"] = nlohmann::json::object();
-              if (!out.contains("reply"))
-                out["reply"] = "";
-            }
-          } catch (const std::exception& ex) {
-            out["note"] =
-                std::string("llm JSON rejected: ") + ex.what() + " raw=" + eng.text.substr(0, 180);
-          }
-        } else {
-          out["note"] = eng.error.empty() ? "llm failed; used rules-fallback" : eng.error;
-        }
-      } else if (presence.llm) {
-        out["note"] = "GGUF present but engine not linked; used rules-fallback";
-      }
-      const std::string intent = out.value("intent", "");
-      if (!plna::voice::IntentAllowed(intent)) {
-        resp.ok = false;
-        resp.error = "DENIED: intent not allowlisted";
-        return resp;
-      }
-      if (auto cmd = plna::catalog::IntentToCommand(intent)) {
-        out["command"] = *cmd;
-      } else {
-        out.erase("command");
-      }
-      resp.ok = true;
-      resp.body = std::move(out);
-    } else {
-      resp.ok = false;
-      resp.error = "unknown method";
-    }
+    if (req.method == "status")
+      return HandleStatus(req, paths, presence);
+    if (req.method == "complete_intent")
+      return HandleCompleteIntent(req, paths, presence);
+    resp.ok = false;
+    resp.error = "unknown method";
   } catch (const std::exception& ex) {
     resp.ok = false;
     resp.error = ex.what();

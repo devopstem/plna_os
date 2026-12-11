@@ -340,143 +340,169 @@ std::vector<uint8_t> MakeStillPng(const std::string& package, int w, int h) {
   return bytes;
 }
 
+plna::ipc::Response HandleStatus(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  const auto nodes = ListVideoNodes();
+  nlohmann::json probes = nlohmann::json::array();
+  for (const auto& n : nodes)
+    probes.push_back(ProbeV4L2(n));
+  resp.ok = true;
+  resp.body = {
+      {"service", "camerad"},
+      {"version", 2},
+      {"mode", "still-first"},
+      {"video_nodes", nodes},
+      {"v4l2", probes},
+      {"methods", {"status", "list_devices", "capture_still", "decode_qr"}},
+  };
+  return resp;
+}
+
+plna::ipc::Response HandleListDevices(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  nlohmann::json devices = nlohmann::json::array();
+  for (const auto& n : ListVideoNodes()) {
+    auto p = ProbeV4L2(n);
+    p["mediated"] = true;
+    devices.push_back(p);
+  }
+  if (devices.empty()) {
+    devices.push_back({{"path", "synthetic:plna-still"}, {"mediated", true}});
+  }
+  resp.ok = true;
+  resp.body = {{"devices", devices}};
+  return resp;
+}
+
+plna::ipc::Response HandleCaptureStill(const plna::ipc::BackendRequest& req) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  int w = req.body.value("width", 640);
+  int h = req.body.value("height", 480);
+  if (w < 16)
+    w = 16;
+  if (h < 16)
+    h = 16;
+  if (w > 4096)
+    w = 4096;
+  if (h > 4096)
+    h = 4096;
+  // Full V4L2 frame grab → PNG is next; mediated synthetic until then,
+  // but we report real V4L2 presence via ProbeV4L2.
+  auto png = MakeStillPng(req.package, w, h);
+  const auto nodes = ListVideoNodes();
+  std::string source = "synthetic";
+  if (!nodes.empty()) {
+    source = "synthetic+v4l2-present";
+    auto p = ProbeV4L2(nodes.front());
+    if (p.value("open", false))
+      source = "synthetic+v4l2-open-ok";
+  }
+  resp.ok = true;
+  resp.body = {
+      {"mime", "image/png"},
+      {"width", w},
+      {"height", h},
+      {"bytes", png.size()},
+      {"png_b64", plna::crypto::Base64Encode(png)},
+      {"source", source},
+  };
+  return resp;
+}
+
+plna::ipc::Response HandleDecodeQr(const plna::ipc::BackendRequest& req, const fs::path& root) {
+  plna::ipc::Response resp;
+  resp.id = req.id;
+  if (!req.body.is_object()) {
+    resp.ok = false;
+    resp.error = "DENIED: body";
+    return resp;
+  }
+  std::string png_b64;
+  std::string png_path;
+  if (req.body.contains("png_b64") && !req.body["png_b64"].is_null()) {
+    if (!req.body["png_b64"].is_string()) {
+      resp.ok = false;
+      resp.error = "DENIED: png_b64";
+      return resp;
+    }
+    png_b64 = req.body["png_b64"].get<std::string>();
+  }
+  if (req.body.contains("png_path") && !req.body["png_path"].is_null()) {
+    if (!req.body["png_path"].is_string()) {
+      resp.ok = false;
+      resp.error = "DENIED: png_path";
+      return resp;
+    }
+    png_path = req.body["png_path"].get<std::string>();
+  }
+  const bool has_b64 = !png_b64.empty();
+  const bool has_path = !png_path.empty();
+  if (has_b64 && has_path) {
+    resp.ok = false;
+    resp.error = "DENIED: ambiguous";
+    return resp;
+  }
+  if (!has_b64 && !has_path) {
+    resp.ok = false;
+    resp.error = "DENIED: body";
+    return resp;
+  }
+  std::vector<uint8_t> png;
+  if (has_b64) {
+    if (png_b64.size() > kMaxPngBytes * 2) {
+      resp.ok = false;
+      resp.error = "DENIED: png_b64";
+      return resp;
+    }
+    png = plna::crypto::Base64Decode(png_b64);
+    if (png.empty() || png.size() > kMaxPngBytes) {
+      resp.ok = false;
+      resp.error = "DENIED: png_b64";
+      return resp;
+    }
+  } else {
+    fs::path jailed;
+    std::string jail_err;
+    if (!ResolvePngUnderRoot(root, png_path, jailed, jail_err)) {
+      resp.ok = false;
+      resp.error = jail_err;
+      return resp;
+    }
+    if (!ReadRegularFile(jailed, png, jail_err)) {
+      resp.ok = false;
+      resp.error = jail_err;
+      return resp;
+    }
+  }
+  std::vector<std::string> texts;
+  std::string dec_err;
+  if (!DecodePngQr(png, texts, dec_err)) {
+    resp.ok = false;
+    resp.error = dec_err.empty() ? "DENIED: decode" : dec_err;
+    return resp;
+  }
+  resp.ok = true;
+  resp.body = {{"texts", texts}, {"count", texts.size()}};
+  return resp;
+}
+
 plna::ipc::Response Handle(const plna::ipc::BackendRequest& req, const fs::path& root) {
   plna::ipc::Response resp;
   resp.id = req.id;
   try {
-    if (req.method == "status") {
-      const auto nodes = ListVideoNodes();
-      nlohmann::json probes = nlohmann::json::array();
-      for (const auto& n : nodes)
-        probes.push_back(ProbeV4L2(n));
-      resp.ok = true;
-      resp.body = {
-          {"service", "camerad"},
-          {"version", 2},
-          {"mode", "still-first"},
-          {"video_nodes", nodes},
-          {"v4l2", probes},
-          {"methods", {"status", "list_devices", "capture_still", "decode_qr"}},
-      };
-    } else if (req.method == "list_devices") {
-      nlohmann::json devices = nlohmann::json::array();
-      for (const auto& n : ListVideoNodes()) {
-        auto p = ProbeV4L2(n);
-        p["mediated"] = true;
-        devices.push_back(p);
-      }
-      if (devices.empty()) {
-        devices.push_back({{"path", "synthetic:plna-still"}, {"mediated", true}});
-      }
-      resp.ok = true;
-      resp.body = {{"devices", devices}};
-    } else if (req.method == "capture_still") {
-      int w = req.body.value("width", 640);
-      int h = req.body.value("height", 480);
-      if (w < 16)
-        w = 16;
-      if (h < 16)
-        h = 16;
-      if (w > 4096)
-        w = 4096;
-      if (h > 4096)
-        h = 4096;
-      // Full V4L2 frame grab → PNG is next; mediated synthetic until then,
-      // but we report real V4L2 presence via ProbeV4L2.
-      auto png = MakeStillPng(req.package, w, h);
-      const auto nodes = ListVideoNodes();
-      std::string source = "synthetic";
-      if (!nodes.empty()) {
-        source = "synthetic+v4l2-present";
-        auto p = ProbeV4L2(nodes.front());
-        if (p.value("open", false))
-          source = "synthetic+v4l2-open-ok";
-      }
-      resp.ok = true;
-      resp.body = {
-          {"mime", "image/png"},
-          {"width", w},
-          {"height", h},
-          {"bytes", png.size()},
-          {"png_b64", plna::crypto::Base64Encode(png)},
-          {"source", source},
-      };
-    } else if (req.method == "decode_qr") {
-      if (!req.body.is_object()) {
-        resp.ok = false;
-        resp.error = "DENIED: body";
-        return resp;
-      }
-      std::string png_b64;
-      std::string png_path;
-      if (req.body.contains("png_b64") && !req.body["png_b64"].is_null()) {
-        if (!req.body["png_b64"].is_string()) {
-          resp.ok = false;
-          resp.error = "DENIED: png_b64";
-          return resp;
-        }
-        png_b64 = req.body["png_b64"].get<std::string>();
-      }
-      if (req.body.contains("png_path") && !req.body["png_path"].is_null()) {
-        if (!req.body["png_path"].is_string()) {
-          resp.ok = false;
-          resp.error = "DENIED: png_path";
-          return resp;
-        }
-        png_path = req.body["png_path"].get<std::string>();
-      }
-      const bool has_b64 = !png_b64.empty();
-      const bool has_path = !png_path.empty();
-      if (has_b64 && has_path) {
-        resp.ok = false;
-        resp.error = "DENIED: ambiguous";
-        return resp;
-      }
-      if (!has_b64 && !has_path) {
-        resp.ok = false;
-        resp.error = "DENIED: body";
-        return resp;
-      }
-      std::vector<uint8_t> png;
-      if (has_b64) {
-        if (png_b64.size() > kMaxPngBytes * 2) {
-          resp.ok = false;
-          resp.error = "DENIED: png_b64";
-          return resp;
-        }
-        png = plna::crypto::Base64Decode(png_b64);
-        if (png.empty() || png.size() > kMaxPngBytes) {
-          resp.ok = false;
-          resp.error = "DENIED: png_b64";
-          return resp;
-        }
-      } else {
-        fs::path jailed;
-        std::string jail_err;
-        if (!ResolvePngUnderRoot(root, png_path, jailed, jail_err)) {
-          resp.ok = false;
-          resp.error = jail_err;
-          return resp;
-        }
-        if (!ReadRegularFile(jailed, png, jail_err)) {
-          resp.ok = false;
-          resp.error = jail_err;
-          return resp;
-        }
-      }
-      std::vector<std::string> texts;
-      std::string dec_err;
-      if (!DecodePngQr(png, texts, dec_err)) {
-        resp.ok = false;
-        resp.error = dec_err.empty() ? "DENIED: decode" : dec_err;
-        return resp;
-      }
-      resp.ok = true;
-      resp.body = {{"texts", texts}, {"count", texts.size()}};
-    } else {
-      resp.ok = false;
-      resp.error = "unknown method";
-    }
+    if (req.method == "status")
+      return HandleStatus(req);
+    if (req.method == "list_devices")
+      return HandleListDevices(req);
+    if (req.method == "capture_still")
+      return HandleCaptureStill(req);
+    if (req.method == "decode_qr")
+      return HandleDecodeQr(req, root);
+    resp.ok = false;
+    resp.error = "unknown method";
   } catch (const std::exception& ex) {
     resp.ok = false;
     resp.error = ex.what();

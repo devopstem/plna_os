@@ -20,6 +20,7 @@
 
 #include "hub_claim.hpp"
 #include "scancode_text.hpp"
+#include "wl_util.hpp"
 
 namespace fs = std::filesystem;
 using json = nlohmann::json;
@@ -52,17 +53,6 @@ constexpr double kSecBtnY = 228;
 constexpr double kSecCardY = 288;
 constexpr double kDangerWarnY = 228;
 constexpr double kDangerBtnY = 318;
-
-void Scrub(std::string* s) {
-  if (!s || s->empty())
-    return;
-  explicit_bzero(s->data(), s->size());
-  s->clear();
-}
-
-bool Hit(double x, double y, double bx, double by, double w, double h) {
-  return x >= bx && x <= bx + w && y >= by && y <= by + h;
-}
 
 int NavY(int i) {
   return kNavY0 + i * (kNavH + kNavGap);

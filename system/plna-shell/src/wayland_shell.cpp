@@ -1279,6 +1279,66 @@ void DrawHubHome(cairo_t* cr, State& st) {
   }
 }
 
+void PaintBlankDeviceOobe(cairo_t* cr, State& st) {
+  DrawGlassPanel(cr, 48, 140, st.width - 96, st.height - 200, 0.88);
+  cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g, st.theme.accent_b);
+  cairo_set_font_size(cr, 26);
+  cairo_move_to(cr, 72, 180);
+  cairo_show_text(cr, "BLANK DEVICE · OOBE");
+  cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
+  cairo_set_font_size(cr, 14);
+  cairo_move_to(cr, 72, 210);
+  cairo_show_text(cr, st.oobe.status.c_str());
+  if (st.oobe.step == OobeStep::Language) {
+    cairo_rectangle(cr, 72, 230, 120, 44);
+    cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.35);
+    cairo_fill(cr);
+    cairo_rectangle(cr, 220, 230, 120, 44);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
+    cairo_move_to(cr, 110, 258);
+    cairo_show_text(cr, "EN");
+    cairo_move_to(cr, 260, 258);
+    cairo_show_text(cr, "RU");
+  } else if (st.oobe.step == OobeStep::Network) {
+    auto ssids = ListTrustedSsids(st.root);
+    for (size_t i = 0; i < ssids.size(); ++i) {
+      const double top = 230.0 + static_cast<double>(i) * 40.0;
+      cairo_rectangle(cr, 72, top, 360, 36);
+      cairo_set_source_rgba(
+          cr, 0.22, 1.0, 0.08, i == static_cast<size_t>(st.oobe.wifi_index) ? 0.45 : 0.2);
+      cairo_fill(cr);
+      cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+      cairo_move_to(cr, 88, top + 24);
+      cairo_show_text(cr, ssids[i].c_str());
+    }
+  } else if (st.oobe.step == OobeStep::Enroll) {
+    cairo_rectangle(cr, 72, 280, 200, 44);
+    cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.4);
+    cairo_fill(cr);
+    cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
+    cairo_move_to(cr, 120, 308);
+    cairo_show_text(cr, "APPLY");
+  } else if (st.oobe.step == OobeStep::Pin) {
+    const char* labels[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "OK"};
+    for (int row = 0; row < 4; ++row) {
+      for (int col = 0; col < 3; ++col) {
+        const double bx = 72 + col * 70;
+        const double by = 230 + row * 50;
+        cairo_rectangle(cr, bx, by, 60, 40);
+        cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
+        cairo_fill(cr);
+        cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
+        cairo_move_to(cr, bx + 18, by + 26);
+        cairo_show_text(cr, labels[row * 3 + col]);
+      }
+    }
+    std::string masked(st.oobe.focus_path ? st.oobe.pin.size() : st.oobe.pin_confirm.size(), '*');
+    cairo_move_to(cr, 300, 250);
+    cairo_show_text(cr, masked.c_str());
+  }
+}
+
 void Paint(State& st) {
   if (st.width < 64 || st.height < 64)
     return;
@@ -1839,63 +1899,7 @@ void Paint(State& st) {
       cairo_show_text(cr, hello);
     }
   } else if (st.blank_device) {
-    DrawGlassPanel(cr, 48, 140, st.width - 96, st.height - 200, 0.88);
-    cairo_set_source_rgb(cr, st.theme.accent_r, st.theme.accent_g, st.theme.accent_b);
-    cairo_set_font_size(cr, 26);
-    cairo_move_to(cr, 72, 180);
-    cairo_show_text(cr, "BLANK DEVICE · OOBE");
-    cairo_set_source_rgb(cr, 0.9, 0.95, 0.9);
-    cairo_set_font_size(cr, 14);
-    cairo_move_to(cr, 72, 210);
-    cairo_show_text(cr, st.oobe.status.c_str());
-    if (st.oobe.step == OobeStep::Language) {
-      cairo_rectangle(cr, 72, 230, 120, 44);
-      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.35);
-      cairo_fill(cr);
-      cairo_rectangle(cr, 220, 230, 120, 44);
-      cairo_fill(cr);
-      cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
-      cairo_move_to(cr, 110, 258);
-      cairo_show_text(cr, "EN");
-      cairo_move_to(cr, 260, 258);
-      cairo_show_text(cr, "RU");
-    } else if (st.oobe.step == OobeStep::Network) {
-      auto ssids = ListTrustedSsids(st.root);
-      for (size_t i = 0; i < ssids.size(); ++i) {
-        const double top = 230.0 + static_cast<double>(i) * 40.0;
-        cairo_rectangle(cr, 72, top, 360, 36);
-        cairo_set_source_rgba(
-            cr, 0.22, 1.0, 0.08, i == static_cast<size_t>(st.oobe.wifi_index) ? 0.45 : 0.2);
-        cairo_fill(cr);
-        cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-        cairo_move_to(cr, 88, top + 24);
-        cairo_show_text(cr, ssids[i].c_str());
-      }
-    } else if (st.oobe.step == OobeStep::Enroll) {
-      cairo_rectangle(cr, 72, 280, 200, 44);
-      cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.4);
-      cairo_fill(cr);
-      cairo_set_source_rgb(cr, 0.05, 0.1, 0.05);
-      cairo_move_to(cr, 120, 308);
-      cairo_show_text(cr, "APPLY");
-    } else if (st.oobe.step == OobeStep::Pin) {
-      const char* labels[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "CLR", "0", "OK"};
-      for (int row = 0; row < 4; ++row) {
-        for (int col = 0; col < 3; ++col) {
-          const double bx = 72 + col * 70;
-          const double by = 230 + row * 50;
-          cairo_rectangle(cr, bx, by, 60, 40);
-          cairo_set_source_rgba(cr, 0.22, 1.0, 0.08, 0.3);
-          cairo_fill(cr);
-          cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
-          cairo_move_to(cr, bx + 18, by + 26);
-          cairo_show_text(cr, labels[row * 3 + col]);
-        }
-      }
-      std::string masked(st.oobe.focus_path ? st.oobe.pin.size() : st.oobe.pin_confirm.size(), '*');
-      cairo_move_to(cr, 300, 250);
-      cairo_show_text(cr, masked.c_str());
-    }
+    PaintBlankDeviceOobe(cr, st);
   } else if (st.hub_home.active) {
     DrawHubHome(cr, st);
   } else if (st.kiosk.enabled) {
