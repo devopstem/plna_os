@@ -231,7 +231,8 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 - Enroll QR ≠ recovery share QR (`PLNA-RSHARE` ≠ enroll payload).
 - Caps after enroll are **scoped** (`iot.room.vip-12`, not whole-site GPIO by default).
 - Guest cannot reach hub store URLs except through the already-approved package list applied at enroll/update.
-- Custom store apps still require publisher signature + hub listing ([ADR-001](ADR-001-plna-os-architecture.md) Ed25519 install path).
+- Custom store apps still require publisher signature + hub listing ([ADR-001](ADR-001-plna-os-architecture.md) Ed25519 install path); install verify is the shared `VerifySignedPackageDir` gate ([ADR-013](ADR-013-plna-store.md)).
+- `plna-enroll apply` jails sysroot/cell/artifact paths (`PathUnderRoot` / `JoinUnder` / sealed absolute paths) and resolves `packaged` before `execv` — fail closed on traversal or odd argv.
 - No “TODO allow” stubs; no sideload for demos on device images.
 
 ---

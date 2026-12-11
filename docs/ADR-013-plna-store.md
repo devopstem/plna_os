@@ -177,4 +177,6 @@ Rules: pinned Cargo versions; `forbid(unsafe_code)` on store crates; no telemetr
 
 **Shipped (gap close):** `apps/hub_dashboard` mint/list via `plna-enroll` (no app sockets); OOBE Wayland seat + `ConnectWifiViaNetd`; enroll apply copies `hub_store/tls/hub.crt` → `data/system/hub.tls.crt`; OOBE can consume `camerad` `decode_qr` from `data/system/oobe_qr.png`.
 
+**Shipped (one verify gate):** C++ `plna_manifest::VerifySignedPackageDir` is the single signed-`.plna` layout/Ed25519/hash gate shared by `packaged` and shell OOBE — fail closed, no third independent verifier. Store gates (Rust `plna-store-core`) remain the Hub/Terminal catalog path; they do not replace this install TCB check.
+
 **OOBE (shell):** blank devices run `plna-shell` OOBE (lang → trusted Wi-Fi stub → enroll profile apply). Wayland shows BLANK DEVICE until enrolled.
