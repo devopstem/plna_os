@@ -71,7 +71,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure --parallel "$(nproc)"
 
       - name: Rust toolchain (Store / plna-stored)
-        uses: dtolnay/rust-toolchain@1.88.0
+        uses: dtolnay/rust-toolchain@1.120.0
         with:
           components: rustfmt, clippy
 
