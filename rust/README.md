@@ -1,6 +1,6 @@
 # PLNA Store (Rust) — ADR-013
 
-**PLNA OS v0.20.0** — Security by **devopstem**. Unified `.plna` format; Hub vs Terminal **modes**. See also root [SECURITY.md](../SECURITY.md) and [system requirements](../docs/SYSTEM-REQUIREMENTS.md) (Hub PC **4 GB / 64 GB** min).
+**PLNA OS v0.21.0** — Security by **devopstem**. Unified `.plna` format; Hub vs Terminal **modes**. See also root [SECURITY.md](../SECURITY.md) and [system requirements](../docs/SYSTEM-REQUIREMENTS.md) (Hub PC **4 GB / 64 GB** min).
 
 Supply-chain gate: [`deny.toml`](deny.toml) — `cargo deny check` (wired in `scripts/ci_rust_store.sh`).
 
