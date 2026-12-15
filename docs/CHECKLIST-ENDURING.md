@@ -43,7 +43,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Claimed Hub Home **starts locked**; missing `owner_pin.json` after claim ≠ unlock
 - [x] Guests/cashiers never get owner PIN surface
 - [ ] Hardware-backed key store for site-hub seed on production Hub boards
-- [ ] Enroll profile revocation / site kill-switch story for lost Hub
+- [~] Device revoke CRL via Hub dashboard Fleet + `enroll.revoke` (ADR-014); lost **Hub** kill-switch still open
 - [x] Persisted enroll re-verified (sig + hub pub) before trusting caps (ipcd gate for IOT/GPIO/SESSION; brokers still Enforce*)
 - [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
@@ -166,8 +166,9 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 | 5 | Hub LAN Store pin + TLS field path | **Done** (claim `EnsureHubTls` + `hub.tls.pin` → mint `tls_pin_sha256`; port 8743; `scripts/run_hub_store.sh`) |
 | 6 | ipcd re-verify persisted enroll for IOT/GPIO/SESSION | **Done** |
 | 7 | Hub dashboard enroll QR + room/lane presets | **Done** |
+| 8 | Hub dashboard Fleet revoke (`enroll.revoke`) | **Done** |
 
-Next recommended: Hub operator revoke UI / richer rooms UI (ADR-013 follow-ups).
+Next recommended: richer rooms UI / lost-Hub kill-switch / `sync_remote`.
 
 ---
 
