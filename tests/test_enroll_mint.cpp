@@ -10,6 +10,7 @@
 #include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/hub_tls.hpp"
 
 #include "test_tmpdir.hpp"
 
@@ -57,12 +58,32 @@ int main() {
   req.hub_ipv4 = "192.168.1.10";
   req.hub_port = 8743;
 
+  // Claim-time TLS pin path: EnsureHubTls + hub.tls.pin → mint embeds tls_pin_sha256.
+  {
+    const fs::path store = root / "data" / "hub-store";
+    fs::create_directories(store);
+    std::string terr;
+    Require(plna::harden::EnsureHubTls(store, &terr), terr.c_str());
+    std::string pin;
+    Require(plna::harden::HubTlsPinSha256Hex(store, &pin, &terr), terr.c_str());
+    fs::create_directories(root / "data" / "system");
+    {
+      std::ofstream o(root / "data" / "system" / "hub.tls.pin", std::ios::trunc);
+      o << pin;
+      Require(static_cast<bool>(o), "write hub.tls.pin");
+    }
+  }
+
   auto mint = plna::catalog::MintEnrollProfile(root, req, now);
   Require(mint.ok, mint.error.c_str());
   Require(mint.profile.contains("nonce"), "nonce present");
   Require(plna::catalog::EnrollNonceFormatOk(mint.profile["nonce"].get<std::string>()),
           "nonce format");
   Require(mint.profile.value("exp", 0) == now + 300, "ttl 300");
+  Require(mint.profile.contains("hub"), "hub object");
+  Require(mint.profile["hub"].value("port", 0) == 8743, "hub port 8743");
+  Require(mint.profile["hub"].contains("tls_pin_sha256"), "tls pin in hub");
+  Require(mint.profile["hub"]["tls_pin_sha256"].get<std::string>().size() == 64, "pin len");
   const auto ver = plna::catalog::VerifyEnrollSigned(mint.profile, kp.public_key, now);
   Require(ver.ok, ver.error.c_str());
 

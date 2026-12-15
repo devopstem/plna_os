@@ -30,8 +30,9 @@ struct EnrollMintRequest {
   std::int64_t ttl_sec = kEnrollMintTtlDefaultSec;
   std::string hub_id;
   std::string hub_ipv4;
-  int hub_port = 8443;
+  int hub_port = 8743;  // plna-stored default (ADR-013)
   bool hub_tls = true;
+  std::string hub_tls_pin_sha256;  // optional; else load from data/system/hub.tls.pin
 };
 
 struct EnrollMintResult {

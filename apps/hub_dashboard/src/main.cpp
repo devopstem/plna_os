@@ -10,6 +10,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <poll.h>
 #include <string>
@@ -23,10 +24,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/client.hpp"
 #include "plna/ipc/socket_util.hpp"
 #include "plna/sdk/client.hpp"
 
+#include "qrcodegen.hpp"
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -83,8 +86,8 @@ enum class LinkState { Unknown, Online, Offline };
 struct Options {
   std::string enrolls_dir = "data/hub/enrolls";
   std::string hub_id = "site-hub-1";
-  std::string hub_ipv4 = "192.168.1.10";
-  int hub_port = 8443;
+  std::string hub_ipv4;  // filled via netd ifaces (LAN); 127.0.0.1 fallback
+  int hub_port = 8743;   // plna-stored default
   std::string role = "club.room";
   std::string site = "demo-site";
   std::string scope = "room-1";
@@ -101,6 +104,21 @@ struct Options {
   std::string install_ver;
   std::string ingest_path;
 };
+
+struct EnrollPreset {
+  const char* role;
+  const char* scope;
+  const char* name;
+  const char* label;
+};
+
+constexpr EnrollPreset kPresets[] = {
+    {"club.room", "vip-12", "VIP 12", "Club room"},
+    {"retail.self_checkout", "sco-03", "SCO 03", "Retail SCO"},
+    {"retail.pos", "pos-01", "POS 01", "Retail POS"},
+    {"home.zone", "zone-a", "Zone A", "Home zone"},
+};
+constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 
 struct StorePkg {
   std::string id;
@@ -121,6 +139,9 @@ struct State {
   int selected = 0;
   int selected_store = 0;
   int selected_installed = 0;
+  int preset_idx = 0;
+  int qr_size = 0;
+  std::vector<uint8_t> qr_modules;
   DashNav nav = DashNav::Home;
   LinkState ipcd_link = LinkState::Unknown;
   LinkState netd_link = LinkState::Unknown;
@@ -699,6 +720,98 @@ void RefreshList(State& st) {
     st.selected = 0;
 }
 
+std::string ResolveHubLanIpv4(const Options& opt) {
+  const auto res = BrokerCall(opt, kNetd, "ifaces", kNetwork, nlohmann::json::object());
+  if (!res.ok)
+    return {};
+  for (const auto& iface : res.body.value("ifaces", nlohmann::json::array())) {
+    if (!iface.is_object())
+      continue;
+    const auto name = iface.value("name", "");
+    const auto type = iface.value("type", "");
+    if (name == "lo" || type == "loopback")
+      continue;
+    for (const auto& ip : iface.value("ipv4", nlohmann::json::array())) {
+      if (!ip.is_string())
+        continue;
+      const auto s = ip.get<std::string>();
+      if (s.rfind("127.", 0) == 0 || s.rfind("169.254.", 0) == 0)
+        continue;
+      return s;
+    }
+  }
+  return {};
+}
+
+void EnsureHubEndpoint(Options* opt) {
+  if (!opt)
+    return;
+  if (opt->hub_port <= 0 || opt->hub_port > 65535)
+    opt->hub_port = 8743;
+  if (!opt->hub_ipv4.empty())
+    return;
+  opt->hub_ipv4 = ResolveHubLanIpv4(*opt);
+  if (opt->hub_ipv4.empty())
+    opt->hub_ipv4 = "127.0.0.1";
+}
+
+void ApplyEnrollPreset(State& st) {
+  const auto& p = kPresets[st.preset_idx % kPresetCount];
+  st.opt.role = p.role;
+  st.opt.scope = p.scope;
+  st.opt.name = p.name;
+  st.status = std::string("preset: ") + p.label;
+}
+
+void ClearQr(State& st) {
+  st.qr_size = 0;
+  st.qr_modules.clear();
+}
+
+bool LoadSelectedQr(State& st) {
+  ClearQr(st);
+  if (st.selected < 0 || st.selected >= static_cast<int>(st.profiles.size()))
+    return false;
+  fs::path path = fs::path(st.opt.enrolls_dir) / st.profiles[static_cast<size_t>(st.selected)];
+  if (!st.opt.root.empty() && !path.is_absolute())
+    path = fs::path(st.opt.root) / "data" / "hub" / "enrolls" /
+           st.profiles[static_cast<size_t>(st.selected)];
+  std::ifstream in(path);
+  if (!in) {
+    st.status = "DENIED: cannot read enroll profile";
+    return false;
+  }
+  nlohmann::json profile;
+  try {
+    profile = nlohmann::json::parse(in);
+  } catch (...) {
+    st.status = "DENIED: bad enroll JSON";
+    return false;
+  }
+  const std::string payload = plna::catalog::EnrollQrPayload(profile);
+  if (payload.empty() || payload.size() > 1200) {
+    st.status = "DENIED: enroll QR payload too large";
+    return false;
+  }
+  try {
+    const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    st.qr_size = qr.getSize();
+    st.qr_modules.assign(static_cast<size_t>(st.qr_size * st.qr_size), 0);
+    for (int y = 0; y < st.qr_size; ++y) {
+      for (int x = 0; x < st.qr_size; ++x) {
+        if (qr.getModule(x, y))
+          st.qr_modules[static_cast<size_t>(y * st.qr_size + x)] = 1;
+      }
+    }
+    st.status = "QR ready: " + st.profiles[static_cast<size_t>(st.selected)];
+    return true;
+  } catch (...) {
+    ClearQr(st);
+    st.status = "DENIED: QR encode failed";
+    return false;
+  }
+}
+
 bool MintProfile(State& st) {
   if (st.opt.token.empty()) {
     st.status = "DENIED: missing capability token";
@@ -709,6 +822,7 @@ bool MintProfile(State& st) {
     st.status = "DENIED: bad scope/role";
     return false;
   }
+  EnsureHubEndpoint(&st.opt);
   int ttl = st.opt.ttl_sec;
   if (ttl <= 0)
     ttl = 300;
@@ -737,6 +851,10 @@ bool MintProfile(State& st) {
     st.opt.enrolls_dir = (fs::path(st.opt.root) / "data" / "hub" / "enrolls").string();
   }
   RefreshList(st);
+  if (!st.profiles.empty()) {
+    st.selected = 0;
+    (void)LoadSelectedQr(st);
+  }
   return true;
 }
 
@@ -1282,12 +1400,37 @@ void PaintNavPages(cairo_t* cr,
                       card_c);
     }
     DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
+    DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "PRESET", true);
+    DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "SHOW QR", true);
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 12);
     const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
-                             "  hub=" + st.opt.hub_ipv4 + ":" + std::to_string(st.opt.hub_port);
-    cairo_move_to(cr, kBtnX, 230);
-    cairo_show_text(cr, Clip(meta, 40).c_str());
+                             "  hub=" + (st.opt.hub_ipv4.empty() ? "?" : st.opt.hub_ipv4) + ":" +
+                             std::to_string(st.opt.hub_port);
+    cairo_move_to(cr, kBtnX, 320);
+    cairo_show_text(cr, Clip(meta, 42).c_str());
+    const auto& preset = kPresets[st.preset_idx % kPresetCount];
+    cairo_move_to(cr, kBtnX, 338);
+    cairo_show_text(cr, Clip(std::string("preset: ") + preset.label, 42).c_str());
+    if (st.qr_size > 0 &&
+        st.qr_modules.size() == static_cast<size_t>(st.qr_size) * static_cast<size_t>(st.qr_size)) {
+      const int box = 200;
+      const int qx = kBtnX + (kBtnW - box) / 2;
+      const int qy = 360;
+      cairo_set_source_rgb(cr, 1, 1, 1);
+      cairo_rectangle(cr, qx - 6, qy - 6, box + 12, box + 12);
+      cairo_fill(cr);
+      const double cell = static_cast<double>(box) / static_cast<double>(st.qr_size);
+      cairo_set_source_rgb(cr, 0.02, 0.04, 0.03);
+      for (int y = 0; y < st.qr_size; ++y) {
+        for (int x = 0; x < st.qr_size; ++x) {
+          if (!st.qr_modules[static_cast<size_t>(y * st.qr_size + x)])
+            continue;
+          cairo_rectangle(cr, qx + x * cell, qy + y * cell, cell, cell);
+          cairo_fill(cr);
+        }
+      }
+    }
   }
 }
 
@@ -1592,10 +1735,24 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       Commit(*st);
       return;
     }
+    if (Hit(st->px, st->py, kBtnX, kBtn2, kBtnW, kBtnH)) {
+      st->preset_idx = (st->preset_idx + 1) % kPresetCount;
+      ApplyEnrollPreset(*st);
+      st->dirty = true;
+      Commit(*st);
+      return;
+    }
+    if (Hit(st->px, st->py, kBtnX, kBtn3, kBtnW, kBtnH)) {
+      (void)LoadSelectedQr(*st);
+      st->dirty = true;
+      Commit(*st);
+      return;
+    }
     for (size_t i = 0; i < st->profiles.size() && i < kMaxRows; ++i) {
       if (HitCard(st->px, st->py, static_cast<int>(i))) {
         st->selected = static_cast<int>(i);
         st->status = "selected " + st->profiles[i];
+        (void)LoadSelectedQr(*st);
         st->dirty = true;
         Commit(*st);
         return;
@@ -1912,6 +2069,7 @@ int main(int argc, char** argv) {
   if (st.opt.store_ingest)
     return HeadlessStoreIngest(st);
 
+  EnsureHubEndpoint(&st.opt);
   RefreshList(st);
   RefreshInstalled(st);
   RefreshBrokers(st);

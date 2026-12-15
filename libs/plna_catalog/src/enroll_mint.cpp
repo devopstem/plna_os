@@ -13,6 +13,7 @@
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/hub_tls.hpp"
 #include "plna/harden/path_jail.hpp"
 #include "plna/harden/tpm.hpp"
 
@@ -184,12 +185,56 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
     r.error = "DENIED: nonce entropy";
     return r;
   }
+  std::string tls_pin = req.hub_tls_pin_sha256;
+  if (tls_pin.empty()) {
+    fs::path pin_path;
+    if (JoinUnder(sysroot, fs::path("data") / "system" / "hub.tls.pin", &pin_path)) {
+      const int pfd = ::open(pin_path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+      if (pfd >= 0) {
+        char buf[72];
+        const ssize_t n = ::read(pfd, buf, sizeof(buf) - 1);
+        ::close(pfd);
+        if (n == 64) {
+          tls_pin.assign(buf, 64);
+          for (char& c : tls_pin) {
+            if (c >= 'A' && c <= 'F')
+              c = static_cast<char>(c - 'A' + 'a');
+          }
+        }
+      }
+    }
+  }
+  if (tls_pin.empty()) {
+    fs::path store;
+    if (JoinUnder(sysroot, fs::path("data") / "hub-store", &store)) {
+      std::string terr;
+      (void)plna::harden::HubTlsPinSha256Hex(store, &tls_pin, &terr);
+    }
+  }
+  if (!tls_pin.empty()) {
+    if (tls_pin.size() != 64) {
+      ScrubSeed(&seed);
+      r.error = "DENIED: hub tls_pin_sha256";
+      return r;
+    }
+    for (unsigned char c : tls_pin) {
+      const bool ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+      if (!ok) {
+        ScrubSeed(&seed);
+        r.error = "DENIED: hub tls_pin_sha256";
+        return r;
+      }
+    }
+  }
   const std::int64_t exp = now_unix + ttl;
   auto draft = MakeEnrollDraft(req.device_role, req.site_id, req.scope, req.room_name, exp);
   draft["nonce"] = nonce;
   if (!req.hub_id.empty() && !req.hub_ipv4.empty() && req.hub_port > 0 && req.hub_port <= 65535) {
-    draft["hub"] = nlohmann::json{
+    nlohmann::json hub{
         {"id", req.hub_id}, {"ipv4", req.hub_ipv4}, {"port", req.hub_port}, {"tls", req.hub_tls}};
+    if (!tls_pin.empty())
+      hub["tls_pin_sha256"] = tls_pin;
+    draft["hub"] = std::move(hub);
   }
   if (!SignEnrollProfile(draft, seed)) {
     ScrubSeed(&seed);

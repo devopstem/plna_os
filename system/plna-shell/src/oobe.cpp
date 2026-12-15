@@ -19,6 +19,7 @@
 #include "plna/catalog/enroll_bind.hpp"
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/hub_tls.hpp"
 #include "plna/harden/owner_pin.hpp"
 #include "plna/ipc/capability.hpp"
 #include "plna/ipc/frame.hpp"
@@ -851,6 +852,43 @@ bool InitHubStoreAfterClaim(const std::string& root,
     if (fs::is_symlink(subdir, ec) || fs::is_symlink(store, ec)) {
       if (error)
         *error = "DENIED: hub-store path is a symlink";
+      return false;
+    }
+  }
+  // Anchor Hub LAN TLS at claim (same pair plna-stored will reuse; no rotate).
+  {
+    std::string tls_err;
+    if (!plna::harden::EnsureHubTls(store, &tls_err)) {
+      if (error)
+        *error = tls_err.empty() ? "DENIED: hub tls" : tls_err;
+      return false;
+    }
+    std::string pin;
+    if (!plna::harden::HubTlsPinSha256Hex(store, &pin, &tls_err) || pin.size() != 64) {
+      if (error)
+        *error = tls_err.empty() ? "DENIED: hub tls pin" : tls_err;
+      return false;
+    }
+    fs::path pin_path;
+    if (!JoinUnderSysroot(root, fs::path("data") / "system" / "hub.tls.pin", &pin_path)) {
+      if (error)
+        *error = "DENIED: hub.tls.pin path";
+      return false;
+    }
+    fs::remove(pin_path, ec);
+    const int pfd =
+        ::open(pin_path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (pfd < 0) {
+      if (error)
+        *error = "DENIED: hub.tls.pin";
+      return false;
+    }
+    const ssize_t pn = ::write(pfd, pin.data(), pin.size());
+    ::close(pfd);
+    if (pn != 64) {
+      fs::remove(pin_path, ec);
+      if (error)
+        *error = "DENIED: hub.tls.pin write";
       return false;
     }
   }

@@ -2,9 +2,12 @@
 #include <filesystem>
 #include <iostream>
 
+#include "plna/harden/hub_tls.hpp"
 #include "plna/harden/policy.hpp"
 #include "plna/harden/selfcheck.hpp"
 #include "plna/harden/tpm.hpp"
+
+namespace fs = std::filesystem;
 
 int main() {
   assert(plna::harden::IsOemRestrictedPermission("plna.permission.VOICE_RAW"));
@@ -97,6 +100,29 @@ int main() {
   std::vector<std::uint8_t> out;
   assert(plna::harden::TpmUnseal(tpm_root.string(), "demo", out, terr));
   assert(out == secret);
+
+  assert(plna::harden::PermissionRequiresPersistedEnroll("plna.permission.IOT_CONTROL"));
+  assert(plna::harden::PermissionRequiresPersistedEnroll("plna.permission.SESSION_WRITE"));
+  assert(!plna::harden::PermissionRequiresPersistedEnroll("plna.permission.NETWORK"));
+  assert(!plna::harden::PermissionRequiresPersistedEnroll("plna.permission.CAMERA_SCAN"));
+
+  {
+    const fs::path store = fs::temp_directory_path() / "plna-hub-tls-test" / "hub-store";
+    fs::remove_all(store.parent_path());
+    fs::create_directories(store);
+    std::string err;
+    assert(plna::harden::EnsureHubTls(store, &err));
+    assert(fs::is_regular_file(store / "tls" / "hub.crt"));
+    assert(fs::is_regular_file(store / "tls" / "hub.key"));
+    std::string pin1;
+    assert(plna::harden::HubTlsPinSha256Hex(store, &pin1, &err));
+    assert(pin1.size() == 64);
+    assert(plna::harden::EnsureHubTls(store, &err));  // no rotate
+    std::string pin2;
+    assert(plna::harden::HubTlsPinSha256Hex(store, &pin2, &err));
+    assert(pin1 == pin2);
+    fs::remove_all(store.parent_path());
+  }
 
   std::cout << "test_harden OK\n";
   return 0;

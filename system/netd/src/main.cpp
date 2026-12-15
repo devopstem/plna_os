@@ -9,10 +9,12 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <ifaddrs.h>
 #include <iostream>
 #include <memory>
 #include <mutex>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <openssl/ssl.h>
 #include <optional>
 #include <poll.h>
@@ -1092,9 +1094,51 @@ void HandleStatus(const plna::ipc::BackendRequest&, const fs::path&, plna::ipc::
   };
 }
 
+// Enrich sysfs iface list with IPv4 from getifaddrs (broker-owned; apps never call this).
+nlohmann::json IfacesWithIpv4() {
+  auto ifaces = plna::hal::ListNetworkInterfaces();
+  std::unordered_map<std::string, nlohmann::json> ipv4_by_name;
+  ifaddrs* head = nullptr;
+  if (::getifaddrs(&head) == 0) {
+    for (ifaddrs* p = head; p; p = p->ifa_next) {
+      if (!p->ifa_name || !p->ifa_addr || p->ifa_addr->sa_family != AF_INET)
+        continue;
+      char buf[INET_ADDRSTRLEN] = {};
+      const auto* sin = reinterpret_cast<sockaddr_in*>(p->ifa_addr);
+      if (!::inet_ntop(AF_INET, &sin->sin_addr, buf, sizeof(buf)))
+        continue;
+      const std::string name(p->ifa_name);
+      auto& arr = ipv4_by_name[name];
+      if (!arr.is_array())
+        arr = nlohmann::json::array();
+      bool dup = false;
+      for (const auto& x : arr) {
+        if (x.is_string() && x.get<std::string>() == buf) {
+          dup = true;
+          break;
+        }
+      }
+      if (!dup)
+        arr.push_back(buf);
+    }
+    ::freeifaddrs(head);
+  }
+  for (auto& iface : ifaces) {
+    if (!iface.is_object())
+      continue;
+    const auto name = iface.value("name", "");
+    const auto it = ipv4_by_name.find(name);
+    if (it != ipv4_by_name.end())
+      iface["ipv4"] = it->second;
+    else
+      iface["ipv4"] = nlohmann::json::array();
+  }
+  return ifaces;
+}
+
 void HandleIfaces(const plna::ipc::BackendRequest&, const fs::path&, plna::ipc::Response& resp) {
   resp.ok = true;
-  resp.body = {{"ifaces", plna::hal::ListNetworkInterfaces()}, {"hal", "sysfs"}};
+  resp.body = {{"ifaces", IfacesWithIpv4()}, {"hal", "sysfs+getifaddrs"}};
 }
 
 void HandleResolve(const plna::ipc::BackendRequest& req,

@@ -44,7 +44,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Guests/cashiers never get owner PIN surface
 - [ ] Hardware-backed key store for site-hub seed on production Hub boards
 - [ ] Enroll profile revocation / site kill-switch story for lost Hub
-- [!] Persisted enroll re-verified (sig + hub pub) before trusting caps
+- [x] Persisted enroll re-verified (sig + hub pub) before trusting caps (ipcd gate for IOT/GPIO/SESSION; brokers still Enforce*)
 - [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
 ---
@@ -84,7 +84,7 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Wi‑Fi: scan + associate mediated via `netd` → `nmcli` (trusted allowlist; no app raw net). No-NM hosts: DENIED unless `PLNA_DEMO=1` stub-demo
 - [ ] Field images: strip Wi‑Fi stub-demo path entirely (NM required)
 - [ ] Captive-portal / offline-first policy per vertical (club / retail / home)
-- [ ] Certificate / pin story for Hub LAN Store in field (not only loopback lab)
+- [x] Certificate / pin story for Hub LAN Store in field (claim TLS + signed `tls_pin_sha256`; LAN via `PLNA_HUB_LISTEN_ADDR`)
 - [!] Never teach apps “just open HTTPS” — always brokered `netd` / Store
 
 ---
@@ -94,6 +94,8 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Signed `.plna` only; publisher keys; catalog resign with hub seed ([ADR-013](ADR-013-plna-store.md))
 - [x] Multi-step Store gates (layout→manifest→permissions→abi→publisher→crypto→integrity); `verify_local` IPC
 - [x] One C++ install verify gate (`plna_manifest::VerifySignedPackageDir`) for `packaged` + OOBE — no parallel verifier story
+- [x] Persisted enroll re-verified at ipcd for IOT/GPIO/SESSION before forward
+- [x] Hub LAN Store: claim TLS + pin in signed enroll; store port 8743
 - [x] Headless Store errors: allowlisted literals only (no log injection / path echo)
 - [~] `updated` / OTA: scaffold until BSP ([ADR-003](ADR-003-verified-boot-ab-images.md))
 - [ ] Field OTA: signed payloads, A/B, automatic rollback on boot failure
@@ -161,9 +163,11 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 | 2 | Landlock mandatory on field images (strip demo bypass) | **Done** (runtime field gate + all `--no-*` → DEMO; compile-out follow-up) |
 | 3 | Rust `plna-stored` in CI | **Done** (`ci_rust_store.sh` + toolchain pin) |
 | 4 | Factory-reset / unenroll data matrix | **Done** (WipeSiteCell + verify-gone; terminal+Hub) |
-| 5 | Hub LAN Store pin + TLS field path | Open |
+| 5 | Hub LAN Store pin + TLS field path | **Done** (claim `EnsureHubTls` + `hub.tls.pin` → mint `tls_pin_sha256`; port 8743; `scripts/run_hub_store.sh`) |
+| 6 | ipcd re-verify persisted enroll for IOT/GPIO/SESSION | **Done** |
+| 7 | Hub dashboard enroll QR + room/lane presets | **Done** |
 
-Next recommended: **#5** (Hub LAN Store pin + TLS field path).
+Next recommended: Hub operator revoke UI / richer rooms UI (ADR-013 follow-ups).
 
 ---
 
