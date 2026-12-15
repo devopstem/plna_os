@@ -110,16 +110,16 @@ int main() {
     const fs::path store = fs::temp_directory_path() / "plna-hub-tls-test" / "hub-store";
     fs::remove_all(store.parent_path());
     fs::create_directories(store);
-    std::string err;
-    assert(plna::harden::EnsureHubTls(store, &err));
+    std::string tls_err;
+    assert(plna::harden::EnsureHubTls(store, &tls_err));
     assert(fs::is_regular_file(store / "tls" / "hub.crt"));
     assert(fs::is_regular_file(store / "tls" / "hub.key"));
     std::string pin1;
-    assert(plna::harden::HubTlsPinSha256Hex(store, &pin1, &err));
+    assert(plna::harden::HubTlsPinSha256Hex(store, &pin1, &tls_err));
     assert(pin1.size() == 64);
-    assert(plna::harden::EnsureHubTls(store, &err));  // no rotate
+    assert(plna::harden::EnsureHubTls(store, &tls_err));  // no rotate
     std::string pin2;
-    assert(plna::harden::HubTlsPinSha256Hex(store, &pin2, &err));
+    assert(plna::harden::HubTlsPinSha256Hex(store, &pin2, &tls_err));
     assert(pin1 == pin2);
     fs::remove_all(store.parent_path());
   }

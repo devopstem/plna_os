@@ -70,6 +70,8 @@ bool WriteBytesNofollowExcl(const std::filesystem::path& path,
   return true;
 }
 
+// Hub LAN Store leaf: P-256 ECDSA, CN=plna-hub, ~10y, PEM out.
+// Fail closed on any OpenSSL error; caller persists with O_NOFOLLOW.
 bool GenerateSelfSigned(std::string* crt_pem, std::string* key_pem, std::string* error) {
   EVP_PKEY* pkey = nullptr;
   EVP_PKEY_CTX* pctx = EVP_PKEY_CTX_new_id(EVP_PKEY_EC, nullptr);

@@ -138,35 +138,33 @@ void HandleClient(int cfd, const fs::path& root, std::string_view secret) {
     } else if (!plna::ipc::TokenAllows(claims, *required)) {
       resp.ok = false;
       resp.error = "DENIED: missing permission " + *required;
-    } else if (plna::harden::PermissionRequiresPersistedEnroll(*required)) {
-      const auto now = std::chrono::duration_cast<std::chrono::seconds>(
-                           std::chrono::system_clock::now().time_since_epoch())
-                           .count();
-      plna::catalog::EnrollBind bind;
-      const auto ev = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
-      if (!ev.ok) {
+    } else {
+      std::string enroll_deny;
+      if (plna::harden::PermissionRequiresPersistedEnroll(*required)) {
+        const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                             std::chrono::system_clock::now().time_since_epoch())
+                             .count();
+        plna::catalog::EnrollBind bind;
+        const auto ev = plna::catalog::VerifyPersistedEnroll(root, now, &bind);
+        if (!ev.ok) {
+          enroll_deny = "DENIED: enroll re-verify: " + ev.error;
+        } else if (!bind.present) {
+          enroll_deny = "DENIED: enroll required for " + *required;
+        }
+      }
+      if (!enroll_deny.empty()) {
         resp.ok = false;
-        resp.error = "DENIED: enroll re-verify: " + ev.error;
-      } else if (!bind.present) {
-        resp.ok = false;
-        resp.error = "DENIED: enroll required for " + *required;
+        resp.error = enroll_deny;
       } else if (plna::harden::IsOemRestrictedPermission(*required)) {
+        // Log verified claims only — never echo client-controlled req.service (S5145).
         std::cerr << "ipcd: OEM-restricted call package=" << claims.package << " perm=" << *required
-                  << " svc=" << req.service << std::endl;
+                  << std::endl;
         resp = ForwardToBackend(root, req, claims, secret);
         resp.id = req.id;
       } else {
         resp = ForwardToBackend(root, req, claims, secret);
         resp.id = req.id;
       }
-    } else if (plna::harden::IsOemRestrictedPermission(*required)) {
-      std::cerr << "ipcd: OEM-restricted call package=" << claims.package << " perm=" << *required
-                << " svc=" << req.service << std::endl;
-      resp = ForwardToBackend(root, req, claims, secret);
-      resp.id = req.id;
-    } else {
-      resp = ForwardToBackend(root, req, claims, secret);
-      resp.id = req.id;
     }
   } catch (const std::exception& ex) {
     resp.ok = false;

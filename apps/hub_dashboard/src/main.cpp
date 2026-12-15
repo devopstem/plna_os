@@ -891,14 +891,49 @@ void ClearQr(State& st) {
   st.qr_modules.clear();
 }
 
+bool SafeEnrollProfilePath(const State& st, fs::path* out) {
+  if (!out || st.selected < 0 || st.selected >= static_cast<int>(st.profiles.size()))
+    return false;
+  const std::string& name = st.profiles[static_cast<size_t>(st.selected)];
+  if (name.empty() || name.size() > 255 || name == "." || name == ".." ||
+      name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
+      name.find("..") != std::string::npos) {
+    return false;
+  }
+  for (unsigned char c : name) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-';
+    if (!ok)
+      return false;
+  }
+  fs::path base = st.opt.enrolls_dir;
+  if (!st.opt.root.empty() && !base.is_absolute())
+    base = fs::path(st.opt.root) / "data" / "hub" / "enrolls";
+  std::error_code ec;
+  if (!base.is_absolute()) {
+    base = fs::absolute(base, ec);
+    if (ec)
+      return false;
+  }
+  base = base.lexically_normal();
+  const fs::path cand = (base / name).lexically_normal();
+  const std::string base_s = base.string();
+  const std::string cand_s = cand.string();
+  if (cand_s.size() <= base_s.size() || cand_s.compare(0, base_s.size(), base_s) != 0 ||
+      cand_s[base_s.size()] != '/') {
+    return false;
+  }
+  *out = cand;
+  return true;
+}
+
 bool LoadSelectedQr(State& st) {
   ClearQr(st);
-  if (st.selected < 0 || st.selected >= static_cast<int>(st.profiles.size()))
+  fs::path path;
+  if (!SafeEnrollProfilePath(st, &path)) {
+    st.status = "DENIED: bad enroll path";
     return false;
-  fs::path path = fs::path(st.opt.enrolls_dir) / st.profiles[static_cast<size_t>(st.selected)];
-  if (!st.opt.root.empty() && !path.is_absolute())
-    path = fs::path(st.opt.root) / "data" / "hub" / "enrolls" /
-           st.profiles[static_cast<size_t>(st.selected)];
+  }
   std::ifstream in(path);
   if (!in) {
     st.status = "DENIED: cannot read enroll profile";
@@ -2204,55 +2239,81 @@ int HeadlessStoreIngest(const State& st) {
 
 int main(int argc, char** argv) {
   State st;
-  for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
-    if (a == "--enrolls-dir" && i + 1 < argc)
-      st.opt.enrolls_dir = argv[++i];
-    else if (a == "--hub-id" && i + 1 < argc)
-      st.opt.hub_id = argv[++i];
-    else if (a == "--hub-ipv4" && i + 1 < argc)
-      st.opt.hub_ipv4 = argv[++i];
-    else if (a == "--hub-port" && i + 1 < argc)
-      st.opt.hub_port = std::stoi(argv[++i]);
-    else if (a == "--role" && i + 1 < argc)
-      st.opt.role = argv[++i];
-    else if (a == "--site" && i + 1 < argc)
-      st.opt.site = argv[++i];
-    else if (a == "--scope" && i + 1 < argc) {
-      st.opt.scope = argv[++i];
-      if (st.opt.headless_revoke)
-        st.opt.revoke_scope = st.opt.scope;
-    } else if (a == "--name" && i + 1 < argc)
-      st.opt.name = argv[++i];
-    else if (a == "--ttl-sec" && i + 1 < argc)
-      st.opt.ttl_sec = std::stoi(argv[++i]);
-    else if (a == "--root" && i + 1 < argc)
-      st.opt.root = argv[++i];
-    else if (a == "--token" && i + 1 < argc)
-      st.opt.token = argv[++i];
-    else if (a == "--list")
+  int i = 1;
+  while (i < argc) {
+    const std::string a = argv[i++];
+    auto take = [&]() -> const char* {
+      if (i >= argc)
+        return nullptr;
+      return argv[i++];
+    };
+    if (a == "--enrolls-dir") {
+      if (const char* v = take())
+        st.opt.enrolls_dir = v;
+    } else if (a == "--hub-id") {
+      if (const char* v = take())
+        st.opt.hub_id = v;
+    } else if (a == "--hub-ipv4") {
+      if (const char* v = take())
+        st.opt.hub_ipv4 = v;
+    } else if (a == "--hub-port") {
+      if (const char* v = take())
+        st.opt.hub_port = std::stoi(v);
+    } else if (a == "--role") {
+      if (const char* v = take())
+        st.opt.role = v;
+    } else if (a == "--site") {
+      if (const char* v = take())
+        st.opt.site = v;
+    } else if (a == "--scope") {
+      if (const char* v = take()) {
+        st.opt.scope = v;
+        if (st.opt.headless_revoke)
+          st.opt.revoke_scope = st.opt.scope;
+      }
+    } else if (a == "--name") {
+      if (const char* v = take())
+        st.opt.name = v;
+    } else if (a == "--ttl-sec") {
+      if (const char* v = take())
+        st.opt.ttl_sec = std::stoi(v);
+    } else if (a == "--root") {
+      if (const char* v = take())
+        st.opt.root = v;
+    } else if (a == "--token") {
+      if (const char* v = take())
+        st.opt.token = v;
+    } else if (a == "--list")
       st.opt.headless_list = true;
     else if (a == "--mint")
       st.opt.headless_mint = true;
-    else if (a == "--revoke" && i + 1 < argc) {
-      st.opt.revoke_pub = argv[++i];
+    else if (a == "--revoke") {
+      const char* v = take();
+      if (!v) {
+        std::cerr << "DENIED: --revoke needs <device_pub_hex64>\n";
+        return 2;
+      }
+      st.opt.revoke_pub = v;
       st.opt.headless_revoke = true;
     } else if (a == "--store-list")
       st.opt.store_list = true;
     else if (a == "--store-install") {
-      if (i + 2 >= argc) {
+      const char* id = take();
+      const char* ver = take();
+      if (!id || !ver) {
         std::cerr << "DENIED: --store-install needs <id> <ver>\n";
         return 2;
       }
-      st.opt.install_id = argv[++i];
-      st.opt.install_ver = argv[++i];
+      st.opt.install_id = id;
+      st.opt.install_ver = ver;
       st.opt.store_install = true;
     } else if (a == "--store-ingest") {
-      if (i + 1 >= argc) {
+      const char* v = take();
+      if (!v) {
         std::cerr << "DENIED: --store-ingest needs <abs-path>\n";
         return 2;
       }
-      st.opt.ingest_path = argv[++i];
+      st.opt.ingest_path = v;
       st.opt.store_ingest = true;
     } else if (a == "--help") {
       PrintHelp();
