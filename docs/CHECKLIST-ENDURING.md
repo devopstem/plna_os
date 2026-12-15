@@ -3,7 +3,7 @@
 | Field | Value |
 |-------|-------|
 | **Status** | Living — Security by **devopstem** |
-| **Date** | 2026-12-09 |
+| **Date** | 2026-12-15 |
 | **Purpose** | Items that stay valuable in **5–10 years** on any board (phone, SCO, Hub PC, panel). Not sprint tickets. |
 | **Rule** | Prefer **fail closed**. No security theatre. Cite ADR / code when ticking. |
 
@@ -153,22 +153,41 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 
 ---
 
-## Today’s cut (2026-12-08)
+## Status board (2026-12-15) — v0.21.0
 
-| # | Candidate | Status |
-|---|-----------|--------|
-| 1 | Real `wifi_connect_trusted` via `netd`/`nmcli` | **Done** (stub-demo only with `PLNA_DEMO=1`) |
-| — | Store multi-step gates + `verify_local` | **Done** (layout→…→integrity) |
-| — | Shared C++ `.plna` verify (`VerifySignedPackageDir`) for packaged+OOBE | **Done** |
-| 2 | Landlock mandatory on field images (strip demo bypass) | **Done** (runtime field gate + all `--no-*` → DEMO; compile-out follow-up) |
-| 3 | Rust `plna-stored` in CI | **Done** (`ci_rust_store.sh` + toolchain pin) |
-| 4 | Factory-reset / unenroll data matrix | **Done** (WipeSiteCell + verify-gone; terminal+Hub) |
-| 5 | Hub LAN Store pin + TLS field path | **Done** (claim `EnsureHubTls` + `hub.tls.pin` → mint `tls_pin_sha256`; port 8743; `scripts/run_hub_store.sh`) |
-| 6 | ipcd re-verify persisted enroll for IOT/GPIO/SESSION | **Done** |
-| 7 | Hub dashboard enroll QR + room/lane presets | **Done** |
-| 8 | Hub dashboard Fleet revoke (`enroll.revoke`) | **Done** |
+### Done on main (evidence in tree / CI)
 
-Next recommended: richer rooms UI / lost-Hub kill-switch / `sync_remote`.
+| # | Item | Evidence |
+|---|------|----------|
+| 1 | `wifi_connect_trusted` via `netd`/`nmcli` | stub-demo only with `PLNA_DEMO=1` |
+| 2 | Store multi-step gates + `verify_local` | layout→…→integrity |
+| 3 | Shared C++ `.plna` verify | `VerifySignedPackageDir` for packaged+OOBE |
+| 4 | Landlock mandatory on field images | runtime field gate; all `--no-*` → DEMO |
+| 5 | Rust `plna-stored` in CI | `ci_rust_store.sh` + toolchain **1.88.0** |
+| 6 | Factory-reset / unenroll wipe matrix | WipeSiteCell + verify-gone |
+| 7 | Hub LAN Store TLS + pin | claim `EnsureHubTls` / `tls_pin_sha256`; port **8743** |
+| 8 | ipcd enroll re-verify | IOT/GPIO/SESSION before forward |
+| 9 | Dashboard enroll QR + presets | room/lane roles |
+| 10 | Hub Fleet revoke | `enroll.revoke` + headless `--revoke` |
+| 11 | Device revoke CRL + anti-rollback + honest TPM | ADR-014 / epoch watermark |
+| 12 | Shamir 3-of-5 recovery | claim shares; custody runbook |
+
+### Still open (next cuts)
+
+| Priority | Item | Notes |
+|----------|------|-------|
+| High | Lost-**Hub** kill-switch | Device revoke exists; Hub-loss path still open (§2) |
+| High | Richer rooms / lane UI | presets MVP only |
+| Med | `sync_remote` / multi-Hub catalog | ADR-013 follow-on |
+| Med | Rate-limit mint / enroll / Store ingest | §3 |
+| Med | Field images: strip Wi‑Fi stub-demo entirely | NM required (§5) |
+| Med | Audit log of deny reasons (no secret echo) | §3 |
+| Low | Reproducible builds / SBOM / signed release tags | §9 |
+| Low | Real BSP boot / A/B / dm-verity | §1 host stubs until board |
+| — | Dependabot `rust-toolchain` → 1.120 | **Closed** — CI failed; stay on **1.88.0** |
+| — | Dependabot `actions/cache` → v6 | **Taken** in v0.21.0 CI |
+
+Next recommended day cut: lost-Hub kill-switch **or** rooms UI polish (pick one).
 
 ---
 

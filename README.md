@@ -1,6 +1,6 @@
 # PLNA OS
 
-**v0.20.0** — Security by **devopstem**.
+**v0.21.0** — Security by **devopstem**.
 
 Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / КСО), **smart home** panels, and related kiosks — **not** a general Linux/Android desktop, sideload playground, or “install like Windows then pick 40 packages.”
 
@@ -89,6 +89,13 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 ```
 
 ---
+
+## v0.21.0 highlights
+
+- **Hub LAN Store field path** — claim `EnsureHubTls` + `hub.tls.pin` → mint embeds `tls_pin_sha256`; store port **8743**; `scripts/run_hub_store.sh` (loopback default / `PLNA_HUB_LISTEN_ADDR`)
+- **Dashboard** — LAN IPv4 via `netd ifaces`; enroll QR + room/lane presets; Fleet pane + headless `--revoke` over `enroll.revoke`
+- **ipcd enroll gate** — re-verify persisted enroll before IOT/GPIO/SESSION caps (fail closed)
+- **CI** — `actions/cache@v6`; Sonar `projectVersion` **0.21.0** (toolchain stays **1.88.0** — Dependabot 1.120 closed, CI failed)
 
 ## v0.20.0 highlights
 
