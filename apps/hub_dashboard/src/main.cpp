@@ -10,6 +10,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <poll.h>
 #include <string>
@@ -18,15 +19,18 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <unordered_set>
 #include <vector>
 #include <wayland-client.h>
 
 #include <nlohmann/json.hpp>
 
+#include "plna/catalog/enroll_bind.hpp"
 #include "plna/ipc/client.hpp"
 #include "plna/ipc/socket_util.hpp"
 #include "plna/sdk/client.hpp"
 
+#include "qrcodegen.hpp"
 #include "xdg-shell-client-protocol.h"
 
 #ifndef MFD_CLOEXEC
@@ -55,7 +59,8 @@ constexpr int kBtnH = 40;
 constexpr int kBtn1 = 160;
 constexpr int kBtn2 = 214;
 constexpr int kBtn3 = 268;
-constexpr int kMaxRows = 10;
+constexpr int kBtn4 = 322;
+constexpr int kMaxRows = 8;
 constexpr std::size_t kMaxCatalog = 256;
 // Hub Home cells (curated — not a file manager).
 constexpr int kHubCellW = 250;
@@ -77,14 +82,15 @@ constexpr const char kEnrollMint[] = "plna.permission.ENROLL_MINT";
 
 // Sidebar: Home · Installed · Catalog · Updates · Enroll · Settings.
 enum class DashNav { Home, Installed, Catalog, Updates, Enroll, Settings };
+enum class EnrollFocus { Profiles, Fleet };  // mint QR vs TOFU kill-switch
 
 enum class LinkState { Unknown, Online, Offline };
 
 struct Options {
   std::string enrolls_dir = "data/hub/enrolls";
   std::string hub_id = "site-hub-1";
-  std::string hub_ipv4 = "192.168.1.10";
-  int hub_port = 8443;
+  std::string hub_ipv4;  // filled via netd ifaces (LAN); 127.0.0.1 fallback
+  int hub_port = 8743;   // plna-stored default
   std::string role = "club.room";
   std::string site = "demo-site";
   std::string scope = "room-1";
@@ -94,13 +100,31 @@ struct Options {
   std::string token;
   bool headless_list = false;
   bool headless_mint = false;
+  bool headless_revoke = false;
   bool store_list = false;
   bool store_install = false;
   bool store_ingest = false;
   std::string install_id;
   std::string install_ver;
   std::string ingest_path;
+  std::string revoke_pub;
+  std::string revoke_scope;
 };
+
+struct EnrollPreset {
+  const char* role;
+  const char* scope;
+  const char* name;
+  const char* label;
+};
+
+constexpr EnrollPreset kPresets[] = {
+    {"club.room", "vip-12", "VIP 12", "Club room"},
+    {"retail.self_checkout", "sco-03", "SCO 03", "Retail SCO"},
+    {"retail.pos", "pos-01", "POS 01", "Retail POS"},
+    {"home.zone", "zone-a", "Zone A", "Home zone"},
+};
+constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));
 
 struct StorePkg {
   std::string id;
@@ -108,9 +132,17 @@ struct StorePkg {
   std::string publisher;
 };
 
+struct FleetRow {
+  std::string scope;
+  std::string device_pub_hex;  // 64 hex; never log full in UI status
+  std::int64_t bound_at = 0;
+  bool revoked = false;
+};
+
 struct State {
   Options opt;
   std::vector<std::string> profiles;
+  std::vector<FleetRow> fleet;
   std::vector<StorePkg> store_rows;
   std::vector<std::string> installed;
   std::string status = "Hub dashboard — mint / list enroll (ADR-011)";
@@ -119,8 +151,13 @@ struct State {
   std::string update_slot = "-";
   std::string update_state = "-";
   int selected = 0;
+  int selected_fleet = 0;
   int selected_store = 0;
   int selected_installed = 0;
+  int preset_idx = 0;
+  int qr_size = 0;
+  std::vector<uint8_t> qr_modules;
+  EnrollFocus enroll_focus = EnrollFocus::Profiles;
   DashNav nav = DashNav::Home;
   LinkState ipcd_link = LinkState::Unknown;
   LinkState netd_link = LinkState::Unknown;
@@ -699,6 +736,240 @@ void RefreshList(State& st) {
     st.selected = 0;
 }
 
+bool PubHex64Ok(std::string_view hex) {
+  if (hex.size() != 64)
+    return false;
+  for (unsigned char c : hex) {
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+      return false;
+  }
+  return true;
+}
+
+std::string PubShort(std::string_view hex) {
+  if (hex.size() < 12)
+    return std::string(hex);
+  return std::string(hex.substr(0, 8)) + "…" + std::string(hex.substr(hex.size() - 4));
+}
+
+void RefreshFleet(State& st) {
+  st.fleet.clear();
+  std::unordered_set<std::string> revoked;
+  {
+    const auto res =
+        BrokerCall(st.opt, kSecurityd, "enroll.revoke_list", kEnrollMint, nlohmann::json::object());
+    if (res.ok) {
+      const auto& doc = res.body.contains("revoke") ? res.body["revoke"] : res.body;
+      for (const auto& e : doc.value("revoked", nlohmann::json::array())) {
+        if (!e.is_object())
+          continue;
+        const auto pub = e.value("device_pub", "");
+        if (PubHex64Ok(pub))
+          revoked.insert(pub);
+      }
+    }
+  }
+  fs::path binds = fs::path(st.opt.root) / "data" / "hub" / "device_bindings.json";
+  std::error_code ec;
+  if (!fs::is_regular_file(binds, ec) || fs::is_symlink(binds, ec)) {
+    if (st.selected_fleet >= static_cast<int>(st.fleet.size()))
+      st.selected_fleet = 0;
+    return;
+  }
+  std::ifstream in(binds);
+  if (!in)
+    return;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(in);
+  } catch (...) {
+    st.status = "DENIED: bindings corrupt";
+    return;
+  }
+  const auto by = doc.value("by_scope", nlohmann::json::object());
+  if (!by.is_object())
+    return;
+  for (auto it = by.begin(); it != by.end(); ++it) {
+    if (!it.value().is_object())
+      continue;
+    FleetRow row;
+    row.scope = it.key();
+    if (row.scope.empty() || row.scope.find("..") != std::string::npos ||
+        row.scope.find('/') != std::string::npos)
+      continue;
+    row.device_pub_hex = it.value().value("device_pub", "");
+    if (!PubHex64Ok(row.device_pub_hex))
+      continue;
+    row.bound_at = it.value().value("bound_at", static_cast<std::int64_t>(0));
+    row.revoked = revoked.count(row.device_pub_hex) != 0;
+    st.fleet.push_back(std::move(row));
+  }
+  std::sort(st.fleet.begin(), st.fleet.end(), [](const FleetRow& a, const FleetRow& b) {
+    return a.scope < b.scope;
+  });
+  if (st.selected_fleet >= static_cast<int>(st.fleet.size()))
+    st.selected_fleet = 0;
+}
+
+bool RevokeSelected(State& st) {
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return false;
+  }
+  if (st.selected_fleet < 0 || st.selected_fleet >= static_cast<int>(st.fleet.size())) {
+    st.status = "DENIED: no device selected";
+    return false;
+  }
+  const auto& row = st.fleet[static_cast<size_t>(st.selected_fleet)];
+  if (!PubHex64Ok(row.device_pub_hex)) {
+    st.status = "DENIED: device_pub";
+    return false;
+  }
+  if (row.revoked) {
+    st.status = "already revoked " + row.scope;
+    return true;
+  }
+  nlohmann::json body = {
+      {"device_pub", row.device_pub_hex}, {"scope", row.scope}, {"reason", "operator"}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.revoke", kEnrollMint, body);
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: enroll.revoke" : res.error;
+    return false;
+  }
+  st.status = res.body.value("already", false)
+                  ? ("already " + row.scope)
+                  : ("revoked " + row.scope + " " + PubShort(row.device_pub_hex));
+  RefreshFleet(st);
+  return true;
+}
+
+std::string ResolveHubLanIpv4(const Options& opt) {
+  const auto res = BrokerCall(opt, kNetd, "ifaces", kNetwork, nlohmann::json::object());
+  if (!res.ok)
+    return {};
+  for (const auto& iface : res.body.value("ifaces", nlohmann::json::array())) {
+    if (!iface.is_object())
+      continue;
+    const auto name = iface.value("name", "");
+    const auto type = iface.value("type", "");
+    if (name == "lo" || type == "loopback")
+      continue;
+    for (const auto& ip : iface.value("ipv4", nlohmann::json::array())) {
+      if (!ip.is_string())
+        continue;
+      const auto s = ip.get<std::string>();
+      if (s.rfind("127.", 0) == 0 || s.rfind("169.254.", 0) == 0)
+        continue;
+      return s;
+    }
+  }
+  return {};
+}
+
+void EnsureHubEndpoint(Options* opt) {
+  if (!opt)
+    return;
+  if (opt->hub_port <= 0 || opt->hub_port > 65535)
+    opt->hub_port = 8743;
+  if (!opt->hub_ipv4.empty())
+    return;
+  opt->hub_ipv4 = ResolveHubLanIpv4(*opt);
+  if (opt->hub_ipv4.empty())
+    opt->hub_ipv4 = "127.0.0.1";
+}
+
+void ApplyEnrollPreset(State& st) {
+  const auto& p = kPresets[st.preset_idx % kPresetCount];
+  st.opt.role = p.role;
+  st.opt.scope = p.scope;
+  st.opt.name = p.name;
+  st.status = std::string("preset: ") + p.label;
+}
+
+void ClearQr(State& st) {
+  st.qr_size = 0;
+  st.qr_modules.clear();
+}
+
+bool SafeEnrollProfilePath(const State& st, fs::path* out) {
+  if (!out || st.selected < 0 || st.selected >= static_cast<int>(st.profiles.size()))
+    return false;
+  const std::string& name = st.profiles[static_cast<size_t>(st.selected)];
+  if (name.empty() || name.size() > 255 || name == "." || name == ".." ||
+      name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
+      name.find("..") != std::string::npos) {
+    return false;
+  }
+  for (unsigned char c : name) {
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '_' || c == '-';
+    if (!ok)
+      return false;
+  }
+  fs::path base = st.opt.enrolls_dir;
+  if (!st.opt.root.empty() && !base.is_absolute())
+    base = fs::path(st.opt.root) / "data" / "hub" / "enrolls";
+  std::error_code ec;
+  if (!base.is_absolute()) {
+    base = fs::absolute(base, ec);
+    if (ec)
+      return false;
+  }
+  base = base.lexically_normal();
+  const fs::path cand = (base / name).lexically_normal();
+  const std::string base_s = base.string();
+  const std::string cand_s = cand.string();
+  if (cand_s.size() <= base_s.size() || cand_s.compare(0, base_s.size(), base_s) != 0 ||
+      cand_s[base_s.size()] != '/') {
+    return false;
+  }
+  *out = cand;
+  return true;
+}
+
+bool LoadSelectedQr(State& st) {
+  ClearQr(st);
+  fs::path path;
+  if (!SafeEnrollProfilePath(st, &path)) {
+    st.status = "DENIED: bad enroll path";
+    return false;
+  }
+  std::ifstream in(path);
+  if (!in) {
+    st.status = "DENIED: cannot read enroll profile";
+    return false;
+  }
+  nlohmann::json profile;
+  try {
+    profile = nlohmann::json::parse(in);
+  } catch (...) {
+    st.status = "DENIED: bad enroll JSON";
+    return false;
+  }
+  const std::string payload = plna::catalog::EnrollQrPayload(profile);
+  if (payload.empty() || payload.size() > 1200) {
+    st.status = "DENIED: enroll QR payload too large";
+    return false;
+  }
+  try {
+    const auto qr = qrcodegen::QrCode::encodeText(payload.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
+    st.qr_size = qr.getSize();
+    st.qr_modules.assign(static_cast<size_t>(st.qr_size * st.qr_size), 0);
+    for (int y = 0; y < st.qr_size; ++y) {
+      for (int x = 0; x < st.qr_size; ++x) {
+        if (qr.getModule(x, y))
+          st.qr_modules[static_cast<size_t>(y * st.qr_size + x)] = 1;
+      }
+    }
+    st.status = "QR ready: " + st.profiles[static_cast<size_t>(st.selected)];
+    return true;
+  } catch (...) {
+    ClearQr(st);
+    st.status = "DENIED: QR encode failed";
+    return false;
+  }
+}
+
 bool MintProfile(State& st) {
   if (st.opt.token.empty()) {
     st.status = "DENIED: missing capability token";
@@ -709,6 +980,7 @@ bool MintProfile(State& st) {
     st.status = "DENIED: bad scope/role";
     return false;
   }
+  EnsureHubEndpoint(&st.opt);
   int ttl = st.opt.ttl_sec;
   if (ttl <= 0)
     ttl = 300;
@@ -737,6 +1009,10 @@ bool MintProfile(State& st) {
     st.opt.enrolls_dir = (fs::path(st.opt.root) / "data" / "hub" / "enrolls").string();
   }
   RefreshList(st);
+  if (!st.profiles.empty()) {
+    st.selected = 0;
+    (void)LoadSelectedQr(st);
+  }
   return true;
 }
 
@@ -1261,33 +1537,84 @@ void PaintNavPages(cairo_t* cr,
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
     cairo_set_font_size(cr, 24);
     cairo_move_to(cr, kContentX, 78);
-    cairo_show_text(cr, "Enroll");
+    cairo_show_text(cr, st.enroll_focus == EnrollFocus::Fleet ? "Fleet" : "Enroll");
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 13);
     cairo_move_to(cr, kContentX, 102);
-    cairo_show_text(cr, "Mint terminal profiles (plna-enroll only)");
-    for (size_t i = 0; i < st.profiles.size() && i < kMaxRows; ++i) {
-      const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
-      const std::string title = Clip(st.profiles[i], 52);
-      DrawPackageCard(cr,
-                      kListX,
-                      y,
-                      kListW,
-                      kCardH,
-                      title.c_str(),
-                      "enroll profile",
-                      static_cast<int>(i) == st.selected,
-                      card_a,
-                      card_b,
-                      card_c);
+    cairo_show_text(cr,
+                    st.enroll_focus == EnrollFocus::Fleet
+                        ? "TOFU bindings · enroll.revoke kill-switch"
+                        : "Mint terminal profiles (securityd only)");
+    if (st.enroll_focus == EnrollFocus::Fleet) {
+      for (size_t i = 0; i < st.fleet.size() && i < kMaxRows; ++i) {
+        const auto& row = st.fleet[i];
+        const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
+        const std::string title = Clip(row.scope + "  " + PubShort(row.device_pub_hex), 52);
+        DrawPackageCard(cr,
+                        kListX,
+                        y,
+                        kListW,
+                        kCardH,
+                        title.c_str(),
+                        row.revoked ? "REVOKED" : "bound",
+                        static_cast<int>(i) == st.selected_fleet,
+                        card_a,
+                        card_b,
+                        card_c);
+      }
+      DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "REVOKE", true);
+      DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "REFRESH", true);
+      DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "MINT PANE", true);
+    } else {
+      for (size_t i = 0; i < st.profiles.size() && i < kMaxRows; ++i) {
+        const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
+        const std::string title = Clip(st.profiles[i], 52);
+        DrawPackageCard(cr,
+                        kListX,
+                        y,
+                        kListW,
+                        kCardH,
+                        title.c_str(),
+                        "enroll profile",
+                        static_cast<int>(i) == st.selected,
+                        card_a,
+                        card_b,
+                        card_c);
+      }
+      DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
+      DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "PRESET", true);
+      DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "SHOW QR", true);
+      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "FLEET", true);
+      cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
+      cairo_set_font_size(cr, 12);
+      const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
+                               "  hub=" + (st.opt.hub_ipv4.empty() ? "?" : st.opt.hub_ipv4) + ":" +
+                               std::to_string(st.opt.hub_port);
+      cairo_move_to(cr, kBtnX, 372);
+      cairo_show_text(cr, Clip(meta, 42).c_str());
+      const auto& preset = kPresets[st.preset_idx % kPresetCount];
+      cairo_move_to(cr, kBtnX, 390);
+      cairo_show_text(cr, Clip(std::string("preset: ") + preset.label, 42).c_str());
+      if (st.qr_size > 0 && st.qr_modules.size() ==
+                                static_cast<size_t>(st.qr_size) * static_cast<size_t>(st.qr_size)) {
+        const int box = 160;
+        const int qx = kBtnX + (kBtnW - box) / 2;
+        const int qy = 410;
+        cairo_set_source_rgb(cr, 1, 1, 1);
+        cairo_rectangle(cr, qx - 6, qy - 6, box + 12, box + 12);
+        cairo_fill(cr);
+        const double cell = static_cast<double>(box) / static_cast<double>(st.qr_size);
+        cairo_set_source_rgb(cr, 0.02, 0.04, 0.03);
+        for (int y = 0; y < st.qr_size; ++y) {
+          for (int x = 0; x < st.qr_size; ++x) {
+            if (!st.qr_modules[static_cast<size_t>(y * st.qr_size + x)])
+              continue;
+            cairo_rectangle(cr, qx + x * cell, qy + y * cell, cell, cell);
+            cairo_fill(cr);
+          }
+        }
+      }
     }
-    DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
-    cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
-    cairo_set_font_size(cr, 12);
-    const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
-                             "  hub=" + st.opt.hub_ipv4 + ":" + std::to_string(st.opt.hub_port);
-    cairo_move_to(cr, kBtnX, 230);
-    cairo_show_text(cr, Clip(meta, 40).c_str());
   }
 }
 
@@ -1457,6 +1784,7 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
     } else if (i == 4) {
       st->nav = DashNav::Enroll;
       RefreshList(*st);
+      RefreshFleet(*st);
     } else {
       st->nav = DashNav::Settings;
       RefreshBrokers(*st);
@@ -1586,8 +1914,63 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
   }
 
   if (st->nav == DashNav::Enroll) {
+    if (st->enroll_focus == EnrollFocus::Fleet) {
+      if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
+        (void)RevokeSelected(*st);
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn2, kBtnW, kBtnH)) {
+        RefreshFleet(*st);
+        st->status = "fleet " + std::to_string(st->fleet.size());
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn3, kBtnW, kBtnH)) {
+        st->enroll_focus = EnrollFocus::Profiles;
+        ClearQr(*st);
+        st->status = "mint pane";
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      for (size_t i = 0; i < st->fleet.size() && i < kMaxRows; ++i) {
+        if (HitCard(st->px, st->py, static_cast<int>(i))) {
+          st->selected_fleet = static_cast<int>(i);
+          st->status = "selected " + st->fleet[i].scope;
+          st->dirty = true;
+          Commit(*st);
+          return;
+        }
+      }
+      return;
+    }
     if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
       MintProfile(*st);
+      st->dirty = true;
+      Commit(*st);
+      return;
+    }
+    if (Hit(st->px, st->py, kBtnX, kBtn2, kBtnW, kBtnH)) {
+      st->preset_idx = (st->preset_idx + 1) % kPresetCount;
+      ApplyEnrollPreset(*st);
+      st->dirty = true;
+      Commit(*st);
+      return;
+    }
+    if (Hit(st->px, st->py, kBtnX, kBtn3, kBtnW, kBtnH)) {
+      (void)LoadSelectedQr(*st);
+      st->dirty = true;
+      Commit(*st);
+      return;
+    }
+    if (Hit(st->px, st->py, kBtnX, kBtn4, kBtnW, kBtnH)) {
+      st->enroll_focus = EnrollFocus::Fleet;
+      ClearQr(*st);
+      RefreshFleet(*st);
+      st->status = "fleet " + std::to_string(st->fleet.size());
       st->dirty = true;
       Commit(*st);
       return;
@@ -1596,6 +1979,7 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       if (HitCard(st->px, st->py, static_cast<int>(i))) {
         st->selected = static_cast<int>(i);
         st->status = "selected " + st->profiles[i];
+        (void)LoadSelectedQr(*st);
         st->dirty = true;
         Commit(*st);
         return;
@@ -1750,14 +2134,12 @@ void PrintHelp() {
   std::cerr << "hub-dashboard — enroll + hub store (Security by devopstem)\n"
             << "  hub-dashboard --list --enrolls-dir <dir>\n"
             << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
+            << "  hub-dashboard --revoke <device_pub64hex> [--scope <s>] --root --token\n"
             << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
             << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
             << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
             << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
-            << "Store + enroll.mint use plna::sdk::Client → ipcd (run/plna-app-ipc).\n"
-            << "Apps never open site-hub.seed. Missing token is DENIED.\n"
-            << "Ingest only absolute .plna dirs under {sysroot}/plna/seed-packages.\n"
-            << "PLNA_SYSROOT / PLNA_CAP_TOKEN supply --root / --token when omitted.\n";
+            << "Mint/revoke via ipcd→securityd. No site-hub.seed in the app.\n";
 }
 
 // cppsecurity:S5145 — never stream tainted status/paths to stdout.
@@ -1788,6 +2170,31 @@ void EmitHeadlessDeny(const std::string& status) {
     return;
   }
   std::cout << "DENIED\n";
+}
+
+int HeadlessRevoke(State& st) {
+  if (st.opt.token.empty()) {
+    EmitHeadlessDeny("missing capability token");
+    return 1;
+  }
+  if (!PubHex64Ok(st.opt.revoke_pub)) {
+    std::cout << "DENIED: device_pub\n";
+    return 1;
+  }
+  if (!st.opt.revoke_scope.empty() && (st.opt.revoke_scope.find("..") != std::string::npos ||
+                                       st.opt.revoke_scope.find('/') != std::string::npos)) {
+    std::cout << "DENIED: scope\n";
+    return 1;
+  }
+  nlohmann::json body = {
+      {"device_pub", st.opt.revoke_pub}, {"scope", st.opt.revoke_scope}, {"reason", "operator"}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.revoke", kEnrollMint, body);
+  if (!res.ok) {
+    EmitHeadlessDeny(res.error.empty() ? "DENIED: enroll.revoke" : res.error);
+    return 1;
+  }
+  std::cout << (res.body.value("already", false) ? "already\n" : "revoked\n");
+  return 0;
 }
 
 int HeadlessStoreList(const State& st) {
@@ -1832,50 +2239,81 @@ int HeadlessStoreIngest(const State& st) {
 
 int main(int argc, char** argv) {
   State st;
-  for (int i = 1; i < argc; ++i) {
-    const std::string a = argv[i];
-    if (a == "--enrolls-dir" && i + 1 < argc)
-      st.opt.enrolls_dir = argv[++i];
-    else if (a == "--hub-id" && i + 1 < argc)
-      st.opt.hub_id = argv[++i];
-    else if (a == "--hub-ipv4" && i + 1 < argc)
-      st.opt.hub_ipv4 = argv[++i];
-    else if (a == "--hub-port" && i + 1 < argc)
-      st.opt.hub_port = std::stoi(argv[++i]);
-    else if (a == "--role" && i + 1 < argc)
-      st.opt.role = argv[++i];
-    else if (a == "--site" && i + 1 < argc)
-      st.opt.site = argv[++i];
-    else if (a == "--scope" && i + 1 < argc)
-      st.opt.scope = argv[++i];
-    else if (a == "--name" && i + 1 < argc)
-      st.opt.name = argv[++i];
-    else if (a == "--ttl-sec" && i + 1 < argc)
-      st.opt.ttl_sec = std::stoi(argv[++i]);
-    else if (a == "--root" && i + 1 < argc)
-      st.opt.root = argv[++i];
-    else if (a == "--token" && i + 1 < argc)
-      st.opt.token = argv[++i];
-    else if (a == "--list")
+  int i = 1;
+  while (i < argc) {
+    const std::string a = argv[i++];
+    auto take = [&]() -> const char* {
+      if (i >= argc)
+        return nullptr;
+      return argv[i++];
+    };
+    if (a == "--enrolls-dir") {
+      if (const char* v = take())
+        st.opt.enrolls_dir = v;
+    } else if (a == "--hub-id") {
+      if (const char* v = take())
+        st.opt.hub_id = v;
+    } else if (a == "--hub-ipv4") {
+      if (const char* v = take())
+        st.opt.hub_ipv4 = v;
+    } else if (a == "--hub-port") {
+      if (const char* v = take())
+        st.opt.hub_port = std::stoi(v);
+    } else if (a == "--role") {
+      if (const char* v = take())
+        st.opt.role = v;
+    } else if (a == "--site") {
+      if (const char* v = take())
+        st.opt.site = v;
+    } else if (a == "--scope") {
+      if (const char* v = take()) {
+        st.opt.scope = v;
+        if (st.opt.headless_revoke)
+          st.opt.revoke_scope = st.opt.scope;
+      }
+    } else if (a == "--name") {
+      if (const char* v = take())
+        st.opt.name = v;
+    } else if (a == "--ttl-sec") {
+      if (const char* v = take())
+        st.opt.ttl_sec = std::stoi(v);
+    } else if (a == "--root") {
+      if (const char* v = take())
+        st.opt.root = v;
+    } else if (a == "--token") {
+      if (const char* v = take())
+        st.opt.token = v;
+    } else if (a == "--list")
       st.opt.headless_list = true;
     else if (a == "--mint")
       st.opt.headless_mint = true;
-    else if (a == "--store-list")
+    else if (a == "--revoke") {
+      const char* v = take();
+      if (!v) {
+        std::cerr << "DENIED: --revoke needs <device_pub_hex64>\n";
+        return 2;
+      }
+      st.opt.revoke_pub = v;
+      st.opt.headless_revoke = true;
+    } else if (a == "--store-list")
       st.opt.store_list = true;
     else if (a == "--store-install") {
-      if (i + 2 >= argc) {
+      const char* id = take();
+      const char* ver = take();
+      if (!id || !ver) {
         std::cerr << "DENIED: --store-install needs <id> <ver>\n";
         return 2;
       }
-      st.opt.install_id = argv[++i];
-      st.opt.install_ver = argv[++i];
+      st.opt.install_id = id;
+      st.opt.install_ver = ver;
       st.opt.store_install = true;
     } else if (a == "--store-ingest") {
-      if (i + 1 >= argc) {
+      const char* v = take();
+      if (!v) {
         std::cerr << "DENIED: --store-ingest needs <abs-path>\n";
         return 2;
       }
-      st.opt.ingest_path = argv[++i];
+      st.opt.ingest_path = v;
       st.opt.store_ingest = true;
     } else if (a == "--help") {
       PrintHelp();
@@ -1899,8 +2337,8 @@ int main(int argc, char** argv) {
   }
 
   const int modes = (st.opt.headless_list ? 1 : 0) + (st.opt.headless_mint ? 1 : 0) +
-                    (st.opt.store_list ? 1 : 0) + (st.opt.store_install ? 1 : 0) +
-                    (st.opt.store_ingest ? 1 : 0);
+                    (st.opt.headless_revoke ? 1 : 0) + (st.opt.store_list ? 1 : 0) +
+                    (st.opt.store_install ? 1 : 0) + (st.opt.store_ingest ? 1 : 0);
   if (modes > 1) {
     std::cerr << "DENIED: conflicting commands\n";
     return 2;
@@ -1911,7 +2349,10 @@ int main(int argc, char** argv) {
     return HeadlessStoreInstall(st);
   if (st.opt.store_ingest)
     return HeadlessStoreIngest(st);
+  if (st.opt.headless_revoke)
+    return HeadlessRevoke(st);
 
+  EnsureHubEndpoint(&st.opt);
   RefreshList(st);
   RefreshInstalled(st);
   RefreshBrokers(st);

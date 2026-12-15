@@ -69,8 +69,11 @@ plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendR
       m.ttl_sec = req.body.value("ttl_sec", plna::catalog::kEnrollMintTtlDefaultSec);
       m.hub_id = req.body.value("hub_id", "");
       m.hub_ipv4 = req.body.value("hub_ipv4", "");
-      m.hub_port = req.body.value("hub_port", 8443);
+      m.hub_port = req.body.value("hub_port", 8743);
       m.hub_tls = req.body.value("hub_tls", true);
+      m.hub_tls_pin_sha256 = req.body.value("tls_pin_sha256", "");
+      if (m.hub_tls_pin_sha256.empty())
+        m.hub_tls_pin_sha256 = req.body.value("hub_tls_pin_sha256", "");
       // Wall clock is server-side only — never trust client `now` (TTL/nonce).
       const auto now = NowUnix();
       const auto out = plna::catalog::MintEnrollProfile(root, m, now);

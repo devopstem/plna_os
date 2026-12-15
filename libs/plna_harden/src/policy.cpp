@@ -49,4 +49,20 @@ std::string CheckMintPermissions(const std::vector<std::string>& perms, bool oem
   return {};
 }
 
+bool PermissionRequiresPersistedEnroll(std::string_view perm) {
+  // Room/actuator surface only — OOBE (NETWORK/CAMERA_SCAN) and Hub store mint stay open.
+  static constexpr std::array<std::string_view, 5> kNeed = {
+      "plna.permission.IOT_CONTROL",
+      "plna.permission.IOT_MQTT",
+      "plna.permission.GPIO_CONTROL",
+      "plna.permission.SESSION_READ",
+      "plna.permission.SESSION_WRITE",
+  };
+  for (auto p : kNeed) {
+    if (p == perm)
+      return true;
+  }
+  return false;
+}
+
 }  // namespace plna::harden

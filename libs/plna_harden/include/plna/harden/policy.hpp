@@ -16,4 +16,8 @@ bool OemPermAllowedForPackage(std::string_view package, std::string_view perm);
 // Returns empty if all perms are allowed for normal mint; otherwise error text.
 std::string CheckMintPermissions(const std::vector<std::string>& perms, bool oem_allow);
 
+// Device-scoped actuators / store / session: ipcd must re-verify persisted enroll
+// (sig + hub pub) before forwarding. OOBE-friendly perms (NETWORK, CAMERA_SCAN, …) stay open.
+bool PermissionRequiresPersistedEnroll(std::string_view perm);
+
 }  // namespace plna::harden

@@ -8,6 +8,7 @@ add_library(plna_harden
   src/ro_attest.cpp
   src/owner_pin.cpp
   src/shamir.cpp
+  src/hub_tls.cpp
 )
 target_include_directories(plna_harden
   PUBLIC

@@ -17,9 +17,18 @@
     "datad",
     "voiced",
     "audiod",
-    "powerd"
+    "powerd",
+    "plna-stored"
   ],
-  "notes": "Same PLNA command surface as phone/panel (ADR-012). Hub role via enroll/claim; blank until site claim. ISO installer is mkimage target (future).",
+  "hub_store": {
+    "binary": "plna-stored",
+    "mode": "hub",
+    "default_port": 8743,
+    "default_listen": "127.0.0.1",
+    "lan_listen_env": "PLNA_HUB_LISTEN_ADDR",
+    "bringup": "scripts/run_hub_store.sh"
+  },
+  "notes": "Same PLNA command surface as phone/panel (ADR-012). Hub role via enroll/claim; blank until site claim. ISO installer is mkimage target (future). Hub LAN Store: claim mints TLS + pin; run scripts/run_hub_store.sh (loopback default; set PLNA_HUB_LISTEN_ADDR for site LAN).",
   "partitions": [
     { "name": "efi_a", "size_mib": 64, "type": "esp" },
     { "name": "efi_b", "size_mib": 64, "type": "esp" },
