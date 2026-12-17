@@ -2,8 +2,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <nlohmann/json.hpp>
 
@@ -111,5 +113,99 @@ nlohmann::json LoadRevokeList(const std::filesystem::path& sysroot);
 EnrollValidation WipeIfDeviceRevoked(const std::filesystem::path& terminal_root,
                                      const std::filesystem::path& hub_root,
                                      std::int64_t now_unix);
+
+// --- Site enroll epoch (lost-Hub Step 1) ---
+// Signed Hub file data/hub/site_enroll_epoch.json. Mint embeds site_enroll_epoch.
+// Terminal watermark data/system/site_enroll_epoch.json — raise-only on apply.
+// Does NOT rotate site-hub keys (that is Step 2 / recovery-gated). Honest: a
+// thief who still holds site-hub.seed can bump too; this invalidates *old* mints
+// after a trusted operator bump + re-enroll / later LAN watermark raise.
+
+struct SiteEpochBumpResult {
+  bool ok = false;
+  std::string error;
+  std::int64_t epoch = 0;
+};
+
+// Current Hub epoch. Missing file → 0. Corrupt/unsigned → -1 (fail closed).
+std::int64_t LoadHubSiteEnrollEpoch(const std::filesystem::path& sysroot);
+
+// Ensure Hub file exists (create signed epoch=1 if missing). Returns epoch or -1.
+std::int64_t EnsureHubSiteEnrollEpoch(const std::filesystem::path& sysroot,
+                                      std::int64_t now_unix);
+
+// Monotonic bump (reject decrease). Mediated via securityd enroll.bump_site_epoch.
+SiteEpochBumpResult BumpHubSiteEnrollEpoch(const std::filesystem::path& sysroot,
+                                           std::int64_t now_unix);
+
+// Terminal local watermark (unsigned). Missing → 0. Corrupt → -1.
+std::int64_t LoadTerminalSiteEnrollEpoch(const std::filesystem::path& sysroot);
+
+// Raise-only write of terminal watermark. Refuse decrease / corrupt store.
+bool RaiseTerminalSiteEnrollEpoch(const std::filesystem::path& sysroot, std::int64_t epoch);
+
+// Fail closed when watermark > profile site_enroll_epoch (or field missing).
+EnrollValidation CheckSiteEnrollEpoch(const std::filesystem::path& sysroot,
+                                      const nlohmann::json& profile);
+
+// Verify signed site epoch doc under an explicit hub pub (terminal: enroll.hub.pub).
+bool VerifySiteEpochDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32);
+
+// LAN Step 1b: verify doc under enroll.hub.pub, then raise-only terminal watermark.
+EnrollValidation ApplyLanSiteEnrollEpoch(const std::filesystem::path& sysroot,
+                                         const nlohmann::json& doc);
+
+// --- Hub key rotation (lost-Hub Step 2) ---
+// Recovery-gated (Shamir 3-of-5 combine). Rewrites site-hub.seed/pub, bumps epoch,
+// persists LAN transition doc signed by the *old* key embedding new_hub_pub.
+// Apps never see seed bytes. Does not burn recovery shares (custody stays).
+
+struct HubKeyRotateResult {
+  bool ok = false;
+  std::string error;
+  std::int64_t epoch = 0;
+  std::string new_hub_pub_hex;
+};
+
+// Gate: CombineRecoveryShares (verify only). Fail closed — no partial key rewrite.
+HubKeyRotateResult RotateHubSiteKeys(const std::filesystem::path& sysroot,
+                                     const std::vector<std::string>& recovery_shares,
+                                     std::int64_t now_unix);
+
+// Verify hub_key_rotate.json under an explicit hub pub (old enroll.hub.pub).
+bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32);
+
+// LAN: verify under current enroll.hub.pub → raise watermark → replace enroll.hub.pub.
+// Idempotent when current pub already equals new_hub_pub. Persisted enroll.json signed
+// by the old key will fail re-verify until remint (intentional fleet kill).
+EnrollValidation ApplyLanHubKeyRotate(const std::filesystem::path& sysroot,
+                                      const nlohmann::json& doc);
+
+// --- Hub rooms catalog (operator inventory; not terminal trust) ---
+// Unsigned Hub-local JSON data/hub/rooms.json. Mint still goes through enroll.mint.
+// Delete removes catalog row only — does not revoke fleet bindings.
+
+struct HubRoom {
+  std::string scope;
+  std::string room_name;
+  std::string device_role;
+  std::int64_t updated_at = 0;
+};
+
+struct HubRoomsResult {
+  bool ok = false;
+  std::string error;
+  std::vector<HubRoom> rooms;
+};
+
+HubRoomsResult ListHubRooms(const std::filesystem::path& sysroot);
+
+HubRoomsResult UpsertHubRoom(const std::filesystem::path& sysroot,
+                             std::string_view scope,
+                             std::string_view room_name,
+                             std::string_view device_role,
+                             std::int64_t now_unix);
+
+HubRoomsResult DeleteHubRoom(const std::filesystem::path& sysroot, std::string_view scope);
 
 }  // namespace plna::catalog

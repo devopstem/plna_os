@@ -34,19 +34,16 @@ struct RoleOpt {
   bool claimable;  // Hub OOBE only claims site.hub
 };
 
-// Hub PC image: claimable roles are always site.hub (vertical = domain).
-// Room/POS are shown as guidance — terminals enroll via QR from Hub.
+// Hub PC OOBE: only site.hub is claimable here. Terminals (room/POS/merch/zone)
+// enroll later via Hub QR — do not list them as fake choices (confuses operators).
 void RolesForDomain(const std::string& domain, std::vector<RoleOpt>* out) {
   out->clear();
   if (domain == "game_club") {
     out->push_back({"site.hub", "Game Club Server (Hub)", "Сервер клуба (Hub)", true});
-    out->push_back({"", "Room terminal — QR from Hub", "Терминал комнаты — QR с Hub", false});
   } else if (domain == "retail") {
     out->push_back({"site.hub", "Retail Site Hub (Server)", "Сервер магазина (Hub)", true});
-    out->push_back({"", "POS / merchandiser — QR from Hub", "Касса / мерч — QR с Hub", false});
   } else {
     out->push_back({"site.hub", "Smart Home Hub (Server)", "Хаб умного дома", true});
-    out->push_back({"", "Zone panel — QR from Hub", "Панель зоны — QR с Hub", false});
   }
 }
 
@@ -357,18 +354,54 @@ struct OskKey {
   double x = 0, y = 0, w = 0, h = 0;
 };
 
-std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit, bool caps) {
+std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit, bool caps, bool russian) {
   // Letters: Shift XOR Caps (same as LetterUpper / hardware AppendKey).
   // Digits/symbols: Shift latch only (Caps does not affect them).
+  // Russian rows are UTF-8 syllables — emit label only (no Latin ch).
   const bool letter_up = shift_lit ^ caps;
+  const char* const* rows = russian ? kHubOskRowsRu : kHubOskRows;
   std::vector<OskKey> keys;
   for (int r = 0; r < kHubOskRowCount; ++r) {
-    const char* row = kHubOskRows[r];
+    const char* row = rows[r];
     const double y = L.osk_y0 + static_cast<double>(r) * L.osk_row_h;
     if (r < 4) {
       // Digits row uses shifted symbols while Shift is latched.
       if (r == 0 && shift_lit) {
         row = "!@#$%^&*()";
+      }
+      if (russian && r >= 1) {
+        // UTF-8 Cyrillic glyphs as labels; hardware path preferred for passwords.
+        std::string s(row);
+        // Count UTF-8 characters (assume well-formed 2-byte Cyrillic).
+        std::vector<std::string> glyphs;
+        for (size_t i = 0; i < s.size();) {
+          if ((static_cast<unsigned char>(s[i]) & 0x80) == 0) {
+            glyphs.emplace_back(1, s[i]);
+            ++i;
+          } else if (i + 1 < s.size()) {
+            glyphs.push_back(s.substr(i, 2));
+            i += 2;
+          } else {
+            break;
+          }
+        }
+        const int n = static_cast<int>(glyphs.size());
+        const double total =
+            static_cast<double>(n) * L.osk_key_w + static_cast<double>(std::max(0, n - 1)) * L.osk_gap;
+        double x = L.cx - total / 2.0;
+        for (int i = 0; i < n; ++i) {
+          OskKey k;
+          k.ch = 0;
+          k.label = glyphs[static_cast<size_t>(i)];
+          k.kind = OskKey::Kind::Char;
+          k.x = x;
+          k.y = y;
+          k.w = L.osk_key_w;
+          k.h = L.osk_key_h;
+          keys.push_back(k);
+          x += L.osk_key_w + L.osk_gap;
+        }
+        continue;
       }
       const int n = static_cast<int>(std::strlen(row));
       const double total =
@@ -428,7 +461,8 @@ std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit, bool caps) 
 bool HitOsk(HubOobeUi* ui, const HubOobeLayout& L, double x, double y) {
   if (!ui)
     return false;
-  auto keys = BuildOsk(L, ui->osk_shift, ui->caps_lock);
+  const bool ru_osk = ui->lang == "ru";
+  auto keys = BuildOsk(L, ui->osk_shift, ui->caps_lock, ru_osk);
   for (const auto& k : keys) {
     if (!Hit(x, y, k.x, k.y, k.w, k.h))
       continue;
@@ -495,19 +529,17 @@ HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
   L.profile_x = L.cx - L.profile_w / 2.0;
 
   if (step == HubOobeStep::Password || step == HubOobeStep::Login) {
-    L.title_y = 156;
-    L.field_y = 178;
+    // Hardware keyboard only — no OSK / Hide / Clear chrome.
+    L.title_y = 200;
+    L.field_y = 248;
     L.confirm_y = L.field_y + L.field_h + 14;
     L.login_y = L.field_y;
-    L.toggle_y = L.confirm_y + L.field_h + 10;
+    L.toggle_y = L.confirm_y + L.field_h + 16;
     L.clear_y = L.toggle_y;
-    L.osk_y0 = L.toggle_y + L.toggle_h + 10;
-    L.osk_key_w = 34;
-    L.osk_key_h = 28;
-    L.osk_gap = 4;
-    L.osk_row_h = 32;
-    const double osk_bottom = L.osk_y0 + static_cast<double>(kHubOskRowCount) * L.osk_row_h;
-    PlaceNav(&L, osk_bottom + 8);
+    L.osk_y0 = L.toggle_y;
+    const double nav_anchor =
+        (step == HubOobeStep::Password) ? (L.confirm_y + L.field_h + 28) : (L.login_y + L.field_h + 36);
+    PlaceNav(&L, nav_anchor);
     L.login_btn_y = L.next_y;
     return L;
   }
@@ -643,7 +675,7 @@ void HubOobeUiRefreshScan(HubOobeUi* ui, const std::string& root) {
   if (!ui)
     return;
   ui->wifi_scanning = true;
-  ui->wifi_scan = ScanWifiViaNetd(root);
+  ui->wifi_scan = ScanWifiViaNetd(root, &ui->wifi_scan_source);
   ui->wifi_scanning = false;
   ui->wifi_scroll = 0;
   ClampWifiScroll(ui);
@@ -655,8 +687,8 @@ void HubOobeUiInit(HubOobeUi* ui, const std::string& root) {
   *ui = HubOobeUi{};
   ui->open = true;
   ui->lang = "en";
-  ui->show_password = true;
-  ui->show_login = true;
+  ui->show_password = false;
+  ui->show_login = false;
   HubOobeUiRefreshScan(ui, root);
   SyncStatus(ui);
 }
@@ -817,11 +849,8 @@ bool ClickRole(HubOobeUi* ui, double x, double y, const HubOobeLayout& L) {
     if (!Hit(x, y, L.profile_x, top, L.profile_w, L.profile_h))
       continue;
     const auto& r = roles[static_cast<size_t>(i)];
-    if (!r.claimable) {
-      ui->status = ui->lang == "ru" ? "Терминалы подключаются QR с этого Hub"
-                                    : "Terminals enroll via QR from this Hub";
-      return true;
-    }
+    if (!r.claimable)
+      continue;
     ui->role_index = i;
     ui->device_role = r.id ? r.id : "site.hub";
     std::vector<const char*> names;
@@ -846,7 +875,7 @@ bool ClickSiteName(HubOobeUi* ui, double x, double y, const HubOobeLayout& L) {
       ui->step = HubOobeStep::Password;
       ui->password_focus = 0;
       ui->password_first = true;
-      ui->show_password = true;
+      ui->show_password = false;
       ui->osk_shift = false;
       ui->field_error.clear();
       Scrub(&ui->password);
@@ -872,20 +901,6 @@ bool ClickPassword(
     ui->field_error.clear();
     return true;
   }
-  if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
-    ui->show_password = !ui->show_password;
-    return true;
-  }
-  if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
-    if (ui->password_focus == 0)
-      Scrub(&ui->password);
-    else
-      Scrub(&ui->password_confirm);
-    ui->field_error.clear();
-    return true;
-  }
-  if (HitOsk(ui, L, x, y))
-    return true;
   if (Hit(x, y, L.next_x, L.next_y, L.next_w, L.next_h)) {
     if (ui->password_confirm_gate > 0)
       return true;
@@ -1116,18 +1131,6 @@ bool ClickLogin(
     }
     return false;
   }
-  if (Hit(x, y, L.toggle_x, L.toggle_y, L.toggle_w, L.toggle_h)) {
-    ui->show_login = !ui->show_login;
-    return true;
-  }
-  if (Hit(x, y, L.clear_x, L.clear_y, L.clear_w, L.clear_h)) {
-    Scrub(&ui->login_password);
-    ui->login_error = false;
-    ui->field_error.clear();
-    return true;
-  }
-  if (HitOsk(ui, L, x, y))
-    return true;
   if (Hit(x, y, L.next_x, L.login_btn_y, L.next_w, L.next_h)) {
     auto r = plna::harden::CheckOwnerPin(root, ui->login_password);
     if (!r.ok) {
@@ -1340,9 +1343,9 @@ bool HubOobeUiKey(HubOobeUi* ui,
   return false;
 }
 
-std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift, bool caps) {
+std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift, bool caps, bool russian) {
   std::vector<HubOskKey> out;
-  auto keys = BuildOsk(L, shift, caps);
+  auto keys = BuildOsk(L, shift, caps, russian);
   out.reserve(keys.size());
   for (const auto& k : keys) {
     HubOskKey r;

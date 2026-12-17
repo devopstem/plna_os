@@ -436,7 +436,7 @@ fn main() -> ExitCode {
                 listen_port,
                 ipc_sock.display()
             );
-            if let Err(e) = hub_http::serve_hub_listener(listener, &cfg.hub_store) {
+            if let Err(e) = hub_http::serve_hub_listener(listener, &cfg.hub_store, &cfg.sysroot) {
                 eprintln!("{e}");
                 return ExitCode::FAILURE;
             }

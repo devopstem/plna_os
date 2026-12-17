@@ -11,6 +11,7 @@
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
 #include "plna/harden/hub_tls.hpp"
+#include "plna/harden/owner_pin.hpp"
 
 #include "test_tmpdir.hpp"
 
@@ -159,6 +160,134 @@ int main() {
   auto wipe = plna::catalog::WipeIfDeviceRevoked(term2, root, now);
   Require(!wipe.ok && wipe.error.rfind("REVOKED:", 0) == 0, "wipe revoked");
   Require(!fs::exists(term2 / "data" / "system" / "enroll.json"), "enroll wiped");
+
+  // Site enroll epoch (lost-Hub Step 1): mint embeds; bump invalidates stale watermark.
+  Require(mint.profile.contains("site_enroll_epoch"), "mint embeds site_enroll_epoch");
+  Require(mint.profile["site_enroll_epoch"].get<std::int64_t>() >= 1, "epoch >= 1");
+  Require(plna::catalog::LoadHubSiteEnrollEpoch(root) >= 1, "hub epoch file");
+  {
+    const fs::path term3 = root / "term3";
+    fs::create_directories(term3 / "data" / "system");
+    Require(plna::catalog::RaiseTerminalSiteEnrollEpoch(term3, 1), "raise wm 1");
+    Require(!plna::catalog::RaiseTerminalSiteEnrollEpoch(term3, 0), "refuse zero");
+    nlohmann::json stale = mint.profile;
+    stale["site_enroll_epoch"] = 1;
+    // Watermark still 1 → ok
+    Require(plna::catalog::CheckSiteEnrollEpoch(term3, stale).ok, "epoch==wm ok");
+    auto bump = plna::catalog::BumpHubSiteEnrollEpoch(root, now);
+    Require(bump.ok && bump.epoch >= 2, bump.error.c_str());
+    Require(plna::catalog::RaiseTerminalSiteEnrollEpoch(term3, bump.epoch), "raise wm bump");
+    Require(!plna::catalog::CheckSiteEnrollEpoch(term3, stale).ok, "stale denied after bump");
+    nlohmann::json fresh = mint.profile;
+    fresh["site_enroll_epoch"] = bump.epoch;
+    Require(plna::catalog::CheckSiteEnrollEpoch(term3, fresh).ok, "fresh epoch ok");
+    Require(!plna::catalog::RaiseTerminalSiteEnrollEpoch(term3, bump.epoch - 1),
+            "refuse watermark decrease");
+    // Delete signed Hub file must recreate at floor — never reset to 1.
+    fs::remove(root / "data" / "hub" / "site_enroll_epoch.json");
+    const auto re = plna::catalog::EnsureHubSiteEnrollEpoch(root, now);
+    Require(re == bump.epoch, "recreate at floor not 1");
+
+    // Step 1b: LAN apply raises watermark under enroll.hub.pub (no mint re-apply).
+    {
+      std::ofstream pub(term3 / "data" / "system" / "enroll.hub.pub",
+                        std::ios::binary | std::ios::trunc);
+      pub.write(reinterpret_cast<const char*>(kp.public_key.data()), 32);
+      Require(static_cast<bool>(pub), "write enroll.hub.pub");
+    }
+    nlohmann::json signed_epoch;
+    {
+      std::ifstream in(root / "data" / "hub" / "site_enroll_epoch.json");
+      in >> signed_epoch;
+    }
+    auto lan = plna::catalog::ApplyLanSiteEnrollEpoch(term3, signed_epoch);
+    Require(lan.ok, lan.error.c_str());
+    Require(plna::catalog::LoadTerminalSiteEnrollEpoch(term3) == bump.epoch,
+            "lan raised watermark");
+    // Tampered epoch / bad sig → DENIED; watermark unchanged.
+    nlohmann::json poison = signed_epoch;
+    poison["epoch"] = bump.epoch + 99;
+    auto bad = plna::catalog::ApplyLanSiteEnrollEpoch(term3, poison);
+    Require(!bad.ok, "poison epoch denied");
+    Require(plna::catalog::LoadTerminalSiteEnrollEpoch(term3) == bump.epoch,
+            "wm unchanged after poison");
+    // Missing enroll.hub.pub → DENIED (fail closed).
+    const fs::path term4 = root / "term4";
+    fs::create_directories(term4 / "data" / "system");
+    Require(!plna::catalog::ApplyLanSiteEnrollEpoch(term4, signed_epoch).ok,
+            "no hub pub denied");
+  }
+
+  // Lost-Hub Step 2: recovery-gated hub key rotation + LAN pub swap.
+  {
+    std::vector<std::string> shares;
+    Require(plna::harden::MintRecoveryShares(root.string(), &shares).ok, "mint recovery");
+    Require(shares.size() == 5, "5 shares");
+    const std::vector<uint8_t> old_pub = kp.public_key;
+    const auto old_epoch = plna::catalog::LoadHubSiteEnrollEpoch(root);
+    Require(old_epoch >= 1, "epoch before rotate");
+
+    auto bad = plna::catalog::RotateHubSiteKeys(root, {shares[0], shares[1]}, now);
+    Require(!bad.ok, "2 shares denied");
+    Require(plna::catalog::LoadHubSiteEnrollEpoch(root) == old_epoch, "epoch unchanged");
+
+    auto rot = plna::catalog::RotateHubSiteKeys(
+        root, {shares[0], shares[1], shares[2]}, now);
+    Require(rot.ok, rot.error.c_str());
+    Require(rot.epoch > old_epoch, "epoch bumped");
+    Require(rot.new_hub_pub_hex.size() == 64, "new pub hex");
+    Require(rot.new_hub_pub_hex != plna::crypto::ToHex(old_pub), "pub changed");
+    Require(fs::is_regular_file(root / "data" / "hub" / "hub_key_rotate.json"),
+            "rotate announce");
+    Require(plna::harden::RecoverySecretConfigured(root.string()),
+            "recovery not burned");
+
+    nlohmann::json announce;
+    {
+      std::ifstream in(root / "data" / "hub" / "hub_key_rotate.json");
+      in >> announce;
+    }
+    Require(plna::catalog::VerifyHubRotateDocument(announce, old_pub), "old key signs announce");
+
+    const fs::path term5 = root / "term5";
+    fs::create_directories(term5 / "data" / "system");
+    {
+      std::ofstream pub(term5 / "data" / "system" / "enroll.hub.pub",
+                        std::ios::binary | std::ios::trunc);
+      pub.write(reinterpret_cast<const char*>(old_pub.data()), 32);
+    }
+    Require(plna::catalog::RaiseTerminalSiteEnrollEpoch(term5, 1), "term5 wm");
+    auto lan = plna::catalog::ApplyLanHubKeyRotate(term5, announce);
+    Require(lan.ok, lan.error.c_str());
+    Require(plna::catalog::LoadTerminalSiteEnrollEpoch(term5) == rot.epoch, "wm after rotate");
+    {
+      std::ifstream pin(term5 / "data" / "system" / "enroll.hub.pub", std::ios::binary);
+      std::vector<uint8_t> got(32);
+      pin.read(reinterpret_cast<char*>(got.data()), 32);
+      Require(plna::crypto::ToHex(got) == rot.new_hub_pub_hex, "terminal pub swapped");
+    }
+    Require(plna::catalog::ApplyLanHubKeyRotate(term5, announce).ok, "idempotent rotate");
+  }
+
+  // Hub rooms catalog (beyond presets MVP).
+  {
+    auto empty = plna::catalog::ListHubRooms(root);
+    Require(empty.ok && empty.rooms.empty(), "rooms empty");
+    auto up = plna::catalog::UpsertHubRoom(root, "vip-12", "VIP 12", "club.room", now);
+    Require(up.ok && up.rooms.size() == 1, up.error.c_str());
+    Require(up.rooms[0].scope == "vip-12", "scope");
+    Require(!plna::catalog::UpsertHubRoom(root, "../x", "Bad", "club.room", now).ok,
+            "bad scope");
+    Require(!plna::catalog::UpsertHubRoom(root, "vip-12", "VIP", "site.hub", now).ok,
+            "hub role denied");
+    auto up2 = plna::catalog::UpsertHubRoom(root, "sco-03", "SCO 03", "retail.self_checkout", now);
+    Require(up2.ok && up2.rooms.size() == 2, up2.error.c_str());
+    auto listed = plna::catalog::ListHubRooms(root);
+    Require(listed.ok && listed.rooms.size() == 2, "list 2");
+    auto del = plna::catalog::DeleteHubRoom(root, "vip-12");
+    Require(del.ok && del.rooms.size() == 1 && del.rooms[0].scope == "sco-03", del.error.c_str());
+    Require(fs::is_regular_file(root / "data" / "hub" / "rooms.json"), "rooms.json persists");
+  }
 
   std::cout << "test_enroll_mint ok\n";
   return 0;

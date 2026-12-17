@@ -82,7 +82,7 @@ constexpr const char kEnrollMint[] = "plna.permission.ENROLL_MINT";
 
 // Sidebar: Home · Installed · Catalog · Updates · Enroll · Settings.
 enum class DashNav { Home, Installed, Catalog, Updates, Enroll, Settings };
-enum class EnrollFocus { Profiles, Fleet };  // mint QR vs TOFU kill-switch
+enum class EnrollFocus { Profiles, Rooms, Fleet };  // mint / room catalog / TOFU kill-switch
 
 enum class LinkState { Unknown, Online, Offline };
 
@@ -139,10 +139,17 @@ struct FleetRow {
   bool revoked = false;
 };
 
+struct RoomRow {
+  std::string scope;
+  std::string room_name;
+  std::string device_role;
+};
+
 struct State {
   Options opt;
   std::vector<std::string> profiles;
   std::vector<FleetRow> fleet;
+  std::vector<RoomRow> rooms;
   std::vector<StorePkg> store_rows;
   std::vector<std::string> installed;
   std::string status = "Hub dashboard — mint / list enroll (ADR-011)";
@@ -152,6 +159,7 @@ struct State {
   std::string update_state = "-";
   int selected = 0;
   int selected_fleet = 0;
+  int selected_room = 0;
   int selected_store = 0;
   int selected_installed = 0;
   int preset_idx = 0;
@@ -886,6 +894,96 @@ void ApplyEnrollPreset(State& st) {
   st.status = std::string("preset: ") + p.label;
 }
 
+void ApplyRoomSelection(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size()))
+    return;
+  const auto& row = st.rooms[static_cast<size_t>(st.selected_room)];
+  st.opt.scope = row.scope;
+  st.opt.name = row.room_name;
+  st.opt.role = row.device_role;
+  st.status = "room " + row.scope;
+}
+
+void RefreshRooms(State& st) {
+  st.rooms.clear();
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return;
+  }
+  const auto res =
+      BrokerCall(st.opt, kSecurityd, "enroll.rooms_list", kEnrollMint, nlohmann::json::object());
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: rooms_list" : res.error;
+    return;
+  }
+  const auto arr = res.body.value("rooms", nlohmann::json::array());
+  if (!arr.is_array()) {
+    st.status = "DENIED: rooms payload";
+    return;
+  }
+  for (const auto& j : arr) {
+    if (!j.is_object())
+      continue;
+    RoomRow row;
+    row.scope = j.value("scope", "");
+    row.room_name = j.value("room_name", "");
+    row.device_role = j.value("device_role", "");
+    if (row.scope.empty() || row.scope.find("..") != std::string::npos ||
+        row.scope.find('/') != std::string::npos)
+      continue;
+    st.rooms.push_back(std::move(row));
+  }
+  if (st.selected_room >= static_cast<int>(st.rooms.size()))
+    st.selected_room = st.rooms.empty() ? 0 : static_cast<int>(st.rooms.size()) - 1;
+  st.status = "rooms " + std::to_string(st.rooms.size());
+}
+
+bool UpsertRoomFromPreset(State& st) {
+  ApplyEnrollPreset(st);
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return false;
+  }
+  nlohmann::json body = {{"scope", st.opt.scope},
+                         {"name", st.opt.name},
+                         {"role", st.opt.role}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.room_upsert", kEnrollMint, body);
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: room_upsert" : res.error;
+    return false;
+  }
+  RefreshRooms(st);
+  for (size_t i = 0; i < st.rooms.size(); ++i) {
+    if (st.rooms[i].scope == st.opt.scope) {
+      st.selected_room = static_cast<int>(i);
+      break;
+    }
+  }
+  st.status = "saved room " + st.opt.scope;
+  return true;
+}
+
+bool DeleteSelectedRoom(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size())) {
+    st.status = "DENIED: no room selected";
+    return false;
+  }
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return false;
+  }
+  const auto scope = st.rooms[static_cast<size_t>(st.selected_room)].scope;
+  const auto res =
+      BrokerCall(st.opt, kSecurityd, "enroll.room_delete", kEnrollMint, {{"scope", scope}});
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: room_delete" : res.error;
+    return false;
+  }
+  RefreshRooms(st);
+  st.status = "deleted room " + scope + " (catalog only)";
+  return true;
+}
+
 void ClearQr(State& st) {
   st.qr_size = 0;
   st.qr_modules.clear();
@@ -1014,6 +1112,15 @@ bool MintProfile(State& st) {
     (void)LoadSelectedQr(st);
   }
   return true;
+}
+
+bool MintFromSelectedRoom(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size())) {
+    st.status = "DENIED: no room selected";
+    return false;
+  }
+  ApplyRoomSelection(st);
+  return MintProfile(st);
 }
 
 void RoundedRect(cairo_t* cr, double x, double y, double w, double h, double r) {
@@ -1537,14 +1644,20 @@ void PaintNavPages(cairo_t* cr,
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
     cairo_set_font_size(cr, 24);
     cairo_move_to(cr, kContentX, 78);
-    cairo_show_text(cr, st.enroll_focus == EnrollFocus::Fleet ? "Fleet" : "Enroll");
+    const char* enroll_title = "Enroll";
+    const char* enroll_sub = "Mint terminal profiles (securityd only)";
+    if (st.enroll_focus == EnrollFocus::Fleet) {
+      enroll_title = "Fleet";
+      enroll_sub = "TOFU bindings · enroll.revoke kill-switch";
+    } else if (st.enroll_focus == EnrollFocus::Rooms) {
+      enroll_title = "Rooms";
+      enroll_sub = "Persisted room/lane catalog · mint from selection";
+    }
+    cairo_show_text(cr, enroll_title);
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 13);
     cairo_move_to(cr, kContentX, 102);
-    cairo_show_text(cr,
-                    st.enroll_focus == EnrollFocus::Fleet
-                        ? "TOFU bindings · enroll.revoke kill-switch"
-                        : "Mint terminal profiles (securityd only)");
+    cairo_show_text(cr, enroll_sub);
     if (st.enroll_focus == EnrollFocus::Fleet) {
       for (size_t i = 0; i < st.fleet.size() && i < kMaxRows; ++i) {
         const auto& row = st.fleet[i];
@@ -1565,6 +1678,34 @@ void PaintNavPages(cairo_t* cr,
       DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "REVOKE", true);
       DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "REFRESH", true);
       DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "MINT PANE", true);
+    } else if (st.enroll_focus == EnrollFocus::Rooms) {
+      for (size_t i = 0; i < st.rooms.size() && i < kMaxRows; ++i) {
+        const auto& row = st.rooms[i];
+        const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
+        const std::string title = Clip(row.scope + " · " + row.room_name, 52);
+        DrawPackageCard(cr,
+                        kListX,
+                        y,
+                        kListW,
+                        kCardH,
+                        title.c_str(),
+                        row.device_role.c_str(),
+                        static_cast<int>(i) == st.selected_room,
+                        card_a,
+                        card_b,
+                        card_c);
+      }
+      DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "ADD PRESET", true);
+      DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "MINT ROOM", true);
+      DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "DELETE", true);
+      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "FLEET", true);
+      cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
+      cairo_set_font_size(cr, 12);
+      const auto& preset = kPresets[st.preset_idx % kPresetCount];
+      cairo_move_to(cr, kBtnX, 372);
+      cairo_show_text(cr, Clip(std::string("next add: ") + preset.label, 42).c_str());
+      cairo_move_to(cr, kBtnX, 390);
+      cairo_show_text(cr, "delete = catalog only (not revoke)");
     } else {
       for (size_t i = 0; i < st.profiles.size() && i < kMaxRows; ++i) {
         const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
@@ -1584,7 +1725,7 @@ void PaintNavPages(cairo_t* cr,
       DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
       DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "PRESET", true);
       DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "SHOW QR", true);
-      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "FLEET", true);
+      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "ROOMS", true);
       cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
       cairo_set_font_size(cr, 12);
       const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
@@ -1784,6 +1925,7 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
     } else if (i == 4) {
       st->nav = DashNav::Enroll;
       RefreshList(*st);
+      RefreshRooms(*st);
       RefreshFleet(*st);
     } else {
       st->nav = DashNav::Settings;
@@ -1947,6 +2089,54 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       }
       return;
     }
+    if (st->enroll_focus == EnrollFocus::Rooms) {
+      if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
+        (void)UpsertRoomFromPreset(*st);
+        st->preset_idx = (st->preset_idx + 1) % kPresetCount;
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn2, kBtnW, kBtnH)) {
+        if (MintFromSelectedRoom(*st)) {
+          st->enroll_focus = EnrollFocus::Profiles;
+          ClearQr(*st);
+          RefreshList(*st);
+          if (!st->profiles.empty()) {
+            st->selected = 0;
+            (void)LoadSelectedQr(*st);
+          }
+        }
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn3, kBtnW, kBtnH)) {
+        (void)DeleteSelectedRoom(*st);
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn4, kBtnW, kBtnH)) {
+        st->enroll_focus = EnrollFocus::Fleet;
+        ClearQr(*st);
+        RefreshFleet(*st);
+        st->status = "fleet " + std::to_string(st->fleet.size());
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      for (size_t i = 0; i < st->rooms.size() && i < kMaxRows; ++i) {
+        if (HitCard(st->px, st->py, static_cast<int>(i))) {
+          st->selected_room = static_cast<int>(i);
+          ApplyRoomSelection(*st);
+          st->dirty = true;
+          Commit(*st);
+          return;
+        }
+      }
+      return;
+    }
     if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
       MintProfile(*st);
       st->dirty = true;
@@ -1967,10 +2157,9 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       return;
     }
     if (Hit(st->px, st->py, kBtnX, kBtn4, kBtnW, kBtnH)) {
-      st->enroll_focus = EnrollFocus::Fleet;
+      st->enroll_focus = EnrollFocus::Rooms;
       ClearQr(*st);
-      RefreshFleet(*st);
-      st->status = "fleet " + std::to_string(st->fleet.size());
+      RefreshRooms(*st);
       st->dirty = true;
       Commit(*st);
       return;

@@ -32,6 +32,7 @@
 #include <vector>
 
 #include "plna/catalog/enroll_bind.hpp"
+#include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/base64.hpp"
 #include "plna/crypto/hash.hpp"
 #include "plna/hal/sysfs.hpp"
@@ -299,7 +300,8 @@ bool PathSafe(const std::string& path) {
 bool HubStorePathSafe(const std::string& path) {
   if (!PathSafe(path))
     return false;
-  if (path == "/v1/catalog" || path == "/v1/catalog.sig")
+  if (path == "/v1/catalog" || path == "/v1/catalog.sig" || path == "/v1/site_epoch" ||
+      path == "/v1/hub_rotate")
     return true;
   // /v1/pkgs/<id>/<version>/bundle
   constexpr const char* kPref = "/v1/pkgs/";
@@ -1019,6 +1021,8 @@ std::vector<std::string> SplitNmcliTerseFields(const std::string& row) {
 
 nlohmann::json WifiScanBody() {
   nlohmann::json networks = nlohmann::json::array();
+  if (!NmcliPresent())
+    return {{"networks", networks}, {"source", "no-nmcli"}};
   FILE* pipe = ::popen("nmcli -t -f SSID,SIGNAL,SECURITY device wifi list 2>/dev/null", "r");
   if (!pipe)
     return {{"networks", networks}, {"source", "empty"}};
@@ -1159,6 +1163,74 @@ void HandleHttpGet(const plna::ipc::BackendRequest& req,
   resp.ok = true;
 }
 
+// Decode Hub HTTP JSON body (body_b64). status 404 → empty optional (miss).
+std::optional<nlohmann::json> DecodeHubHttpJsonBody(const nlohmann::json& http_json,
+                                                    const char* tag) {
+  int status = 0;
+  try {
+    status = http_json.value("status", 0);
+  } catch (...) {
+    throw std::runtime_error(std::string("DENIED: ") + tag + " http");
+  }
+  if (status == 404)
+    return std::nullopt;
+  if (status != 200)
+    throw std::runtime_error(std::string("DENIED: ") + tag + " http");
+  std::string b64;
+  try {
+    b64 = http_json.value("body_b64", "");
+  } catch (...) {
+    throw std::runtime_error(std::string("DENIED: ") + tag + " body");
+  }
+  if (b64.empty())
+    throw std::runtime_error(std::string("DENIED: ") + tag + " empty");
+  std::vector<uint8_t> raw;
+  try {
+    raw = plna::crypto::Base64Decode(b64);
+  } catch (...) {
+    throw std::runtime_error(std::string("DENIED: ") + tag + " b64");
+  }
+  try {
+    return nlohmann::json::parse(raw.begin(), raw.end());
+  } catch (...) {
+    throw std::runtime_error(std::string("DENIED: ") + tag + " json");
+  }
+}
+
+void ApplySiteEpochHttpBody(const nlohmann::json& http_json, const fs::path& root) {
+  auto doc = DecodeHubHttpJsonBody(http_json, "site_epoch");
+  if (!doc)
+    return;
+  const auto applied = plna::catalog::ApplyLanSiteEnrollEpoch(root, *doc);
+  if (!applied.ok)
+    throw std::runtime_error(applied.error.empty() ? "DENIED: site_epoch" : applied.error);
+}
+
+void ApplyHubRotateHttpBody(const nlohmann::json& http_json, const fs::path& root) {
+  auto doc = DecodeHubHttpJsonBody(http_json, "hub_rotate");
+  if (!doc)
+    return;
+  const auto applied = plna::catalog::ApplyLanHubKeyRotate(root, *doc);
+  if (!applied.ok)
+    throw std::runtime_error(applied.error.empty() ? "DENIED: hub_rotate" : applied.error);
+}
+
+// Lost-Hub Step 1b/2 preflight: network miss → ignore; poisoned body → DENIED.
+void SyncHubTrustFromHub(const HubEndpoint& ep, bool use_tls, const fs::path& root) {
+  auto preflight = [&](const char* path, auto&& apply) {
+    nlohmann::json got;
+    try {
+      got = HttpGetHub(ep, path, 65536, use_tls, root);
+    } catch (...) {
+      return;  // offline / transport residual — do not block catalog fetch
+    }
+    apply(got, root);  // 404 no-op inside apply; bad sig / non-200 → throw
+  };
+  // Key rotation first (old-key announce), then site epoch under current/new pub.
+  preflight("/v1/hub_rotate", ApplyHubRotateHttpBody);
+  preflight("/v1/site_epoch", ApplySiteEpochHttpBody);
+}
+
 void HandleHttpGetHub(const plna::ipc::BackendRequest& req,
                       const fs::path& root,
                       plna::ipc::Response& resp) {
@@ -1181,6 +1253,21 @@ void HandleHttpGetHub(const plna::ipc::BackendRequest& req,
   if (max_bytes > kMax)
     max_bytes = kMax;
   const bool use_tls = WantHubTls(req.body, ep);
+  if (path == "/v1/hub_rotate") {
+    resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
+    ApplyHubRotateHttpBody(resp.body, root);
+    resp.ok = true;
+    return;
+  }
+  if (path == "/v1/site_epoch") {
+    // Rotate may change enroll.hub.pub before epoch verify under the new key.
+    SyncHubTrustFromHub(ep, use_tls, root);
+    resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
+    ApplySiteEpochHttpBody(resp.body, root);
+    resp.ok = true;
+    return;
+  }
+  SyncHubTrustFromHub(ep, use_tls, root);
   resp.body = HttpGetHub(ep, path, max_bytes, use_tls, root);
   resp.ok = true;
 }

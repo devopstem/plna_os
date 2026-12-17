@@ -44,7 +44,9 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 - [x] Guests/cashiers never get owner PIN surface
 - [ ] Hardware-backed key store for site-hub seed on production Hub boards — **Why:** stolen Hub disk must not yield the site signing seed
 - [x] Device revoke CRL via Hub dashboard Fleet + `enroll.revoke` + headless `--revoke` ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** kill a stolen terminal without factory-reset theatre
-- [ ] Lost-**Hub** kill-switch (Hub compromise / theft) — **Why:** device CRL assumes a trusted Hub; Hub-loss path is still open
+- [x] Lost-**Hub** Step 1: signed `site_enroll_epoch` + mint embed + terminal watermark + `enroll.bump_site_epoch` ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** invalidate old mints after trusted bump; **not** seed retirement
+- [x] Lost-**Hub** Step 1b: Hub `GET /v1/site_epoch` + `netd` preflight/`ApplyLanSiteEnrollEpoch` under `enroll.hub.pub` ([ADR-013](ADR-013-plna-store.md), [ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** raise terminal watermark on next Hub contact without re-mint
+- [x] Lost-**Hub** Step 2: recovery-gated hub key rotation + LAN `hub_rotate` pub swap ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** thief with `site-hub.seed` loses signing power once terminals adopt `new_hub_pub`
 - [x] Persisted enroll re-verified (sig + hub pub) before trusting caps (ipcd gate for IOT/GPIO/SESSION; brokers still Enforce*)
 - [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
@@ -124,7 +126,7 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 - [x] Hub Home: lock gates Store / Launchpad / Devices
 - [x] Hub Home chrome: hub_name hero + dock hover/labels + Launchpad/Devices polish
 - [x] Dashboard Fleet pane: TOFU bindings + `enroll.revoke` kill-switch (not live telemetry — honest)
-- [ ] Richer rooms / lane UI beyond enroll presets MVP — **Why:** club/retail operators need room layout, not only QR mint
+- [x] Richer rooms / lane UI beyond enroll presets MVP — Hub `rooms.json` + dashboard Rooms pane (add/mint/delete catalog; not seat map) — **Why:** operators persist room/lane inventory, not only one-shot QR presets
 - [ ] Network UX: only show actions that brokers can actually perform (no dead “Connect” lies once stub-demo removed)
 - [ ] Accessibility: large type / contrast for SCO and club floor (policy, not theme chrome) — **Why:** floor staff must read kiosk under glare
 - [ ] EN/RU (and future locales) without embedding business copy in the OS — **Why:** vertical copy stays in `.plna`, not the image
@@ -182,8 +184,8 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 
 | Pri | What | Why | Where |
 |-----|------|-----|-------|
-| High | Lost-**Hub** kill-switch | Device CRL trusts the Hub; Hub theft/compromise has no peer kill path yet | §2 |
-| High | Richer rooms / lane UI | Presets mint QR only — operators need room/lane layout beyond MVP | §8 |
+| — | Lost-**Hub** Steps 1/1b/2 | site epoch + LAN watermark + recovery-gated key rotate shipped | §2 / ADR-014 |
+| — | Richer rooms / lane UI | Hub rooms catalog + Rooms pane shipped (no seat map yet) | §8 |
 | Med | `sync_remote` / multi-Hub catalog | One catalog across Hub peers without USB sneakernet | §6 / ADR-013 |
 | Med | Rate-limit mint / enroll / Store | Abuse budget on QR/mint/catalog | §3 |
 | Med | Strip Wi‑Fi stub-demo on field images | Shipping ROM must require NM; no demo associate | §5 |
@@ -193,7 +195,7 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | — | `rust-toolchain` → 1.120 | **Closed** — CI failed; stay **1.88.0** | CI |
 | — | `actions/cache` → v6 | **Taken** in v0.21.0 | CI |
 
-Next recommended day cut: lost-Hub kill-switch **or** rooms UI polish (pick one).
+Next recommended day cut: hardware-backed site-hub seed on Hub boards, or Hub dashboard rotate-keys UI (securityd method already shipped).
 
 ---
 

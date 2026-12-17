@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -51,7 +52,13 @@ plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendR
                      "enroll.mint_status",
                      "enroll.register_device",
                      "enroll.revoke",
-                     "enroll.revoke_list"}}};
+                     "enroll.revoke_list",
+                     "enroll.bump_site_epoch",
+                     "enroll.site_epoch",
+                     "enroll.rotate_hub_keys",
+                     "enroll.rooms_list",
+                     "enroll.room_upsert",
+                     "enroll.room_delete"}}};
       return resp;
     }
     if (req.method == "enroll.mint") {
@@ -135,6 +142,108 @@ plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendR
     if (req.method == "enroll.revoke_list") {
       resp.ok = true;
       resp.body = {{"revoke", plna::catalog::LoadRevokeList(root)}};
+      return resp;
+    }
+    if (req.method == "enroll.site_epoch") {
+      const auto ep = plna::catalog::LoadHubSiteEnrollEpoch(root);
+      if (ep < 0) {
+        resp.ok = false;
+        resp.error = "DENIED: site_enroll_epoch corrupt";
+        return resp;
+      }
+      resp.ok = true;
+      resp.body = {{"epoch", ep}};
+      return resp;
+    }
+    if (req.method == "enroll.bump_site_epoch") {
+      // Wall clock server-side only — never trust client `now`.
+      const auto out = plna::catalog::BumpHubSiteEnrollEpoch(root, NowUnix());
+      if (!out.ok) {
+        resp.ok = false;
+        resp.error = out.error;
+        return resp;
+      }
+      resp.ok = true;
+      resp.body = {{"epoch", out.epoch}, {"bumped", true}};
+      return resp;
+    }
+    if (req.method == "enroll.rooms_list") {
+      const auto out = plna::catalog::ListHubRooms(root);
+      if (!out.ok) {
+        resp.ok = false;
+        resp.error = out.error;
+        return resp;
+      }
+      nlohmann::json arr = nlohmann::json::array();
+      for (const auto& room : out.rooms) {
+        arr.push_back({{"scope", room.scope},
+                       {"room_name", room.room_name},
+                       {"device_role", room.device_role},
+                       {"updated_at", room.updated_at}});
+      }
+      resp.ok = true;
+      resp.body = {{"rooms", arr}};
+      return resp;
+    }
+    if (req.method == "enroll.room_upsert") {
+      const auto scope = req.body.value("scope", "");
+      const auto name = req.body.value("name", "");
+      const auto room_name = name.empty() ? req.body.value("room_name", "") : name;
+      auto role = req.body.value("role", "");
+      if (role.empty())
+        role = req.body.value("device_role", "");
+      const auto out =
+          plna::catalog::UpsertHubRoom(root, scope, room_name, role, NowUnix());
+      if (!out.ok) {
+        resp.ok = false;
+        resp.error = out.error;
+        return resp;
+      }
+      resp.ok = true;
+      resp.body = {{"upserted", true}, {"scope", scope}};
+      return resp;
+    }
+    if (req.method == "enroll.room_delete") {
+      const auto scope = req.body.value("scope", "");
+      const auto out = plna::catalog::DeleteHubRoom(root, scope);
+      if (!out.ok) {
+        resp.ok = false;
+        resp.error = out.error;
+        return resp;
+      }
+      resp.ok = true;
+      resp.body = {{"deleted", true}, {"scope", scope}};
+      return resp;
+    }
+    if (req.method == "enroll.rotate_hub_keys") {
+      // Recovery-gated site-hub key retirement (lost-Hub Step 2). Never returns seed.
+      std::vector<std::string> shares;
+      if (req.body.contains("shares") && req.body["shares"].is_array()) {
+        for (const auto& s : req.body["shares"]) {
+          if (!s.is_string()) {
+            resp.ok = false;
+            resp.error = "DENIED: shares";
+            return resp;
+          }
+          shares.push_back(s.get<std::string>());
+        }
+      }
+      const auto out = plna::catalog::RotateHubSiteKeys(root, shares, NowUnix());
+      for (auto& s : shares) {
+        if (!s.empty()) {
+          explicit_bzero(s.data(), s.size());
+          s.clear();
+        }
+      }
+      if (!out.ok) {
+        resp.ok = false;
+        resp.error = out.error;
+        return resp;
+      }
+      resp.ok = true;
+      resp.body = {{"rotated", true},
+                   {"epoch", out.epoch},
+                   {"new_hub_pub", out.new_hub_pub_hex}};
       return resp;
     }
     resp.ok = false;

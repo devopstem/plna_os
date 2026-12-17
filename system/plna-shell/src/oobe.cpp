@@ -173,14 +173,22 @@ std::string WifiStatusViaNetd(const std::string& root) {
   return std::string("netd ") + link;
 }
 
-std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
+std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root, std::string* source_out) {
   std::vector<WifiScanEntry> out;
+  auto set_src = [&](const char* s) {
+    if (source_out)
+      *source_out = s;
+  };
   const fs::path sock = fs::path(root) / "run" / "plna-ipc" / "netd.sock";
-  if (!fs::exists(sock))
+  if (!fs::exists(sock)) {
+    set_src("no-netd");
     return out;
+  }
   const int fd = plna::ipc::ConnectUnix(sock.string());
-  if (fd < 0)
+  if (fd < 0) {
+    set_src("no-netd");
     return out;
+  }
   plna::ipc::BackendRequest req;
   req.id = "oobe-wifi-scan";
   req.package = "os.plna.shell";
@@ -190,16 +198,19 @@ std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
   req.gateway = plna::ipc::MintBackendGateway(req.id, req.package, req.method, secret);
   if (!plna::ipc::WriteFrame(fd, plna::ipc::SerializeBackendRequest(req))) {
     plna::ipc::CloseFd(fd);
+    set_src("denied");
     return out;
   }
   std::string raw;
   if (!plna::ipc::ReadFrame(fd, raw)) {
     plna::ipc::CloseFd(fd);
+    set_src("denied");
     return out;
   }
   plna::ipc::CloseFd(fd);
   const auto resp = plna::ipc::ParseResponse(raw);
   if (!resp.ok || !resp.body.contains("networks") || !resp.body["networks"].is_array()) {
+    set_src("denied");
     return out;
   }
   for (const auto& n : resp.body["networks"]) {
@@ -210,6 +221,7 @@ std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root) {
     if (!e.ssid.empty())
       out.push_back(std::move(e));
   }
+  set_src(resp.body.value("source", out.empty() ? "empty" : "nmcli").c_str());
   return out;
 }
 

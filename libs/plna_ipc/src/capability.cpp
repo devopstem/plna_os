@@ -195,6 +195,12 @@ std::optional<std::string> RequiredPermission(std::string_view service, std::str
       {"plna.service.securityd/v1\nenroll.mint", "plna.permission.ENROLL_MINT"},
       {"plna.service.securityd/v1\nenroll.revoke", "plna.permission.ENROLL_MINT"},
       {"plna.service.securityd/v1\nenroll.revoke_list", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.bump_site_epoch", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.site_epoch", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.rotate_hub_keys", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.rooms_list", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.room_upsert", "plna.permission.ENROLL_MINT"},
+      {"plna.service.securityd/v1\nenroll.room_delete", "plna.permission.ENROLL_MINT"},
       {"plna.service.securityd/v1\nenroll.consume", "plna.permission.ENROLL_CONSUME"},
       {"plna.service.securityd/v1\nenroll.register_device", "plna.permission.ENROLL_CONSUME"},
   };

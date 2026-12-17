@@ -52,6 +52,18 @@ int main() {
   assert(!plna::ipc::RequiredPermission("plna.service.stored/v1", "drop_all"));
   auto em = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.mint");
   assert(em && *em == "plna.permission.ENROLL_MINT");
+  auto ebump = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.bump_site_epoch");
+  assert(ebump && *ebump == "plna.permission.ENROLL_MINT");
+  auto esite = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.site_epoch");
+  assert(esite && *esite == "plna.permission.ENROLL_MINT");
+  auto erot = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.rotate_hub_keys");
+  assert(erot && *erot == "plna.permission.ENROLL_MINT");
+  auto erl = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.rooms_list");
+  assert(erl && *erl == "plna.permission.ENROLL_MINT");
+  auto eru = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.room_upsert");
+  assert(eru && *eru == "plna.permission.ENROLL_MINT");
+  auto erd = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.room_delete");
+  assert(erd && *erd == "plna.permission.ENROLL_MINT");
   auto ecns = plna::ipc::RequiredPermission("plna.service.securityd/v1", "enroll.consume");
   assert(ecns && *ecns == "plna.permission.ENROLL_CONSUME");
   assert(!plna::ipc::RequiredPermission("plna.service.securityd/v1", "drop_all"));

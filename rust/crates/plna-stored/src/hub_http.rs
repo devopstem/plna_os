@@ -2,6 +2,8 @@
 //!
 //! `GET /v1/catalog` returns `{hub_store}/index.json`.
 //! `GET /v1/catalog.sig` returns `index.json.sig` as `application/octet-stream`.
+//! `GET /v1/site_epoch` returns `{sysroot}/data/hub/site_enroll_epoch.json` (signed Hub epoch).
+//! `GET /v1/hub_rotate` returns `{sysroot}/data/hub/hub_key_rotate.json` (old-key LAN announce).
 //! `GET /v1/pkgs/{id}/{version}/bundle` returns a PLNA1 bundle of
 //! `{hub_store}/pkgs/{id}-{version}.plna/` (see `plna_store_core::pack_plna1_dir`):
 //!
@@ -48,6 +50,8 @@ enum Kind<'a> {
         name: &'static str,
         content_type: &'static str,
     },
+    SiteEpoch,
+    HubRotate,
     Bundle {
         id: &'a str,
         version: &'a str,
@@ -87,6 +91,12 @@ fn classify(path: &str) -> Option<Kind<'_>> {
             name: "index.json.sig",
             content_type: "application/octet-stream",
         });
+    }
+    if path == "/v1/site_epoch" {
+        return Some(Kind::SiteEpoch);
+    }
+    if path == "/v1/hub_rotate" {
+        return Some(Kind::HubRotate);
     }
     let rest = path.strip_prefix("/v1/pkgs/")?;
     let mut it = rest.split('/');
@@ -135,6 +145,21 @@ fn read_root_file(root: &Path, name: &str) -> Option<Vec<u8>> {
     read_file_nofollow(&path, MAX_SERVE as usize).ok()
 }
 
+/// Signed Hub trust docs live under `{sysroot}/data/hub/`, not hub_store.
+fn read_hub_data_json(sysroot: &Path, name: &str) -> Option<Vec<u8>> {
+    let hub = sysroot.join("data").join("hub");
+    let hub_meta = fs::symlink_metadata(&hub).ok()?;
+    if hub_meta.file_type().is_symlink() || !hub_meta.is_dir() {
+        return None;
+    }
+    let hub_canon = fs::canonicalize(&hub).ok()?;
+    let root_canon = fs::canonicalize(sysroot).ok()?;
+    if !hub_canon.starts_with(&root_canon) {
+        return None;
+    }
+    read_root_file(&hub_canon, name)
+}
+
 /// Package directory must be a real child of `{root}/pkgs`, never a symlink.
 fn bundle_dir(root: &Path, id: &str, version: &str) -> Option<PathBuf> {
     if !component_ok(id) || !component_ok(version) {
@@ -171,7 +196,7 @@ fn bundle_dir(root: &Path, id: &str, version: &str) -> Option<PathBuf> {
     Some(canon)
 }
 
-pub(crate) fn hub_reply(hub_store: &Path, method: &str, path: &str) -> HubReply {
+pub(crate) fn hub_reply(hub_store: &Path, sysroot: &Path, method: &str, path: &str) -> HubReply {
     if method != "GET" {
         return denied(405);
     }
@@ -184,6 +209,14 @@ pub(crate) fn hub_reply(hub_store: &Path, method: &str, path: &str) -> HubReply 
     match kind {
         Kind::RootFile { name, content_type } => match read_root_file(&root, name) {
             Some(body) => ok(content_type, body),
+            None => denied(404),
+        },
+        Kind::SiteEpoch => match read_hub_data_json(sysroot, "site_enroll_epoch.json") {
+            Some(body) => ok("application/json", body),
+            None => denied(404),
+        },
+        Kind::HubRotate => match read_hub_data_json(sysroot, "hub_key_rotate.json") {
+            Some(body) => ok("application/json", body),
             None => denied(404),
         },
         Kind::Bundle { id, version } => {
@@ -358,13 +391,17 @@ fn authorize_hub(head: &[u8], hub_store: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn handle_client(stream: &mut (impl Read + Write), hub_store: &Path) -> std::io::Result<()> {
+fn handle_client(
+    stream: &mut (impl Read + Write),
+    hub_store: &Path,
+    sysroot: &Path,
+) -> std::io::Result<()> {
     let head = read_head(stream)?;
     if authorize_hub(&head, hub_store).is_err() {
         return write_reply(stream, &denied(401));
     }
     let reply = match parse_request_line(&head) {
-        Some((method, path)) => hub_reply(hub_store, &method, &path),
+        Some((method, path)) => hub_reply(hub_store, sysroot, &method, &path),
         None => denied(400),
     };
     write_reply(stream, &reply)
@@ -539,6 +576,7 @@ fn complete_hub_tls(
     tcp: &mut TcpStream,
     cfg: &Arc<ServerConfig>,
     hub_store: &Path,
+    sysroot: &Path,
 ) -> std::io::Result<()> {
     let _ = tcp.set_read_timeout(Some(Duration::from_secs(5)));
     let _ = tcp.set_write_timeout(Some(Duration::from_secs(5)));
@@ -546,7 +584,7 @@ fn complete_hub_tls(
         ServerConnection::new(Arc::clone(cfg)).map_err(|e| std::io::Error::other(e.to_string()))?;
     let io_result = {
         let mut stream = rustls::Stream::new(&mut conn, &mut *tcp);
-        handle_client(&mut stream, hub_store)
+        handle_client(&mut stream, hub_store, sysroot)
     };
     conn.send_close_notify();
     let _ = conn.complete_io(tcp);
@@ -564,7 +602,11 @@ pub fn bind_hub_listener_on(host: Ipv4Addr, port: u16) -> Result<TcpListener, St
 }
 
 /// HTTPS accept loop until the listener closes. Missing TLS material is DENIED.
-pub fn serve_hub_listener(listener: TcpListener, hub_store: &Path) -> Result<(), String> {
+pub fn serve_hub_listener(
+    listener: TcpListener,
+    hub_store: &Path,
+    sysroot: &Path,
+) -> Result<(), String> {
     ensure_site_token(hub_store)?;
     let cfg = hub_tls_config(hub_store)?;
     for conn in listener.incoming() {
@@ -572,7 +614,7 @@ pub fn serve_hub_listener(listener: TcpListener, hub_store: &Path) -> Result<(),
             Ok(s) => s,
             Err(_) => continue,
         };
-        let _ = complete_hub_tls(&mut stream, &cfg, hub_store);
+        let _ = complete_hub_tls(&mut stream, &cfg, hub_store, sysroot);
     }
     Ok(())
 }
@@ -621,7 +663,7 @@ mod tests {
             "/v1/pkgs/.. /1/bundle",
         ];
         for path in escapes {
-            let reply = hub_reply(&hub, "GET", path);
+            let reply = hub_reply(&hub, &hub, "GET", path);
             assert_eq!(reply.status, 404, "{path}");
             assert_eq!(reply.body, b"DENIED\n", "{path}");
             assert!(
@@ -632,16 +674,16 @@ mod tests {
 
         // Symlink package dir pointing outside the store.
         symlink(&outside, hub.join("pkgs").join("evil-1.0.0.plna")).unwrap();
-        let reply = hub_reply(&hub, "GET", "/v1/pkgs/evil/1.0.0/bundle");
+        let reply = hub_reply(&hub, &hub, "GET", "/v1/pkgs/evil/1.0.0/bundle");
         assert_eq!(reply.status, 404);
         assert!(!reply.body.windows(10).any(|w| w == b"TOP-SECRET"));
 
         // Non-GET is 405 even for a jail path.
         assert_eq!(
-            hub_reply(&hub, "POST", "/v1/pkgs/../x/1/bundle").status,
+            hub_reply(&hub, &hub, "POST", "/v1/pkgs/../x/1/bundle").status,
             405
         );
-        assert_eq!(hub_reply(&hub, "PUT", "/v1/catalog").status, 405);
+        assert_eq!(hub_reply(&hub, &hub, "PUT", "/v1/catalog").status, 405);
 
         // In-store package is served; a sibling secret file is not.
         let pkg = hub.join("pkgs").join("com.plna.demo-1.0.0.plna");
@@ -652,17 +694,17 @@ mod tests {
         fs::write(hub.join("index.json"), b"{\"site\":\"neon\"}").unwrap();
         fs::write(hub.join("index.json.sig"), vec![3u8; 64]).unwrap();
 
-        let cat = hub_reply(&hub, "GET", "/v1/catalog");
+        let cat = hub_reply(&hub, &hub, "GET", "/v1/catalog");
         assert_eq!(cat.status, 200);
         assert_eq!(cat.content_type, "application/json");
         assert_eq!(cat.body, b"{\"site\":\"neon\"}");
 
-        let sig = hub_reply(&hub, "GET", "/v1/catalog.sig");
+        let sig = hub_reply(&hub, &hub, "GET", "/v1/catalog.sig");
         assert_eq!(sig.status, 200);
         assert_eq!(sig.content_type, "application/octet-stream");
         assert_eq!(sig.body, vec![3u8; 64]);
 
-        let bundle = hub_reply(&hub, "GET", "/v1/pkgs/com.plna.demo/1.0.0/bundle");
+        let bundle = hub_reply(&hub, &hub, "GET", "/v1/pkgs/com.plna.demo/1.0.0/bundle");
         assert_eq!(
             bundle.status,
             200,
@@ -681,18 +723,68 @@ mod tests {
 
         // Unexpected file inside the package dir fails closed (not streamed).
         fs::write(pkg.join("note.txt"), b"TOP-SECRET").unwrap();
-        let leaked = hub_reply(&hub, "GET", "/v1/pkgs/com.plna.demo/1.0.0/bundle");
+        let leaked = hub_reply(&hub, &hub, "GET", "/v1/pkgs/com.plna.demo/1.0.0/bundle");
         assert_eq!(leaked.status, 404);
         assert!(!leaked.body.windows(10).any(|w| w == b"TOP-SECRET"));
 
         // Symlink catalog file is not followed.
         let _ = fs::remove_file(hub.join("index.json"));
         symlink(outside.join("manifest.json"), hub.join("index.json")).unwrap();
-        let followed = hub_reply(&hub, "GET", "/v1/catalog");
+        let followed = hub_reply(&hub, &hub, "GET", "/v1/catalog");
         assert_eq!(followed.status, 404);
         assert!(!followed.body.windows(10).any(|w| w == b"TOP-SECRET"));
 
         let _ = fs::remove_dir_all(&hub);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn hub_site_epoch_serves_signed_json_under_sysroot() {
+        let hub = scratch();
+        let sys = scratch();
+        let hub_data = sys.join("data").join("hub");
+        fs::create_dir_all(&hub_data).unwrap();
+        let body = br#"{"plna_site_epoch_format":1,"epoch":7,"sig":"dGVzdA=="}"#;
+        fs::write(hub_data.join("site_enroll_epoch.json"), body).unwrap();
+
+        let ok = hub_reply(&hub, &sys, "GET", "/v1/site_epoch");
+        assert_eq!(ok.status, 200, "{}", String::from_utf8_lossy(&ok.body));
+        assert_eq!(ok.content_type, "application/json");
+        assert_eq!(ok.body, body);
+
+        // Missing file → 404, not an empty 200.
+        let _ = fs::remove_file(hub_data.join("site_enroll_epoch.json"));
+        assert_eq!(hub_reply(&hub, &sys, "GET", "/v1/site_epoch").status, 404);
+
+        // Symlink plant under data/hub is not followed.
+        let outside = sys
+            .parent()
+            .unwrap()
+            .join(format!("plna-epoch-leak-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("site_enroll_epoch.json"), b"TOP-SECRET-EPOCH").unwrap();
+        symlink(
+            outside.join("site_enroll_epoch.json"),
+            hub_data.join("site_enroll_epoch.json"),
+        )
+        .unwrap();
+        let leaked = hub_reply(&hub, &sys, "GET", "/v1/site_epoch");
+        assert_eq!(leaked.status, 404);
+        assert!(!leaked.body.windows(15).any(|w| w == b"TOP-SECRET-EPOCH"));
+
+        assert_eq!(hub_reply(&hub, &sys, "POST", "/v1/site_epoch").status, 405);
+
+        // Hub rotate announce (Step 2) — same jail as site_epoch.
+        assert_eq!(hub_reply(&hub, &sys, "GET", "/v1/hub_rotate").status, 404);
+        let rotate = br#"{"plna_hub_rotate_format":1,"epoch":8,"new_hub_pub":"ab"}"#;
+        fs::write(hub_data.join("hub_key_rotate.json"), rotate).unwrap();
+        let rot = hub_reply(&hub, &sys, "GET", "/v1/hub_rotate");
+        assert_eq!(rot.status, 200);
+        assert_eq!(rot.body, rotate);
+
+        let _ = fs::remove_dir_all(&hub);
+        let _ = fs::remove_dir_all(&sys);
         let _ = fs::remove_dir_all(&outside);
     }
 
@@ -740,7 +832,7 @@ mod tests {
         let hub_thr = hub.clone();
         let thr = std::thread::spawn(move || {
             let (mut tcp, _) = listener.accept().unwrap();
-            complete_hub_tls(&mut tcp, &cfg, &hub_thr).unwrap();
+            complete_hub_tls(&mut tcp, &cfg, &hub_thr, &hub_thr).unwrap();
         });
 
         let mut rd = std::io::Cursor::new(crt);
