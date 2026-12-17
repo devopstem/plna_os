@@ -163,7 +163,7 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 
 Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate, lost-Hub site epoch + key rotate, Hub rooms catalog.
 
-### Done on main (evidence)
+### Done (v0.22.0 / PR #14 — merge to main when CI green)
 
 | # | What | Why it mattered | Evidence |
 |---|------|-----------------|----------|
