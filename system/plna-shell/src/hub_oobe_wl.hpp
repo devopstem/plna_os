@@ -36,7 +36,7 @@ struct HubOobeUi {
   int wifi_scroll = 0;
   std::vector<WifiScanEntry> wifi_scan;
   bool wifi_scanning = false;
-  std::string wifi_scan_source;  // nmcli | empty | no-nmcli | no-netd
+  std::string wifi_scan_source;      // nmcli | empty | no-nmcli | no-netd
   std::string domain = "game_club";  // sphere id
   int sphere_index = 0;
   std::string device_role = "site.hub";

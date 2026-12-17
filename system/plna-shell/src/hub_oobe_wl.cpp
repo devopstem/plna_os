@@ -386,8 +386,8 @@ std::vector<OskKey> BuildOsk(const HubOobeLayout& L, bool shift_lit, bool caps, 
           }
         }
         const int n = static_cast<int>(glyphs.size());
-        const double total =
-            static_cast<double>(n) * L.osk_key_w + static_cast<double>(std::max(0, n - 1)) * L.osk_gap;
+        const double total = static_cast<double>(n) * L.osk_key_w +
+                             static_cast<double>(std::max(0, n - 1)) * L.osk_gap;
         double x = L.cx - total / 2.0;
         for (int i = 0; i < n; ++i) {
           OskKey k;
@@ -537,8 +537,8 @@ HubOobeLayout HubOobeMakeLayout(int width, HubOobeStep step) {
     L.toggle_y = L.confirm_y + L.field_h + 16;
     L.clear_y = L.toggle_y;
     L.osk_y0 = L.toggle_y;
-    const double nav_anchor =
-        (step == HubOobeStep::Password) ? (L.confirm_y + L.field_h + 28) : (L.login_y + L.field_h + 36);
+    const double nav_anchor = (step == HubOobeStep::Password) ? (L.confirm_y + L.field_h + 28)
+                                                              : (L.login_y + L.field_h + 36);
     PlaceNav(&L, nav_anchor);
     L.login_btn_y = L.next_y;
     return L;

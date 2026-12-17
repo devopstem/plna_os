@@ -251,9 +251,12 @@ bool WipeSiteCell(const std::string& root, std::string* error) {
       *error = "DENIED: wipe failed: enroll mints";
     return false;
   }
-  for (const char* hub_leaf :
-       {"site_enroll_epoch.json", "site_enroll_epoch.floor", "device_revoke.json",
-        "device_bindings.json", "rooms.json", "hub_key_rotate.json"}) {
+  for (const char* hub_leaf : {"site_enroll_epoch.json",
+                               "site_enroll_epoch.floor",
+                               "device_revoke.json",
+                               "device_bindings.json",
+                               "rooms.json",
+                               "hub_key_rotate.json"}) {
     if (!RemoveUnderSysroot(root, fs::path("data") / "hub" / hub_leaf)) {
       if (error)
         *error = std::string("DENIED: wipe failed: ") + hub_leaf;

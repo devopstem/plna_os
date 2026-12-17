@@ -131,8 +131,7 @@ struct SiteEpochBumpResult {
 std::int64_t LoadHubSiteEnrollEpoch(const std::filesystem::path& sysroot);
 
 // Ensure Hub file exists (create signed epoch=1 if missing). Returns epoch or -1.
-std::int64_t EnsureHubSiteEnrollEpoch(const std::filesystem::path& sysroot,
-                                      std::int64_t now_unix);
+std::int64_t EnsureHubSiteEnrollEpoch(const std::filesystem::path& sysroot, std::int64_t now_unix);
 
 // Monotonic bump (reject decrease). Mediated via securityd enroll.bump_site_epoch.
 SiteEpochBumpResult BumpHubSiteEnrollEpoch(const std::filesystem::path& sysroot,

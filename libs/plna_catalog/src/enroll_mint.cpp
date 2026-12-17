@@ -1442,9 +1442,8 @@ std::vector<HubRoom> RoomsFromDoc(const nlohmann::json& doc) {
     }
     out.push_back(std::move(r));
   }
-  std::sort(out.begin(), out.end(), [](const HubRoom& a, const HubRoom& b) {
-    return a.scope < b.scope;
-  });
+  std::sort(
+      out.begin(), out.end(), [](const HubRoom& a, const HubRoom& b) { return a.scope < b.scope; });
   return out;
 }
 
@@ -1501,9 +1500,8 @@ HubRoomsResult UpsertHubRoom(const fs::path& sysroot,
   }
   auto doc = LoadRoomsDoc(sysroot);
   doc["plna_rooms_format"] = 1;
-  doc["by_scope"][sc] = nlohmann::json{{"room_name", nm},
-                                       {"device_role", role},
-                                       {"updated_at", now_unix}};
+  doc["by_scope"][sc] =
+      nlohmann::json{{"room_name", nm}, {"device_role", role}, {"updated_at", now_unix}};
   if (!WriteJsonAtomic0600(path, doc)) {
     r.error = "DENIED: write rooms";
     return r;

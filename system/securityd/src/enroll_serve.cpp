@@ -192,8 +192,7 @@ plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendR
       auto role = req.body.value("role", "");
       if (role.empty())
         role = req.body.value("device_role", "");
-      const auto out =
-          plna::catalog::UpsertHubRoom(root, scope, room_name, role, NowUnix());
+      const auto out = plna::catalog::UpsertHubRoom(root, scope, room_name, role, NowUnix());
       if (!out.ok) {
         resp.ok = false;
         resp.error = out.error;
@@ -241,9 +240,7 @@ plna::ipc::Response HandleEnroll(const fs::path& root, const plna::ipc::BackendR
         return resp;
       }
       resp.ok = true;
-      resp.body = {{"rotated", true},
-                   {"epoch", out.epoch},
-                   {"new_hub_pub", out.new_hub_pub_hex}};
+      resp.body = {{"rotated", true}, {"epoch", out.epoch}, {"new_hub_pub", out.new_hub_pub_hex}};
       return resp;
     }
     resp.ok = false;

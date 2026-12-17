@@ -1830,17 +1830,17 @@ void Paint(State& st) {
         cairo_show_text(cr, st.hub_oobe.field_error.c_str());
       }
       // Recovery / login: Back left · Continue right (same row).
-      DrawGlassChip(cr,
-                    L.back_x,
-                    L.back_y,
-                    L.back_w,
-                    L.back_h,
-                    ar,
-                    ag,
-                    ab,
-                    false,
-                    st.hub_oobe.recovery_entry ? (ru ? "Отмена" : "Cancel")
-                                               : (ru ? "Назад" : "Back"));
+      DrawGlassChip(
+          cr,
+          L.back_x,
+          L.back_y,
+          L.back_w,
+          L.back_h,
+          ar,
+          ag,
+          ab,
+          false,
+          st.hub_oobe.recovery_entry ? (ru ? "Отмена" : "Cancel") : (ru ? "Назад" : "Back"));
       DrawGlassChip(cr, L.next_x, L.login_btn_y, L.next_w, L.next_h, ar, ag, ab, true, go_label);
     } else if (st.hub_oobe.step == HubOobeStep::Splash) {
       const double pulse = 0.35 + 0.2 * std::sin(st.pulse);

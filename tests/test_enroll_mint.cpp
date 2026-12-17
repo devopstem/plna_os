@@ -214,8 +214,7 @@ int main() {
     // Missing enroll.hub.pub → DENIED (fail closed).
     const fs::path term4 = root / "term4";
     fs::create_directories(term4 / "data" / "system");
-    Require(!plna::catalog::ApplyLanSiteEnrollEpoch(term4, signed_epoch).ok,
-            "no hub pub denied");
+    Require(!plna::catalog::ApplyLanSiteEnrollEpoch(term4, signed_epoch).ok, "no hub pub denied");
   }
 
   // Lost-Hub Step 2: recovery-gated hub key rotation + LAN pub swap.
@@ -231,16 +230,13 @@ int main() {
     Require(!bad.ok, "2 shares denied");
     Require(plna::catalog::LoadHubSiteEnrollEpoch(root) == old_epoch, "epoch unchanged");
 
-    auto rot = plna::catalog::RotateHubSiteKeys(
-        root, {shares[0], shares[1], shares[2]}, now);
+    auto rot = plna::catalog::RotateHubSiteKeys(root, {shares[0], shares[1], shares[2]}, now);
     Require(rot.ok, rot.error.c_str());
     Require(rot.epoch > old_epoch, "epoch bumped");
     Require(rot.new_hub_pub_hex.size() == 64, "new pub hex");
     Require(rot.new_hub_pub_hex != plna::crypto::ToHex(old_pub), "pub changed");
-    Require(fs::is_regular_file(root / "data" / "hub" / "hub_key_rotate.json"),
-            "rotate announce");
-    Require(plna::harden::RecoverySecretConfigured(root.string()),
-            "recovery not burned");
+    Require(fs::is_regular_file(root / "data" / "hub" / "hub_key_rotate.json"), "rotate announce");
+    Require(plna::harden::RecoverySecretConfigured(root.string()), "recovery not burned");
 
     nlohmann::json announce;
     {
@@ -276,8 +272,7 @@ int main() {
     auto up = plna::catalog::UpsertHubRoom(root, "vip-12", "VIP 12", "club.room", now);
     Require(up.ok && up.rooms.size() == 1, up.error.c_str());
     Require(up.rooms[0].scope == "vip-12", "scope");
-    Require(!plna::catalog::UpsertHubRoom(root, "../x", "Bad", "club.room", now).ok,
-            "bad scope");
+    Require(!plna::catalog::UpsertHubRoom(root, "../x", "Bad", "club.room", now).ok, "bad scope");
     Require(!plna::catalog::UpsertHubRoom(root, "vip-12", "VIP", "site.hub", now).ok,
             "hub role denied");
     auto up2 = plna::catalog::UpsertHubRoom(root, "sco-03", "SCO 03", "retail.self_checkout", now);

@@ -869,8 +869,7 @@ void SetupUiPaint(
   }
 }
 
-bool SetupUiClick(
-    SetupUi* ui, const std::string& root, double x, double y, int width, int height) {
+bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int width, int height) {
   if (!ui || !ui->open)
     return false;
 

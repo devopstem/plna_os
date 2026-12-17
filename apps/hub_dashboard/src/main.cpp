@@ -946,9 +946,7 @@ bool UpsertRoomFromPreset(State& st) {
     st.status = "DENIED: missing capability token";
     return false;
   }
-  nlohmann::json body = {{"scope", st.opt.scope},
-                         {"name", st.opt.name},
-                         {"role", st.opt.role}};
+  nlohmann::json body = {{"scope", st.opt.scope}, {"name", st.opt.name}, {"role", st.opt.role}};
   const auto res = BrokerCall(st.opt, kSecurityd, "enroll.room_upsert", kEnrollMint, body);
   if (!res.ok) {
     st.status = res.error.empty() ? "DENIED: room_upsert" : res.error;
@@ -1507,8 +1505,7 @@ void PaintNavPages(cairo_t* cr,
     cairo_move_to(cr, kContentX, 400);
     cairo_show_text(cr, "Network & Owner password: F2 Settings only");
     cairo_move_to(cr, kContentX, 418);
-    cairo_show_text(cr,
-                    "Lost-Hub key rotate: hub-dashboard --rotate-hub-keys (3 shares on stdin)");
+    cairo_show_text(cr, "Lost-Hub key rotate: hub-dashboard --rotate-hub-keys (3 shares on stdin)");
   } else if (st.nav == DashNav::Installed) {
     const std::string count = std::to_string(st.installed.size()) + " apps in data/apps";
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
