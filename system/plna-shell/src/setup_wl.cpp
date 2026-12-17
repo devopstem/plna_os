@@ -877,6 +877,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int 
   if (!ui || !ui->open)
     return false;
 
+  // Centered modal metrics shared by PIN unlock and factory-reset confirm.
   auto pin_card = [&](double* ox, double* oy) {
     constexpr double kPinW = 400;
     constexpr double kPinH = 200;
@@ -884,6 +885,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int 
     *oy = (static_cast<double>(height) - kPinH) / 2.0 - 24.0;
   };
 
+  // Owner PIN gate — Unlock / Cancel only; no WiFi until unlocked.
   if (ui->step == SetupStep::Pin) {
     double px = 0, py = 0;
     pin_card(&px, &py);
@@ -896,6 +898,7 @@ bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int 
     return false;
   }
 
+  // Destructive confirm — requires a prior successful PIN unlock in this session.
   if (ui->step == SetupStep::ConfirmReset) {
     double px = 0, py = 0;
     pin_card(&px, &py);

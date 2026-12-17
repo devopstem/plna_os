@@ -763,15 +763,17 @@ bool VerifySiteEpochDoc(const fs::path& sysroot, const nlohmann::json& doc) {
   return VerifySiteEpochDocument(doc, hub_pub);
 }
 
-// Raise-only Hub floor so deleting the signed file cannot reset epoch→1.
-std::int64_t LoadHubSiteEpochFloor(const fs::path& sysroot) {
-  constexpr std::string_view kRel = "data/hub/site_enroll_epoch.floor";
+// Shared by floor + terminal watermark: jailed openat read of {"epoch": N}.
+// -1 = deny/corrupt, 0 = missing, >=0 = epoch (floor allows 0).
+std::int64_t LoadUnsignedEpochFieldUnder(const fs::path& sysroot,
+                                         std::string_view rel_posix,
+                                         const fs::path& rel_path) {
   fs::path jailed;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.floor", &jailed))
+  if (!JoinUnder(sysroot, rel_path, &jailed))
     return -1;
   std::string raw;
   bool missing = false;
-  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
+  if (!ReadFileUnderNoFollow(sysroot, rel_posix, &raw, &missing))
     return missing ? 0 : -1;
   nlohmann::json doc;
   try {
@@ -789,10 +791,14 @@ std::int64_t LoadHubSiteEpochFloor(const fs::path& sysroot) {
   }
 }
 
-bool RaiseHubSiteEpochFloor(const fs::path& sysroot, std::int64_t epoch) {
+bool RaiseMonotonicEpochJson(const fs::path& sysroot,
+                             std::string_view /*rel_posix*/,
+                             const fs::path& rel_path,
+                             std::int64_t (*load)(const fs::path&),
+                             std::int64_t epoch) {
   if (epoch < 1)
     return false;
-  const auto cur = LoadHubSiteEpochFloor(sysroot);
+  const auto cur = load(sysroot);
   if (cur < 0)
     return false;
   if (epoch < cur)
@@ -800,9 +806,58 @@ bool RaiseHubSiteEpochFloor(const fs::path& sysroot, std::int64_t epoch) {
   if (epoch == cur)
     return true;
   fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.floor", &path))
+  if (!JoinUnder(sysroot, rel_path, &path))
     return false;
   return WriteJsonAtomic0600(path, nlohmann::json{{"epoch", epoch}});
+}
+
+// Ed25519 over EnrollCanonicalPayload; shared by site_epoch + hub_rotate docs.
+bool VerifyEnrollStyleSig(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
+  if (hub_pub32.size() != 32)
+    return false;
+  if (!doc.contains("sig") || !doc["sig"].is_string())
+    return false;
+  const auto sig_b64 = doc["sig"].get<std::string>();
+  if (sig_b64.empty() || sig_b64 == "UNSIGNED")
+    return false;
+  std::vector<uint8_t> sig;
+  try {
+    sig = plna::crypto::Base64Decode(sig_b64);
+  } catch (...) {
+    return false;
+  }
+  if (sig.size() != 64)
+    return false;
+  const auto payload = EnrollCanonicalPayload(doc);
+  return plna::crypto::VerifyEd25519(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+      sig,
+      hub_pub32);
+}
+
+bool EpochFieldAtLeastOne(const nlohmann::json& doc) {
+  if (!doc.contains("epoch") || !doc["epoch"].is_number_integer())
+    return false;
+  try {
+    return doc["epoch"].get<std::int64_t>() >= 1;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Raise-only Hub floor so deleting the signed file cannot reset epoch→1.
+std::int64_t LoadHubSiteEpochFloor(const fs::path& sysroot) {
+  return LoadUnsignedEpochFieldUnder(sysroot,
+                                     "data/hub/site_enroll_epoch.floor",
+                                     fs::path("data") / "hub" / "site_enroll_epoch.floor");
+}
+
+bool RaiseHubSiteEpochFloor(const fs::path& sysroot, std::int64_t epoch) {
+  return RaiseMonotonicEpochJson(sysroot,
+                                 "data/hub/site_enroll_epoch.floor",
+                                 fs::path("data") / "hub" / "site_enroll_epoch.floor",
+                                 &LoadHubSiteEpochFloor,
+                                 epoch);
 }
 
 bool WriteSignedSiteEpoch(const fs::path& sysroot,
@@ -848,9 +903,8 @@ std::int64_t LoadHubSiteEnrollEpoch(const fs::path& sysroot) {
   } catch (...) {
     return -1;
   }
-  if (!doc.is_object() || doc.empty())
-    return -1;
-  if (!VerifySiteEpochDoc(sysroot, doc))
+  // Signed Hub epoch (unlike unsigned floor / terminal watermark).
+  if (!doc.is_object() || doc.empty() || !VerifySiteEpochDoc(sysroot, doc))
     return -1;
   try {
     return doc["epoch"].get<std::int64_t>();
@@ -918,44 +972,17 @@ SiteEpochBumpResult BumpHubSiteEnrollEpoch(const fs::path& sysroot, std::int64_t
 
 std::int64_t LoadTerminalSiteEnrollEpoch(const fs::path& sysroot) {
   // Literal rel + openat(O_NOFOLLOW): JoinUnder jails --root; never ifstream(tainted).
-  constexpr std::string_view kRel = "data/system/site_enroll_epoch.json";
-  fs::path jailed;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "site_enroll_epoch.json", &jailed))
-    return -1;
-  std::string raw;
-  bool missing = false;
-  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
-    return missing ? 0 : -1;
-  nlohmann::json doc;
-  try {
-    doc = nlohmann::json::parse(raw);
-  } catch (...) {
-    return -1;
-  }
-  if (!doc.is_object() || !doc.contains("epoch") || !doc["epoch"].is_number_integer())
-    return -1;
-  try {
-    const auto e = doc["epoch"].get<std::int64_t>();
-    return e < 0 ? -1 : e;
-  } catch (...) {
-    return -1;
-  }
+  return LoadUnsignedEpochFieldUnder(sysroot,
+                                     "data/system/site_enroll_epoch.json",
+                                     fs::path("data") / "system" / "site_enroll_epoch.json");
 }
 
 bool RaiseTerminalSiteEnrollEpoch(const fs::path& sysroot, std::int64_t epoch) {
-  if (epoch < 1)
-    return false;
-  const auto cur = LoadTerminalSiteEnrollEpoch(sysroot);
-  if (cur < 0)
-    return false;
-  if (epoch < cur)
-    return false;  // never lower
-  if (epoch == cur)
-    return true;
-  fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "site_enroll_epoch.json", &path))
-    return false;
-  return WriteJsonAtomic0600(path, nlohmann::json{{"epoch", epoch}});
+  return RaiseMonotonicEpochJson(sysroot,
+                                 "data/system/site_enroll_epoch.json",
+                                 fs::path("data") / "system" / "site_enroll_epoch.json",
+                                 &LoadTerminalSiteEnrollEpoch,
+                                 epoch);
 }
 
 EnrollValidation CheckSiteEnrollEpoch(const fs::path& sysroot, const nlohmann::json& profile) {
@@ -989,36 +1016,11 @@ EnrollValidation CheckSiteEnrollEpoch(const fs::path& sysroot, const nlohmann::j
 }
 
 bool VerifySiteEpochDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
-  if (hub_pub32.size() != 32)
-    return false;
   if (!doc.is_object() || doc.value("plna_site_epoch_format", 0) != 1)
     return false;
-  if (!doc.contains("epoch") || !doc["epoch"].is_number_integer())
+  if (!EpochFieldAtLeastOne(doc))
     return false;
-  try {
-    if (doc["epoch"].get<std::int64_t>() < 1)
-      return false;
-  } catch (...) {
-    return false;
-  }
-  if (!doc.contains("sig") || !doc["sig"].is_string())
-    return false;
-  const auto sig_b64 = doc["sig"].get<std::string>();
-  if (sig_b64.empty() || sig_b64 == "UNSIGNED")
-    return false;
-  std::vector<uint8_t> sig;
-  try {
-    sig = plna::crypto::Base64Decode(sig_b64);
-  } catch (...) {
-    return false;
-  }
-  if (sig.size() != 64)
-    return false;
-  const auto payload = EnrollCanonicalPayload(doc);
-  return plna::crypto::VerifyEd25519(
-      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
-      sig,
-      hub_pub32);
+  return VerifyEnrollStyleSig(doc, hub_pub32);
 }
 
 EnrollValidation ApplyLanSiteEnrollEpoch(const fs::path& sysroot, const nlohmann::json& doc) {
@@ -1137,41 +1139,16 @@ bool ResignRevokeUnderNewSeed(const fs::path& sysroot,
 }  // namespace
 
 bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
-  if (hub_pub32.size() != 32)
-    return false;
   if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 1)
     return false;
-  if (!doc.contains("epoch") || !doc["epoch"].is_number_integer())
+  if (!EpochFieldAtLeastOne(doc))
     return false;
-  try {
-    if (doc["epoch"].get<std::int64_t>() < 1)
-      return false;
-  } catch (...) {
-    return false;
-  }
+  // Rotate announce must carry the replacement Hub pubkey (hex).
   if (!doc.contains("new_hub_pub") || !doc["new_hub_pub"].is_string())
     return false;
-  const auto pub_hex = doc["new_hub_pub"].get<std::string>();
-  if (!std::regex_match(pub_hex, kPubHexRe))
+  if (!std::regex_match(doc["new_hub_pub"].get<std::string>(), kPubHexRe))
     return false;
-  if (!doc.contains("sig") || !doc["sig"].is_string())
-    return false;
-  const auto sig_b64 = doc["sig"].get<std::string>();
-  if (sig_b64.empty() || sig_b64 == "UNSIGNED")
-    return false;
-  std::vector<uint8_t> sig;
-  try {
-    sig = plna::crypto::Base64Decode(sig_b64);
-  } catch (...) {
-    return false;
-  }
-  if (sig.size() != 64)
-    return false;
-  const auto payload = EnrollCanonicalPayload(doc);
-  return plna::crypto::VerifyEd25519(
-      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
-      sig,
-      hub_pub32);
+  return VerifyEnrollStyleSig(doc, hub_pub32);
 }
 
 // Lost-Hub Step 2: Shamir 3-of-5 gates hub key rotation. Signs hub_key_rotate.json
@@ -1187,6 +1164,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     r.error = "DENIED: rotate args";
     return r;
   }
+  // Gate: recovery shares prove physical custody before any key material moves.
   std::string master;
   auto gate = plna::harden::CombineRecoveryShares(sysroot.string(), recovery_shares, &master);
   if (!gate.ok) {
@@ -1202,6 +1180,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     master.clear();
   }
 
+  // Load current Hub identity; refuse rotate if seed/pub disagree.
   std::vector<uint8_t> old_seed;
   if (!LoadHubSeed(sysroot, &old_seed)) {
     r.error = "DENIED: site-hub.seed";
@@ -1224,6 +1203,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     ScrubSeed(&derived);
   }
 
+  // next epoch is raise-only vs both signed epoch and durable floor.
   const std::int64_t ensured = EnsureHubSiteEnrollEpoch(sysroot, now_unix);
   if (ensured < 1) {
     ScrubSeed(&old_seed);
@@ -1238,6 +1218,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
   }
   const std::int64_t next = (ensured > floor ? ensured : floor) + 1;
 
+  // Fresh Ed25519 Hub keypair; announce signed by the OLD seed for LAN trust.
   plna::crypto::Ed25519KeyPair kp;
   try {
     kp = plna::crypto::GenerateEd25519KeyPair();
