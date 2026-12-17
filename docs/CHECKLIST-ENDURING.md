@@ -2,14 +2,14 @@
 
 | Field | Value |
 |-------|-------|
-| **Status** | Living — Security by **devopstem** |
-| **Date** | 2026-12-15 |
-| **Purpose** | Items that stay valuable in **5–10 years** on any board (phone, SCO, Hub PC, panel). Not sprint tickets. |
-| **Rule** | Prefer **fail closed**. No security theatre. Cite ADR / code when ticking. |
+| **Status** | Living — **main day / audit checklist** — Security by **devopstem** |
+| **Date** | 2026-12-17 |
+| **Purpose** | Single source for **what must stay true** for 5–10 years on any board (phone, SCO, Hub PC, panel) and **why**. Not sprint tickets. |
+| **Rule** | Prefer **fail closed**. No security theatre. Cite ADR / code when ticking. Stub / pause language in ADRs must match this file. |
 
 Use this for day planning and audits. A row is **Done** only when true on the **device image path**, not merely “works in demo with `PLNA_DEMO=1`”.
 
-Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partial / scaffold · `[ ]` open · `[!]` never skip
+Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` open (see **Why**) · `[!]` never skip
 
 ---
 
@@ -42,8 +42,9 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Recovery **Shamir 3-of-5** shares / QR for PIN reset only (not daily login); strict combine+HMAC; burn+remint ([RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md))
 - [x] Claimed Hub Home **starts locked**; missing `owner_pin.json` after claim ≠ unlock
 - [x] Guests/cashiers never get owner PIN surface
-- [ ] Hardware-backed key store for site-hub seed on production Hub boards
-- [~] Device revoke CRL via Hub dashboard Fleet + `enroll.revoke` (ADR-014); lost **Hub** kill-switch still open
+- [ ] Hardware-backed key store for site-hub seed on production Hub boards — **Why:** stolen Hub disk must not yield the site signing seed
+- [x] Device revoke CRL via Hub dashboard Fleet + `enroll.revoke` + headless `--revoke` ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** kill a stolen terminal without factory-reset theatre
+- [ ] Lost-**Hub** kill-switch (Hub compromise / theft) — **Why:** device CRL assumes a trusted Hub; Hub-loss path is still open
 - [x] Persisted enroll re-verified (sig + hub pub) before trusting caps (ipcd gate for IOT/GPIO/SESSION; brokers still Enforce*)
 - [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
@@ -57,8 +58,8 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Spawn scrubs `PLNA_IPC_SECRET` / demo allow-envs from child
 - [!] Every new broker method: permission + enroll/cap check where device-scoped
 - [x] IoT actuators: enroll **required** + explicit `iot.*` cap (same bar as session)
-- [ ] End-to-end audit log of deny reasons (privacy-preserving, no secret echo)
-- [ ] Rate-limit / abuse budgets on mint, enroll, Store ingest
+- [ ] End-to-end audit log of deny reasons (privacy-preserving, no secret echo) — **Why:** ops can prove *why* a call failed without leaking caps/paths
+- [ ] Rate-limit / abuse budgets on mint, enroll, Store ingest — **Why:** stop mint/QR/catalog DoS from a compromised seat
 
 ---
 
@@ -82,8 +83,8 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] `netd`: resolve-then-filter (loopback, link-local, RFC1918 policy, mapped, ULA)
 - [~] Hub Store TLS **loopback default**; LAN bind opt-in (document forever)
 - [x] Wi‑Fi: scan + associate mediated via `netd` → `nmcli` (trusted allowlist; no app raw net). No-NM hosts: DENIED unless `PLNA_DEMO=1` stub-demo
-- [ ] Field images: strip Wi‑Fi stub-demo path entirely (NM required)
-- [ ] Captive-portal / offline-first policy per vertical (club / retail / home)
+- [ ] Field images: strip Wi‑Fi stub-demo path entirely (NM required) — **Why:** no `PLNA_DEMO` associate path on shipping ROMs
+- [ ] Captive-portal / offline-first policy per vertical (club / retail / home) — **Why:** venue day must work without “open any HTTPS”
 - [x] Certificate / pin story for Hub LAN Store in field (claim TLS + signed `tls_pin_sha256`; LAN via `PLNA_HUB_LISTEN_ADDR`)
 - [!] Never teach apps “just open HTTPS” — always brokered `netd` / Store
 
@@ -97,9 +98,10 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Persisted enroll re-verified at ipcd for IOT/GPIO/SESSION before forward
 - [x] Hub LAN Store: claim TLS + pin in signed enroll; store port 8743
 - [x] Headless Store errors: allowlisted literals only (no log injection / path echo)
-- [~] `updated` / OTA: scaffold until BSP ([ADR-003](ADR-003-verified-boot-ab-images.md))
-- [ ] Field OTA: signed payloads, A/B, automatic rollback on boot failure
-- [ ] Hub catalog: multi-publisher policy + key rotation runbook
+- [~] `updated` / OTA: **host scaffold** until BSP ([ADR-003](ADR-003-verified-boot-ab-images.md)) — not a shipping flash path
+- [ ] Field OTA: signed payloads, A/B, automatic rollback on boot failure — **Why:** recover from bad update without truck roll
+- [ ] Hub catalog: multi-publisher policy + key rotation runbook — **Why:** lose one publisher key without re-imaging the site
+- [ ] `sync_remote` / multi-Hub catalog — **Why:** one site catalog story across Hub peers ([ADR-013](ADR-013-plna-store.md) follow-on)
 - [!] Unsigned / hash mismatch → **DENIED** on device images (no silent allow)
 
 ---
@@ -120,10 +122,12 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Short path: language → network → QR / Hub claim ([ADR-011](ADR-011-hub-enroll-blank-device.md), [ADR-004](ADR-004-ui-stack-glass-wayland.md))
 - [x] Power / battery UI: no fake reboot buttons; stub battery not sold as truth
 - [x] Hub Home: lock gates Store / Launchpad / Devices
-- [x] Hub Home chrome: hub_name hero + dock hover/labels + Launchpad/Devices polish (no fake fleet)
-- [ ] Network UX: only show actions that brokers can actually perform (no dead “Connect” lies once stub removed)
-- [ ] Accessibility: large type / contrast for SCO and club floor (policy, not theme chrome)
-- [ ] EN/RU (and future locales) without embedding business copy in the OS
+- [x] Hub Home chrome: hub_name hero + dock hover/labels + Launchpad/Devices polish
+- [x] Dashboard Fleet pane: TOFU bindings + `enroll.revoke` kill-switch (not live telemetry — honest)
+- [ ] Richer rooms / lane UI beyond enroll presets MVP — **Why:** club/retail operators need room layout, not only QR mint
+- [ ] Network UX: only show actions that brokers can actually perform (no dead “Connect” lies once stub-demo removed)
+- [ ] Accessibility: large type / contrast for SCO and club floor (policy, not theme chrome) — **Why:** floor staff must read kiosk under glare
+- [ ] EN/RU (and future locales) without embedding business copy in the OS — **Why:** vertical copy stays in `.plna`, not the image
 - [!] Never show “Secure / Attested / TPM OK” unless the hardware path is real
 
 ---
@@ -134,8 +138,8 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 - [x] Gitleaks / no secrets in tree; voice weights not committed
 - [x] Static gates: spawn override hard-codes, raw allow smells ([CI-CD-QUALITY-GATES](CI-CD-QUALITY-GATES.md))
 - [x] Rust Store workspace (`plna-stored` / `plna-store-core`) in GA CI (`scripts/ci_rust_store.sh`)
-- [ ] Reproducible builds / SBOM for release artifacts
-- [ ] Signed release tags + provenance for factory images
+- [ ] Reproducible builds / SBOM for release artifacts — **Why:** auditors can match binary ↔ source
+- [ ] Signed release tags + provenance for factory images — **Why:** factory flash must prove which tree built the image
 - [!] Fix-only policy: never ship exploit PoCs in-tree
 
 ---
@@ -143,49 +147,51 @@ Legend: `[x]` satisfied on current main (scaffold honesty noted) · `[~]` partia
 ## 10. Ops / devices / decade portability
 
 - [x] Device classes: Hub / room-lane / handset — same OS rules ([ADR-011](ADR-011-hub-enroll-blank-device.md))
-- [ ] Board profiles: every new SoC reuses enroll + brokers; no per-OEM trust bypass
-- [ ] Offline-first club/retail day: Hub reachable on LAN without cloud dependency
+- [ ] Board profiles: every new SoC reuses enroll + brokers; no per-OEM trust bypass — **Why:** portability without a trust fork per OEM
+- [ ] Offline-first club/retail day: Hub reachable on LAN without cloud dependency — **Why:** venue survives WAN outage
 - [x] Lost device: wipe + revoke enroll (signed device_pub CRL + terminal wipe-on-fetch); Hub refuse revoked pub ([ADR-014](ADR-014-revoke-epoch-trust.md))
 - [x] `.plna` anti-rollback: `min_security_epoch` + `data/system/security_epoch.json` watermark
 - [x] TPM trust_level honest: `HW-ROOT` / `DEGRADED` / `NO-HW-ROOT` (no stub-as-hardware)
-- [ ] Time sync story (enroll `exp` is meaningless if clock is attacker-controlled)
+- [ ] Time sync story (enroll `exp` is meaningless if clock is attacker-controlled) — **Why:** enroll TTL/CRL time must not be attacker-set
 - [!] Vertical forks stay in `.plna` + enroll — **not** forked OS trees
 
 ---
 
-## Status board (2026-12-15) — v0.21.0
+## Status board (2026-12-17) — v0.21.0
 
-### Done on main (evidence in tree / CI)
+Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate.
 
-| # | Item | Evidence |
-|---|------|----------|
-| 1 | `wifi_connect_trusted` via `netd`/`nmcli` | stub-demo only with `PLNA_DEMO=1` |
-| 2 | Store multi-step gates + `verify_local` | layout→…→integrity |
-| 3 | Shared C++ `.plna` verify | `VerifySignedPackageDir` for packaged+OOBE |
-| 4 | Landlock mandatory on field images | runtime field gate; all `--no-*` → DEMO |
-| 5 | Rust `plna-stored` in CI | `ci_rust_store.sh` + toolchain **1.88.0** |
-| 6 | Factory-reset / unenroll wipe matrix | WipeSiteCell + verify-gone |
-| 7 | Hub LAN Store TLS + pin | claim `EnsureHubTls` / `tls_pin_sha256`; port **8743** |
-| 8 | ipcd enroll re-verify | IOT/GPIO/SESSION before forward |
-| 9 | Dashboard enroll QR + presets | room/lane roles |
-| 10 | Hub Fleet revoke | `enroll.revoke` + headless `--revoke` |
-| 11 | Device revoke CRL + anti-rollback + honest TPM | ADR-014 / epoch watermark |
-| 12 | Shamir 3-of-5 recovery | claim shares; custody runbook |
+### Done on main (evidence)
 
-### Still open (next cuts)
+| # | What | Why it mattered | Evidence |
+|---|------|-----------------|----------|
+| 1 | Trusted Wi‑Fi associate | Apps must not own raw Wi‑Fi | `netd` `wifi_connect_trusted` → `nmcli`; stub-demo only if no NM + `PLNA_DEMO=1` |
+| 2 | Store multi-step gates | Unsigned / bad ABI never installs | layout→…→integrity + `verify_local` |
+| 3 | One C++ `.plna` verify | No parallel verifier story | `VerifySignedPackageDir` packaged+OOBE |
+| 4 | Field Landlock mandatory | Demo strips ≠ shipping ROM | field gate; all `--no-*` → DEMO (field still DENY) |
+| 5 | Rust Store in CI | Store is TCB | `ci_rust_store.sh` + toolchain **1.88.0** |
+| 6 | Factory-reset wipe matrix | Blank device after unenroll | WipeSiteCell + verify-gone |
+| 7 | Hub LAN Store TLS + pin | Terminals pin the site Hub | `EnsureHubTls` / `tls_pin_sha256`; port **8743** |
+| 8 | ipcd enroll re-verify | Stale enroll ≠ live caps | IOT/GPIO/SESSION before forward |
+| 9 | Dashboard QR + presets | Room/lane enroll without seed in app | `hub_dashboard` → ipcd → securityd |
+| 10 | Fleet device revoke | Kill stolen terminal | `enroll.revoke` + `--revoke` ([ADR-014](ADR-014-revoke-epoch-trust.md)) |
+| 11 | Anti-rollback + honest TPM | No CVE re-land / no fake HW | epoch watermark; `trust_level` |
+| 12 | Shamir 3-of-5 recovery | PIN reset without daily share login | claim shares + custody runbook |
 
-| Priority | Item | Notes |
-|----------|------|-------|
-| High | Lost-**Hub** kill-switch | Device revoke exists; Hub-loss path still open (§2) |
-| High | Richer rooms / lane UI | presets MVP only |
-| Med | `sync_remote` / multi-Hub catalog | ADR-013 follow-on |
-| Med | Rate-limit mint / enroll / Store ingest | §3 |
-| Med | Field images: strip Wi‑Fi stub-demo entirely | NM required (§5) |
-| Med | Audit log of deny reasons (no secret echo) | §3 |
-| Low | Reproducible builds / SBOM / signed release tags | §9 |
-| Low | Real BSP boot / A/B / dm-verity | §1 host stubs until board |
-| — | Dependabot `rust-toolchain` → 1.120 | **Closed** — CI failed; stay on **1.88.0** |
-| — | Dependabot `actions/cache` → v6 | **Taken** in v0.21.0 CI |
+### Still open (next cuts) — what + why
+
+| Pri | What | Why | Where |
+|-----|------|-----|-------|
+| High | Lost-**Hub** kill-switch | Device CRL trusts the Hub; Hub theft/compromise has no peer kill path yet | §2 |
+| High | Richer rooms / lane UI | Presets mint QR only — operators need room/lane layout beyond MVP | §8 |
+| Med | `sync_remote` / multi-Hub catalog | One catalog across Hub peers without USB sneakernet | §6 / ADR-013 |
+| Med | Rate-limit mint / enroll / Store | Abuse budget on QR/mint/catalog | §3 |
+| Med | Strip Wi‑Fi stub-demo on field images | Shipping ROM must require NM; no demo associate | §5 |
+| Med | Audit log of deny reasons | Ops forensics without secret echo | §3 |
+| Low | Reproducible builds / SBOM / signed tags | Factory + auditor provenance | §9 |
+| Low | Real BSP boot / A/B / dm-verity | Host `mkimage` stubs are not a flash path | §1 |
+| — | `rust-toolchain` → 1.120 | **Closed** — CI failed; stay **1.88.0** | CI |
+| — | `actions/cache` → v6 | **Taken** in v0.21.0 | CI |
 
 Next recommended day cut: lost-Hub kill-switch **or** rooms UI polish (pick one).
 
@@ -193,7 +199,7 @@ Next recommended day cut: lost-Hub kill-switch **or** rooms UI polish (pick one)
 
 ## How to use this file
 
-1. Day start: skim §0 and §Today’s cut — pick one row.
-2. Before merge: tick only with **evidence** (test, ADR, CI).
+1. Day start: skim §0 + **Status board → Still open** — pick one row (What + Why).
+2. Before merge: tick only with **evidence** (test, ADR, CI). If you close a stub, update this board **and** any ADR/README/`SECURITY.md` that still calls it a stub.
 3. Yearly: re-read `[~]` rows; demote hype; promote BSP reality.
 4. New vertical (hotel, education, …): add **no** new OS trust bypass — only enroll role + `.plna`.

@@ -5,7 +5,7 @@
 
 ## Context
 
-SECURITY.md honesty gaps blocked leaving scaffold: Hub Devices was a mint list (no kill switch), signed-old `.plna` could re-land CVEs, and TPM probe could imply hardware while sealing with an on-disk stub key.
+SECURITY.md honesty gaps blocked leaving scaffold: Hub Devices **was** a mint list (no kill switch), signed-old `.plna` could re-land CVEs, and TPM probe could imply hardware while sealing with an on-disk stub key. Device CRL + Fleet UI shipped in 0.20/0.21; **lost-Hub** kill-switch remains open ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
 
 ## Decision
 
@@ -15,6 +15,6 @@ SECURITY.md honesty gaps blocked leaving scaffold: Hub Devices was a mint list (
 
 ## Consequences
 
-- mTLS short-lived device certs remain a later Store ceremony; CRL is the 0.20 kill switch.
+- mTLS short-lived device certs remain a later Store ceremony; CRL is the terminal kill switch (Hub-loss path still open).
 - Measured-boot / PCR policy is out of scope until BSP.
 - Operators must read `trust_level` on Hub/`securityd status` — stub demos are explicitly `NO-HW-ROOT`.

@@ -38,27 +38,27 @@ L1  Hardware         Phone · tablet · RPi/Orange Pi · ESP32 edge · TPM
 
 ---
 
-## Service map (scaffold status)
+## Service map (scaffold status — audited 2026-12-17)
 
-| Daemon | Status (scaffold) | Domain |
-|--------|-------------------|--------|
-| `ipcd` / `securityd` / `datad` / `notifd` | **Working** | Core Zero Trust |
-| `netd` | **Partial** (DNS/HTTP + Wi-Fi stub) | Real wpa_supplicant / modem next |
-| `camerad` | **Partial** (synthetic still) | Expand: V4L2 + barcode |
-| `plna-shell` | **Partial** (Cairo + kiosk + Daemon orb; v0.15 planogram on host Cairo) | Skia later |
-| `packaged` | **Working** | `.plna` |
-| `voiced` | **Partial** (intent stub) | Wake-word + ASR + audiod |
-| `audiod` | **HAL** (ALSA nodes + PipeWire detect) | PCM playback |
+Living board: [CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md). Do not call a shipped path a stub.
+
+| Daemon | Status (main) | Domain / remaining |
+|--------|---------------|--------------------|
+| `ipcd` / `securityd` / `datad` / `notifd` | **Working** | Core Zero Trust; enroll mint/revoke mediated |
+| `netd` | **Working** (DNS/HTTP + `wifi_connect_trusted` via `nmcli`; `http_get_hub` + TLS pin) | No-NM hosts: DENIED unless `PLNA_DEMO=1` stub-demo; modem / wpa_supplicant drive still open |
+| `camerad` | **Partial** (synthetic still + `decode_qr`) | Live V4L2 grab / barcode next |
+| `plna-shell` | **Partial** (Cairo host + Hub OOBE/Home + kiosk) | Skia/Vulkan = device UI target |
+| `packaged` / Hub Store | **Working** | `.plna` + `plna-stored` LAN path ([ADR-013](ADR-013-plna-store.md)) |
+| `voiced` | **Partial** (intent / rules scaffold) | Engines off by default ([ADR-010](ADR-010-offline-voice-ai.md)) |
+| `audiod` | **HAL** (ALSA nodes + PipeWire detect) | PCM playback still stub-ish |
 | `bled` | **HAL** (sysfs adapters + bluetoothctl) | iBeacon RSSI scan |
 | `locd` | **HAL** (GNSS/USB tty probe) | NMEA parse |
-| `mqttd` / `iotd` | **HAL** (TCP :1883 probe + allow-list) | Full MQTT client |
+| `mqttd` / `iotd` | **HAL** / catalog-stub actuators | Full MQTT client; real relays beyond stub |
 | `gpiod` | **HAL** (sysfs export/write if permitted) | Real libgpiod |
 | `usbd` | **HAL** (USB sysfs enum) | Fiscal/scale protocol |
-| `powerd` | **HAL** (`/sys/class/power_supply`) | — |
-| `netd` | **HAL** (`/sys/class/net` + wlan state) | wpa_supplicant drive |
-| `camerad` | **HAL** (V4L2 QUERYCAP if `/dev/video*`) | Frame→PNG grab |
+| `powerd` | **HAL** (`/sys/class/power_supply`) | No reboot/shutdown API yet |
 | `inputd` | **HAL** (`/dev/input/event*`) | libinput calib UX |
-| `updated` | **Partial** (A/B stage stub) | Real flash + verity |
+| `updated` | **Partial** (A/B **host** stage stub) | Real flash + verity needs BSP ([ADR-003](ADR-003-verified-boot-ab-images.md)) |
 | `libplna-hal` | **Working** (sysfs/V4L2/BT/audio probe) | Deep drivers |
 | `libplna-sdk` | **Working** (C++/C/JNI) | **ABI 1.0 frozen** |
 
