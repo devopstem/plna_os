@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <string>
 #include <string_view>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -82,7 +83,7 @@ constexpr const char kEnrollMint[] = "plna.permission.ENROLL_MINT";
 
 // Sidebar: Home · Installed · Catalog · Updates · Enroll · Settings.
 enum class DashNav { Home, Installed, Catalog, Updates, Enroll, Settings };
-enum class EnrollFocus { Profiles, Fleet };  // mint QR vs TOFU kill-switch
+enum class EnrollFocus { Profiles, Rooms, Fleet };  // mint / room catalog / TOFU kill-switch
 
 enum class LinkState { Unknown, Online, Offline };
 
@@ -101,6 +102,7 @@ struct Options {
   bool headless_list = false;
   bool headless_mint = false;
   bool headless_revoke = false;
+  bool headless_rotate = false;
   bool store_list = false;
   bool store_install = false;
   bool store_ingest = false;
@@ -139,10 +141,17 @@ struct FleetRow {
   bool revoked = false;
 };
 
+struct RoomRow {
+  std::string scope;
+  std::string room_name;
+  std::string device_role;
+};
+
 struct State {
   Options opt;
   std::vector<std::string> profiles;
   std::vector<FleetRow> fleet;
+  std::vector<RoomRow> rooms;
   std::vector<StorePkg> store_rows;
   std::vector<std::string> installed;
   std::string status = "Hub dashboard — mint / list enroll (ADR-011)";
@@ -152,6 +161,7 @@ struct State {
   std::string update_state = "-";
   int selected = 0;
   int selected_fleet = 0;
+  int selected_room = 0;
   int selected_store = 0;
   int selected_installed = 0;
   int preset_idx = 0;
@@ -886,6 +896,94 @@ void ApplyEnrollPreset(State& st) {
   st.status = std::string("preset: ") + p.label;
 }
 
+void ApplyRoomSelection(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size()))
+    return;
+  const auto& row = st.rooms[static_cast<size_t>(st.selected_room)];
+  st.opt.scope = row.scope;
+  st.opt.name = row.room_name;
+  st.opt.role = row.device_role;
+  st.status = "room " + row.scope;
+}
+
+void RefreshRooms(State& st) {
+  st.rooms.clear();
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return;
+  }
+  const auto res =
+      BrokerCall(st.opt, kSecurityd, "enroll.rooms_list", kEnrollMint, nlohmann::json::object());
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: rooms_list" : res.error;
+    return;
+  }
+  const auto arr = res.body.value("rooms", nlohmann::json::array());
+  if (!arr.is_array()) {
+    st.status = "DENIED: rooms payload";
+    return;
+  }
+  for (const auto& j : arr) {
+    if (!j.is_object())
+      continue;
+    RoomRow row;
+    row.scope = j.value("scope", "");
+    row.room_name = j.value("room_name", "");
+    row.device_role = j.value("device_role", "");
+    if (row.scope.empty() || row.scope.find("..") != std::string::npos ||
+        row.scope.find('/') != std::string::npos)
+      continue;
+    st.rooms.push_back(std::move(row));
+  }
+  if (st.selected_room >= static_cast<int>(st.rooms.size()))
+    st.selected_room = st.rooms.empty() ? 0 : static_cast<int>(st.rooms.size()) - 1;
+  st.status = "rooms " + std::to_string(st.rooms.size());
+}
+
+bool UpsertRoomFromPreset(State& st) {
+  ApplyEnrollPreset(st);
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return false;
+  }
+  nlohmann::json body = {{"scope", st.opt.scope}, {"name", st.opt.name}, {"role", st.opt.role}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.room_upsert", kEnrollMint, body);
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: room_upsert" : res.error;
+    return false;
+  }
+  RefreshRooms(st);
+  for (size_t i = 0; i < st.rooms.size(); ++i) {
+    if (st.rooms[i].scope == st.opt.scope) {
+      st.selected_room = static_cast<int>(i);
+      break;
+    }
+  }
+  st.status = "saved room " + st.opt.scope;
+  return true;
+}
+
+bool DeleteSelectedRoom(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size())) {
+    st.status = "DENIED: no room selected";
+    return false;
+  }
+  if (st.opt.token.empty()) {
+    st.status = "DENIED: missing capability token";
+    return false;
+  }
+  const auto scope = st.rooms[static_cast<size_t>(st.selected_room)].scope;
+  const auto res =
+      BrokerCall(st.opt, kSecurityd, "enroll.room_delete", kEnrollMint, {{"scope", scope}});
+  if (!res.ok) {
+    st.status = res.error.empty() ? "DENIED: room_delete" : res.error;
+    return false;
+  }
+  RefreshRooms(st);
+  st.status = "deleted room " + scope + " (catalog only)";
+  return true;
+}
+
 void ClearQr(State& st) {
   st.qr_size = 0;
   st.qr_modules.clear();
@@ -1014,6 +1112,15 @@ bool MintProfile(State& st) {
     (void)LoadSelectedQr(st);
   }
   return true;
+}
+
+bool MintFromSelectedRoom(State& st) {
+  if (st.selected_room < 0 || st.selected_room >= static_cast<int>(st.rooms.size())) {
+    st.status = "DENIED: no room selected";
+    return false;
+  }
+  ApplyRoomSelection(st);
+  return MintProfile(st);
 }
 
 void RoundedRect(cairo_t* cr, double x, double y, double w, double h, double r) {
@@ -1396,7 +1503,9 @@ void PaintNavPages(cairo_t* cr,
     cairo_set_source_rgb(cr, 0.50, 0.56, 0.52);
     cairo_set_font_size(cr, 12);
     cairo_move_to(cr, kContentX, 400);
-    cairo_show_text(cr, "Network & Owner password changes: F2 System Settings only");
+    cairo_show_text(cr, "Network & Owner password: F2 Settings only");
+    cairo_move_to(cr, kContentX, 418);
+    cairo_show_text(cr, "Lost-Hub key rotate: hub-dashboard --rotate-hub-keys (3 shares on stdin)");
   } else if (st.nav == DashNav::Installed) {
     const std::string count = std::to_string(st.installed.size()) + " apps in data/apps";
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
@@ -1537,14 +1646,20 @@ void PaintNavPages(cairo_t* cr,
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
     cairo_set_font_size(cr, 24);
     cairo_move_to(cr, kContentX, 78);
-    cairo_show_text(cr, st.enroll_focus == EnrollFocus::Fleet ? "Fleet" : "Enroll");
+    const char* enroll_title = "Enroll";
+    const char* enroll_sub = "Mint terminal profiles (securityd only)";
+    if (st.enroll_focus == EnrollFocus::Fleet) {
+      enroll_title = "Fleet";
+      enroll_sub = "TOFU bindings · enroll.revoke kill-switch";
+    } else if (st.enroll_focus == EnrollFocus::Rooms) {
+      enroll_title = "Rooms";
+      enroll_sub = "Persisted room/lane catalog · mint from selection";
+    }
+    cairo_show_text(cr, enroll_title);
     cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
     cairo_set_font_size(cr, 13);
     cairo_move_to(cr, kContentX, 102);
-    cairo_show_text(cr,
-                    st.enroll_focus == EnrollFocus::Fleet
-                        ? "TOFU bindings · enroll.revoke kill-switch"
-                        : "Mint terminal profiles (securityd only)");
+    cairo_show_text(cr, enroll_sub);
     if (st.enroll_focus == EnrollFocus::Fleet) {
       for (size_t i = 0; i < st.fleet.size() && i < kMaxRows; ++i) {
         const auto& row = st.fleet[i];
@@ -1565,6 +1680,34 @@ void PaintNavPages(cairo_t* cr,
       DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "REVOKE", true);
       DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "REFRESH", true);
       DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "MINT PANE", true);
+    } else if (st.enroll_focus == EnrollFocus::Rooms) {
+      for (size_t i = 0; i < st.rooms.size() && i < kMaxRows; ++i) {
+        const auto& row = st.rooms[i];
+        const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
+        const std::string title = Clip(row.scope + " · " + row.room_name, 52);
+        DrawPackageCard(cr,
+                        kListX,
+                        y,
+                        kListW,
+                        kCardH,
+                        title.c_str(),
+                        row.device_role.c_str(),
+                        static_cast<int>(i) == st.selected_room,
+                        card_a,
+                        card_b,
+                        card_c);
+      }
+      DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "ADD PRESET", true);
+      DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "MINT ROOM", true);
+      DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "DELETE", true);
+      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "FLEET", true);
+      cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
+      cairo_set_font_size(cr, 12);
+      const auto& preset = kPresets[st.preset_idx % kPresetCount];
+      cairo_move_to(cr, kBtnX, 372);
+      cairo_show_text(cr, Clip(std::string("next add: ") + preset.label, 42).c_str());
+      cairo_move_to(cr, kBtnX, 390);
+      cairo_show_text(cr, "delete = catalog only (not revoke)");
     } else {
       for (size_t i = 0; i < st.profiles.size() && i < kMaxRows; ++i) {
         const int y = 130 + static_cast<int>(i) * (kCardH + kCardGap);
@@ -1584,7 +1727,7 @@ void PaintNavPages(cairo_t* cr,
       DrawButton(cr, kBtnX, kBtn1, kBtnW, kBtnH, "MINT", true);
       DrawButton(cr, kBtnX, kBtn2, kBtnW, kBtnH, "PRESET", true);
       DrawButton(cr, kBtnX, kBtn3, kBtnW, kBtnH, "SHOW QR", true);
-      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "FLEET", true);
+      DrawButton(cr, kBtnX, kBtn4, kBtnW, kBtnH, "ROOMS", true);
       cairo_set_source_rgb(cr, 0.55, 0.62, 0.58);
       cairo_set_font_size(cr, 12);
       const std::string meta = "role=" + st.opt.role + "  scope=" + st.opt.scope +
@@ -1784,6 +1927,7 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
     } else if (i == 4) {
       st->nav = DashNav::Enroll;
       RefreshList(*st);
+      RefreshRooms(*st);
       RefreshFleet(*st);
     } else {
       st->nav = DashNav::Settings;
@@ -1947,6 +2091,54 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       }
       return;
     }
+    if (st->enroll_focus == EnrollFocus::Rooms) {
+      if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
+        (void)UpsertRoomFromPreset(*st);
+        st->preset_idx = (st->preset_idx + 1) % kPresetCount;
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn2, kBtnW, kBtnH)) {
+        if (MintFromSelectedRoom(*st)) {
+          st->enroll_focus = EnrollFocus::Profiles;
+          ClearQr(*st);
+          RefreshList(*st);
+          if (!st->profiles.empty()) {
+            st->selected = 0;
+            (void)LoadSelectedQr(*st);
+          }
+        }
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn3, kBtnW, kBtnH)) {
+        (void)DeleteSelectedRoom(*st);
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      if (Hit(st->px, st->py, kBtnX, kBtn4, kBtnW, kBtnH)) {
+        st->enroll_focus = EnrollFocus::Fleet;
+        ClearQr(*st);
+        RefreshFleet(*st);
+        st->status = "fleet " + std::to_string(st->fleet.size());
+        st->dirty = true;
+        Commit(*st);
+        return;
+      }
+      for (size_t i = 0; i < st->rooms.size() && i < kMaxRows; ++i) {
+        if (HitCard(st->px, st->py, static_cast<int>(i))) {
+          st->selected_room = static_cast<int>(i);
+          ApplyRoomSelection(*st);
+          st->dirty = true;
+          Commit(*st);
+          return;
+        }
+      }
+      return;
+    }
     if (Hit(st->px, st->py, kBtnX, kBtn1, kBtnW, kBtnH)) {
       MintProfile(*st);
       st->dirty = true;
@@ -1967,10 +2159,9 @@ void PointerButton(void* data, wl_pointer*, uint32_t, uint32_t, uint32_t button,
       return;
     }
     if (Hit(st->px, st->py, kBtnX, kBtn4, kBtnW, kBtnH)) {
-      st->enroll_focus = EnrollFocus::Fleet;
+      st->enroll_focus = EnrollFocus::Rooms;
       ClearQr(*st);
-      RefreshFleet(*st);
-      st->status = "fleet " + std::to_string(st->fleet.size());
+      RefreshRooms(*st);
       st->dirty = true;
       Commit(*st);
       return;
@@ -2135,11 +2326,13 @@ void PrintHelp() {
             << "  hub-dashboard --list --enrolls-dir <dir>\n"
             << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
             << "  hub-dashboard --revoke <device_pub64hex> [--scope <s>] --root --token\n"
+            << "  hub-dashboard --rotate-hub-keys --root <sysroot> --token <tok>\n"
+            << "      (stdin: exactly 3 recovery share lines; never argv — fail closed)\n"
             << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
             << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
             << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
             << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
-            << "Mint/revoke via ipcd→securityd. No site-hub.seed in the app.\n";
+            << "Mint/revoke/rotate via ipcd→securityd. No site-hub.seed in the app.\n";
 }
 
 // cppsecurity:S5145 — never stream tainted status/paths to stdout.
@@ -2194,6 +2387,77 @@ int HeadlessRevoke(State& st) {
     return 1;
   }
   std::cout << (res.body.value("already", false) ? "already\n" : "revoked\n");
+  return 0;
+}
+
+void ScrubString(std::string* s) {
+  if (!s || s->empty())
+    return;
+  explicit_bzero(s->data(), s->size());
+  s->clear();
+  s->shrink_to_fit();
+}
+
+int HeadlessRotateHubKeys(State& st) {
+  if (st.opt.token.empty()) {
+    EmitHeadlessDeny("missing capability token");
+    return 1;
+  }
+  // Shares never on argv (ps leak). Exactly 3 non-empty lines from stdin.
+  std::vector<std::string> shares;
+  shares.reserve(3);
+  for (int i = 0; i < 3; ++i) {
+    std::string line;
+    if (!std::getline(std::cin, line)) {
+      for (auto& s : shares)
+        ScrubString(&s);
+      std::cout << "DENIED: need 3 recovery shares on stdin\n";
+      return 1;
+    }
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' '))
+      line.pop_back();
+    size_t start = 0;
+    while (start < line.size() && line[start] == ' ')
+      ++start;
+    if (start > 0)
+      line.erase(0, start);
+    if (line.empty()) {
+      for (auto& s : shares)
+        ScrubString(&s);
+      ScrubString(&line);
+      std::cout << "DENIED: empty share line\n";
+      return 1;
+    }
+    shares.push_back(std::move(line));
+  }
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto& s : shares)
+    arr.push_back(s);
+  nlohmann::json body = {{"shares", std::move(arr)}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.rotate_hub_keys", kEnrollMint, body);
+  for (auto& s : shares)
+    ScrubString(&s);
+  if (body.contains("shares") && body["shares"].is_array()) {
+    for (auto& el : body["shares"]) {
+      if (el.is_string()) {
+        auto tmp = el.get<std::string>();
+        ScrubString(&tmp);
+        el = "";
+      }
+    }
+  }
+  if (!res.ok) {
+    EmitHeadlessDeny(res.error.empty() ? "DENIED: enroll.rotate_hub_keys" : res.error);
+    return 1;
+  }
+  // Public material only — never echo shares.
+  const auto epoch = res.body.value("epoch", 0);
+  const auto pub = res.body.value("new_hub_pub", "");
+  if (epoch < 1 || pub.size() != 64) {
+    std::cout << "DENIED: rotate response\n";
+    return 1;
+  }
+  std::cout << "rotated epoch=" << epoch << " new_hub_pub=" << pub << "\n";
   return 0;
 }
 
@@ -2295,6 +2559,8 @@ int main(int argc, char** argv) {
       }
       st.opt.revoke_pub = v;
       st.opt.headless_revoke = true;
+    } else if (a == "--rotate-hub-keys") {
+      st.opt.headless_rotate = true;
     } else if (a == "--store-list")
       st.opt.store_list = true;
     else if (a == "--store-install") {
@@ -2337,8 +2603,9 @@ int main(int argc, char** argv) {
   }
 
   const int modes = (st.opt.headless_list ? 1 : 0) + (st.opt.headless_mint ? 1 : 0) +
-                    (st.opt.headless_revoke ? 1 : 0) + (st.opt.store_list ? 1 : 0) +
-                    (st.opt.store_install ? 1 : 0) + (st.opt.store_ingest ? 1 : 0);
+                    (st.opt.headless_revoke ? 1 : 0) + (st.opt.headless_rotate ? 1 : 0) +
+                    (st.opt.store_list ? 1 : 0) + (st.opt.store_install ? 1 : 0) +
+                    (st.opt.store_ingest ? 1 : 0);
   if (modes > 1) {
     std::cerr << "DENIED: conflicting commands\n";
     return 2;
@@ -2351,6 +2618,8 @@ int main(int argc, char** argv) {
     return HeadlessStoreIngest(st);
   if (st.opt.headless_revoke)
     return HeadlessRevoke(st);
+  if (st.opt.headless_rotate)
+    return HeadlessRotateHubKeys(st);
 
   EnsureHubEndpoint(&st.opt);
   RefreshList(st);

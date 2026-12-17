@@ -703,23 +703,25 @@ bool HubHomeUiClick(HubHomeUi* ui,
       }
       return true;
     }
-    if (Hit(x, y, L.cx - 80, L.lock_btn_y, 160, 44)) {
-      if (ui->recovery_mode)
+    if (ui->recovery_mode) {
+      if (Hit(x, y, L.cx - 172, L.lock_btn_y, 152, 44)) {
+        for (auto& s : ui->recovery_share_inputs)
+          Scrub(&s);
+        Scrub(&ui->recovery_new_pin);
+        Scrub(&ui->recovery_new_confirm);
+        ui->recovery_mode = false;
+        ui->recovery_phase = 0;
+        ui->recovery_share_slot = 0;
+        ui->f2_streak = 0;
+        ui->lock_error.clear();
+        return true;
+      }
+      if (Hit(x, y, L.cx + 20, L.lock_btn_y, 152, 44))
         return AdvanceRecovery(ui, root);
-      return TryUnlock(ui, root);
-    }
-    if (ui->recovery_mode && Hit(x, y, L.cx - 80, L.lock_btn_y + 52, 160, 36)) {
-      for (auto& s : ui->recovery_share_inputs)
-        Scrub(&s);
-      Scrub(&ui->recovery_new_pin);
-      Scrub(&ui->recovery_new_confirm);
-      ui->recovery_mode = false;
-      ui->recovery_phase = 0;
-      ui->recovery_share_slot = 0;
-      ui->f2_streak = 0;
-      ui->lock_error.clear();
       return true;
     }
+    if (Hit(x, y, L.cx - 80, L.lock_btn_y, 160, 44))
+      return TryUnlock(ui, root);
     return true;  // swallow clicks while locked (incl. PIN field focus)
   }
 

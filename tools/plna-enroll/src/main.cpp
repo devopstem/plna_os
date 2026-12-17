@@ -696,6 +696,20 @@ int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
       return 1;
     }
   }
+  // Raise-only site enroll epoch watermark from signed profile (lost-Hub Step 1).
+  if (ctx.profile.contains("site_enroll_epoch") &&
+      ctx.profile["site_enroll_epoch"].is_number_integer()) {
+    std::int64_t pe = 0;
+    try {
+      pe = ctx.profile["site_enroll_epoch"].get<std::int64_t>();
+    } catch (...) {
+      pe = 0;
+    }
+    if (pe >= 1 && !plna::catalog::RaiseTerminalSiteEnrollEpoch(ctx.sys, pe)) {
+      std::cerr << "DENIED: site_enroll_epoch watermark\n";
+      return 1;
+    }
+  }
   std::cout << "applied enroll\n";
   return 0;
 }

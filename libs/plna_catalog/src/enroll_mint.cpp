@@ -1,5 +1,6 @@
 #include "plna/catalog/enroll_mint.hpp"
 
+#include <algorithm>
 #include <cctype>
 #include <fcntl.h>
 #include <fstream>
@@ -14,6 +15,7 @@
 #include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
 #include "plna/harden/hub_tls.hpp"
+#include "plna/harden/owner_pin.hpp"
 #include "plna/harden/path_jail.hpp"
 #include "plna/harden/tpm.hpp"
 
@@ -30,6 +32,7 @@ const std::regex kScopeRe("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
 const std::regex kRolePathRe("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
 
 using plna::harden::JoinUnder;
+using plna::harden::ReadFileUnderNoFollow;
 using plna::harden::WriteJsonAtomic0600;
 
 bool ReadSeed32(const fs::path& seed_path, std::vector<uint8_t>* out) {
@@ -226,9 +229,17 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
       }
     }
   }
+  const std::int64_t site_epoch = EnsureHubSiteEnrollEpoch(sysroot, now_unix);
+  if (site_epoch < 1) {
+    ScrubSeed(&seed);
+    r.error = "DENIED: site_enroll_epoch";
+    return r;
+  }
+
   const std::int64_t exp = now_unix + ttl;
   auto draft = MakeEnrollDraft(req.device_role, req.site_id, req.scope, req.room_name, exp);
   draft["nonce"] = nonce;
+  draft["site_enroll_epoch"] = site_epoch;
   if (!req.hub_id.empty() && !req.hub_ipv4.empty() && req.hub_port > 0 && req.hub_port <= 65535) {
     nlohmann::json hub{
         {"id", req.hub_id}, {"ipv4", req.hub_ipv4}, {"port", req.hub_port}, {"tls", req.hub_tls}};
@@ -731,7 +742,8 @@ EnrollValidation WipeIfDeviceRevoked(const fs::path& terminal_root,
                            "device.seed",
                            "device.pub",
                            "enroll.nonce.lock",
-                           "kiosk.json"}) {
+                           "kiosk.json",
+                           "site_enroll_epoch.json"}) {
     fs::path p;
     if (JoinUnder(terminal_root, fs::path("data") / "system" / leaf, &p)) {
       fs::remove(p, ec);
@@ -740,6 +752,782 @@ EnrollValidation WipeIfDeviceRevoked(const fs::path& terminal_root,
   v.ok = false;
   v.error = "REVOKED: device wiped to blank";
   return v;
+}
+
+namespace {
+
+bool VerifySiteEpochDoc(const fs::path& sysroot, const nlohmann::json& doc) {
+  std::vector<uint8_t> hub_pub;
+  if (!LoadHubPub32(sysroot, &hub_pub))
+    return false;
+  return VerifySiteEpochDocument(doc, hub_pub);
+}
+
+// Shared by floor + terminal watermark: jailed openat read of {"epoch": N}.
+// -1 = deny/corrupt, 0 = missing, >=0 = epoch (floor allows 0).
+std::int64_t LoadUnsignedEpochFieldUnder(const fs::path& sysroot,
+                                         std::string_view rel_posix,
+                                         const fs::path& rel_path) {
+  fs::path jailed;
+  if (!JoinUnder(sysroot, rel_path, &jailed))
+    return -1;
+  std::string raw;
+  bool missing = false;
+  if (!ReadFileUnderNoFollow(sysroot, rel_posix, &raw, &missing))
+    return missing ? 0 : -1;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(raw);
+  } catch (...) {
+    return -1;
+  }
+  if (!doc.is_object() || !doc.contains("epoch") || !doc["epoch"].is_number_integer())
+    return -1;
+  try {
+    const auto e = doc["epoch"].get<std::int64_t>();
+    return e < 0 ? -1 : e;
+  } catch (...) {
+    return -1;
+  }
+}
+
+bool RaiseMonotonicEpochJson(const fs::path& sysroot,
+                             std::string_view /*rel_posix*/,
+                             const fs::path& rel_path,
+                             std::int64_t (*load)(const fs::path&),
+                             std::int64_t epoch) {
+  if (epoch < 1)
+    return false;
+  const auto cur = load(sysroot);
+  if (cur < 0)
+    return false;
+  if (epoch < cur)
+    return false;
+  if (epoch == cur)
+    return true;
+  fs::path path;
+  if (!JoinUnder(sysroot, rel_path, &path))
+    return false;
+  return WriteJsonAtomic0600(path, nlohmann::json{{"epoch", epoch}});
+}
+
+// Ed25519 over EnrollCanonicalPayload; shared by site_epoch + hub_rotate docs.
+bool VerifyEnrollStyleSig(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
+  if (hub_pub32.size() != 32)
+    return false;
+  if (!doc.contains("sig") || !doc["sig"].is_string())
+    return false;
+  const auto sig_b64 = doc["sig"].get<std::string>();
+  if (sig_b64.empty() || sig_b64 == "UNSIGNED")
+    return false;
+  std::vector<uint8_t> sig;
+  try {
+    sig = plna::crypto::Base64Decode(sig_b64);
+  } catch (...) {
+    return false;
+  }
+  if (sig.size() != 64)
+    return false;
+  const auto payload = EnrollCanonicalPayload(doc);
+  return plna::crypto::VerifyEd25519(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+      sig,
+      hub_pub32);
+}
+
+bool EpochFieldAtLeastOne(const nlohmann::json& doc) {
+  if (!doc.contains("epoch") || !doc["epoch"].is_number_integer())
+    return false;
+  try {
+    return doc["epoch"].get<std::int64_t>() >= 1;
+  } catch (...) {
+    return false;
+  }
+}
+
+// Raise-only Hub floor so deleting the signed file cannot reset epoch→1.
+std::int64_t LoadHubSiteEpochFloor(const fs::path& sysroot) {
+  return LoadUnsignedEpochFieldUnder(sysroot,
+                                     "data/hub/site_enroll_epoch.floor",
+                                     fs::path("data") / "hub" / "site_enroll_epoch.floor");
+}
+
+bool RaiseHubSiteEpochFloor(const fs::path& sysroot, std::int64_t epoch) {
+  return RaiseMonotonicEpochJson(sysroot,
+                                 "data/hub/site_enroll_epoch.floor",
+                                 fs::path("data") / "hub" / "site_enroll_epoch.floor",
+                                 &LoadHubSiteEpochFloor,
+                                 epoch);
+}
+
+bool WriteSignedSiteEpoch(const fs::path& sysroot,
+                          std::int64_t epoch,
+                          std::int64_t now_unix,
+                          std::span<const uint8_t> seed) {
+  if (epoch < 1 || seed.size() != 32)
+    return false;
+  const auto floor = LoadHubSiteEpochFloor(sysroot);
+  if (floor < 0)
+    return false;
+  if (epoch < floor)
+    return false;  // refuse signed write below floor
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.json", &path))
+    return false;
+  nlohmann::json doc{{"plna_site_epoch_format", 1},
+                     {"epoch", epoch},
+                     {"bumped_at", now_unix},
+                     {"exp", now_unix + 10L * 365L * 24L * 3600L},
+                     {"sig", "UNSIGNED"}};
+  if (!SignEnrollProfile(doc, seed))
+    return false;
+  if (!WriteJsonAtomic0600(path, doc))
+    return false;
+  return RaiseHubSiteEpochFloor(sysroot, epoch);
+}
+
+}  // namespace
+
+std::int64_t LoadHubSiteEnrollEpoch(const fs::path& sysroot) {
+  constexpr std::string_view kRel = "data/hub/site_enroll_epoch.json";
+  fs::path jailed;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.json", &jailed))
+    return -1;
+  std::string raw;
+  bool missing = false;
+  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
+    return missing ? 0 : -1;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(raw);
+  } catch (...) {
+    return -1;
+  }
+  // Signed Hub epoch (unlike unsigned floor / terminal watermark).
+  if (!doc.is_object() || doc.empty() || !VerifySiteEpochDoc(sysroot, doc))
+    return -1;
+  try {
+    return doc["epoch"].get<std::int64_t>();
+  } catch (...) {
+    return -1;
+  }
+}
+
+std::int64_t EnsureHubSiteEnrollEpoch(const fs::path& sysroot, std::int64_t now_unix) {
+  const auto cur = LoadHubSiteEnrollEpoch(sysroot);
+  if (cur > 0)
+    return cur;
+  if (cur < 0)
+    return -1;
+  const auto floor = LoadHubSiteEpochFloor(sysroot);
+  if (floor < 0)
+    return -1;
+  // Missing signed file: recreate at floor (never below prior high-water).
+  const std::int64_t recreate = floor > 0 ? floor : 1;
+  std::vector<uint8_t> seed;
+  if (!LoadHubSeed(sysroot, &seed))
+    return -1;
+  const bool ok = WriteSignedSiteEpoch(sysroot, recreate, now_unix, seed);
+  ScrubSeed(&seed);
+  return ok ? recreate : -1;
+}
+
+SiteEpochBumpResult BumpHubSiteEnrollEpoch(const fs::path& sysroot, std::int64_t now_unix) {
+  SiteEpochBumpResult r;
+  if (sysroot.empty() || now_unix < 1) {
+    r.error = "DENIED: bump args";
+    return r;
+  }
+  const std::int64_t cur = LoadHubSiteEnrollEpoch(sysroot);
+  if (cur < 0) {
+    r.error = "DENIED: site_enroll_epoch corrupt";
+    return r;
+  }
+  const std::int64_t floor = LoadHubSiteEpochFloor(sysroot);
+  if (floor < 0) {
+    r.error = "DENIED: site_enroll_epoch floor";
+    return r;
+  }
+  const std::int64_t base = cur > floor ? cur : floor;
+  const std::int64_t next = (base == 0) ? 1 : (base + 1);
+  if (next < 1 || next <= base) {
+    r.error = "DENIED: epoch decrease";
+    return r;
+  }
+  std::vector<uint8_t> seed;
+  if (!LoadHubSeed(sysroot, &seed)) {
+    r.error = "DENIED: site-hub.seed";
+    return r;
+  }
+  if (!WriteSignedSiteEpoch(sysroot, next, now_unix, seed)) {
+    ScrubSeed(&seed);
+    r.error = "DENIED: sign site_enroll_epoch";
+    return r;
+  }
+  ScrubSeed(&seed);
+  r.ok = true;
+  r.epoch = next;
+  return r;
+}
+
+std::int64_t LoadTerminalSiteEnrollEpoch(const fs::path& sysroot) {
+  // Literal rel + openat(O_NOFOLLOW): JoinUnder jails --root; never ifstream(tainted).
+  return LoadUnsignedEpochFieldUnder(sysroot,
+                                     "data/system/site_enroll_epoch.json",
+                                     fs::path("data") / "system" / "site_enroll_epoch.json");
+}
+
+bool RaiseTerminalSiteEnrollEpoch(const fs::path& sysroot, std::int64_t epoch) {
+  return RaiseMonotonicEpochJson(sysroot,
+                                 "data/system/site_enroll_epoch.json",
+                                 fs::path("data") / "system" / "site_enroll_epoch.json",
+                                 &LoadTerminalSiteEnrollEpoch,
+                                 epoch);
+}
+
+EnrollValidation CheckSiteEnrollEpoch(const fs::path& sysroot, const nlohmann::json& profile) {
+  EnrollValidation v;
+  const auto wm = LoadTerminalSiteEnrollEpoch(sysroot);
+  if (wm < 0) {
+    v.error = "DENIED: site_enroll_epoch store";
+    return v;
+  }
+  if (wm == 0) {
+    v.ok = true;  // no watermark yet — pre-epoch enrolls still valid until apply/LAN raise
+    return v;
+  }
+  if (!profile.contains("site_enroll_epoch") || !profile["site_enroll_epoch"].is_number_integer()) {
+    v.error = "DENIED: site_enroll_epoch missing";
+    return v;
+  }
+  std::int64_t pe = 0;
+  try {
+    pe = profile["site_enroll_epoch"].get<std::int64_t>();
+  } catch (...) {
+    v.error = "DENIED: site_enroll_epoch";
+    return v;
+  }
+  if (pe < wm) {
+    v.error = "DENIED: site_enroll_epoch stale";
+    return v;
+  }
+  v.ok = true;
+  return v;
+}
+
+bool VerifySiteEpochDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
+  if (!doc.is_object() || doc.value("plna_site_epoch_format", 0) != 1)
+    return false;
+  if (!EpochFieldAtLeastOne(doc))
+    return false;
+  return VerifyEnrollStyleSig(doc, hub_pub32);
+}
+
+EnrollValidation ApplyLanSiteEnrollEpoch(const fs::path& sysroot, const nlohmann::json& doc) {
+  EnrollValidation v;
+  fs::path pub_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.hub.pub", &pub_path)) {
+    v.error = "DENIED: enroll.hub.pub path";
+    return v;
+  }
+  std::error_code ec;
+  if (!fs::is_regular_file(pub_path, ec) || ec) {
+    v.error = "DENIED: enroll.hub.pub";
+    return v;
+  }
+  std::vector<uint8_t> pub;
+  try {
+    if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), pub) || pub.size() != 32) {
+      v.error = "DENIED: enroll.hub.pub";
+      return v;
+    }
+  } catch (...) {
+    v.error = "DENIED: enroll.hub.pub";
+    return v;
+  }
+  if (!VerifySiteEpochDocument(doc, pub)) {
+    v.error = "DENIED: site_enroll_epoch sig";
+    return v;
+  }
+  std::int64_t epoch = 0;
+  try {
+    epoch = doc["epoch"].get<std::int64_t>();
+  } catch (...) {
+    v.error = "DENIED: site_enroll_epoch";
+    return v;
+  }
+  if (!RaiseTerminalSiteEnrollEpoch(sysroot, epoch)) {
+    v.error = "DENIED: site_enroll_epoch watermark";
+    return v;
+  }
+  v.ok = true;
+  return v;
+}
+
+namespace {
+
+bool WriteRaw32Atomic0600(const fs::path& path, std::span<const uint8_t> raw32) {
+  if (raw32.size() != 32)
+    return false;
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  const auto tmp = path.string() + ".tmp";
+  fs::remove(tmp, ec);
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (fd < 0)
+    return false;
+  const ssize_t n = ::write(fd, raw32.data(), 32);
+  if (::fchmod(fd, 0600) != 0) {
+    ::close(fd);
+    fs::remove(tmp, ec);
+    return false;
+  }
+  ::close(fd);
+  if (n != 32) {
+    fs::remove(tmp, ec);
+    return false;
+  }
+  fs::rename(tmp, path, ec);
+  return !ec;
+}
+
+bool ResignHubEnrollUnderNewSeed(const fs::path& sysroot, std::span<const uint8_t> new_seed) {
+  fs::path enroll_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.json", &enroll_path))
+    return false;
+  std::error_code ec;
+  if (!fs::is_regular_file(enroll_path, ec))
+    return true;  // Hub cell without enroll.json — keys still rotated
+  auto doc = LoadJsonFile(enroll_path);
+  if (doc.empty())
+    return false;
+  doc.erase("enrolled_at");
+  doc.erase("device_pub");
+  doc["sig"] = "UNSIGNED";
+  if (!SignEnrollProfile(doc, new_seed))
+    return false;
+  doc["enrolled_at"] = doc.value("iat", 0);
+  return WriteJsonAtomic0600(enroll_path, doc);
+}
+
+bool ResignRevokeUnderNewSeed(const fs::path& sysroot,
+                              std::span<const uint8_t> new_seed,
+                              std::int64_t now_unix) {
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "device_revoke.json", &path))
+    return false;
+  std::error_code ec;
+  nlohmann::json doc;
+  if (fs::is_regular_file(path, ec)) {
+    doc = LoadJsonFile(path);
+    if (doc.empty())
+      doc = nlohmann::json::object();
+  } else {
+    return true;  // no CRL yet
+  }
+  if (!doc.contains("plna_revoke_format"))
+    doc["plna_revoke_format"] = 1;
+  if (!doc.contains("revoked") || !doc["revoked"].is_array())
+    doc["revoked"] = nlohmann::json::array();
+  doc["exp"] = now_unix + 10L * 365L * 24L * 3600L;
+  doc["sig"] = "UNSIGNED";
+  if (!SignRevokeDoc(doc, new_seed))
+    return false;
+  return WriteJsonAtomic0600(path, doc);
+}
+
+}  // namespace
+
+bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
+  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 1)
+    return false;
+  if (!EpochFieldAtLeastOne(doc))
+    return false;
+  // Rotate announce must carry the replacement Hub pubkey (hex).
+  if (!doc.contains("new_hub_pub") || !doc["new_hub_pub"].is_string())
+    return false;
+  if (!std::regex_match(doc["new_hub_pub"].get<std::string>(), kPubHexRe))
+    return false;
+  return VerifyEnrollStyleSig(doc, hub_pub32);
+}
+
+// Lost-Hub Step 2: Shamir 3-of-5 gates hub key rotation. Signs hub_key_rotate.json
+// with the old seed, writes a fresh site-hub.seed/pub (TPM seal when available),
+// bumps site_enroll_epoch, and resigns hub enroll + device revoke under the new
+// key. Fail closed on share mismatch, key mismatch, or any write/sign error;
+// scrub seeds on every deny path. Shares must never arrive via argv.
+HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
+                                     const std::vector<std::string>& recovery_shares,
+                                     std::int64_t now_unix) {
+  HubKeyRotateResult r;
+  if (sysroot.empty() || now_unix < 1) {
+    r.error = "DENIED: rotate args";
+    return r;
+  }
+  // Gate: recovery shares prove physical custody before any key material moves.
+  std::string master;
+  auto gate = plna::harden::CombineRecoveryShares(sysroot.string(), recovery_shares, &master);
+  if (!gate.ok) {
+    if (!master.empty()) {
+      explicit_bzero(master.data(), master.size());
+      master.clear();
+    }
+    r.error = gate.error.empty() ? "DENIED: recovery shares" : gate.error;
+    return r;
+  }
+  if (!master.empty()) {
+    explicit_bzero(master.data(), master.size());
+    master.clear();
+  }
+
+  // Load current Hub identity; refuse rotate if seed/pub disagree.
+  std::vector<uint8_t> old_seed;
+  if (!LoadHubSeed(sysroot, &old_seed)) {
+    r.error = "DENIED: site-hub.seed";
+    return r;
+  }
+  std::vector<uint8_t> old_pub;
+  if (!LoadHubPub32(sysroot, &old_pub) || old_pub.size() != 32) {
+    ScrubSeed(&old_seed);
+    r.error = "DENIED: site-hub.pub";
+    return r;
+  }
+  {
+    std::vector<uint8_t> derived;
+    if (!plna::crypto::PublicKeyFromSeed(old_seed, derived) || derived != old_pub) {
+      ScrubSeed(&old_seed);
+      ScrubSeed(&derived);
+      r.error = "DENIED: hub key mismatch";
+      return r;
+    }
+    ScrubSeed(&derived);
+  }
+
+  // next epoch is raise-only vs both signed epoch and durable floor.
+  const std::int64_t ensured = EnsureHubSiteEnrollEpoch(sysroot, now_unix);
+  if (ensured < 1) {
+    ScrubSeed(&old_seed);
+    r.error = "DENIED: site_enroll_epoch";
+    return r;
+  }
+  const std::int64_t floor = LoadHubSiteEpochFloor(sysroot);
+  if (floor < 0) {
+    ScrubSeed(&old_seed);
+    r.error = "DENIED: site_enroll_epoch floor";
+    return r;
+  }
+  const std::int64_t next = (ensured > floor ? ensured : floor) + 1;
+
+  // Fresh Ed25519 Hub keypair; announce signed by the OLD seed for LAN trust.
+  plna::crypto::Ed25519KeyPair kp;
+  try {
+    kp = plna::crypto::GenerateEd25519KeyPair();
+  } catch (...) {
+    ScrubSeed(&old_seed);
+    r.error = "DENIED: keygen";
+    return r;
+  }
+  if (kp.private_key.size() != 32 || kp.public_key.size() != 32) {
+    ScrubSeed(&old_seed);
+    ScrubSeed(&kp.private_key);
+    ScrubSeed(&kp.public_key);
+    r.error = "DENIED: keygen size";
+    return r;
+  }
+  const std::string new_pub_hex = plna::crypto::ToHex(kp.public_key);
+
+  nlohmann::json rotate_doc{{"plna_hub_rotate_format", 1},
+                            {"epoch", next},
+                            {"new_hub_pub", new_pub_hex},
+                            {"rotated_at", now_unix},
+                            {"exp", now_unix + 10L * 365L * 24L * 3600L},
+                            {"sig", "UNSIGNED"}};
+  if (!SignEnrollProfile(rotate_doc, old_seed)) {
+    ScrubSeed(&old_seed);
+    ScrubSeed(&kp.private_key);
+    ScrubSeed(&kp.public_key);
+    r.error = "DENIED: sign rotate";
+    return r;
+  }
+  // Old seed only needed for the transition signature — scrub before writing new keys.
+  ScrubSeed(&old_seed);
+
+  // Persist announce + new keys + resign enroll/CRL under the new seed.
+  auto fail_scrub = [&](const char* err) {
+    ScrubSeed(&kp.private_key);
+    ScrubSeed(&kp.public_key);
+    r.error = err;
+    return r;
+  };
+  fs::path rotate_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "hub_key_rotate.json", &rotate_path) ||
+      !WriteJsonAtomic0600(rotate_path, rotate_doc))
+    return fail_scrub("DENIED: write rotate announce");
+  fs::path seed_path;
+  fs::path pub_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
+      !JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.pub", &pub_path))
+    return fail_scrub("DENIED: hub key path");
+  if (!WriteRaw32Atomic0600(seed_path, kp.private_key))
+    return fail_scrub("DENIED: write site-hub.seed");
+  {
+    std::string seal_err;
+    if (!plna::harden::TpmSeal(sysroot.string(), "site-hub", kp.private_key, seal_err)) {
+      ScrubSeed(&kp.private_key);
+      ScrubSeed(&kp.public_key);
+      r.error = std::string("DENIED: site-hub seal: ") + seal_err;
+      return r;
+    }
+  }
+  if (!WriteRaw32Atomic0600(pub_path, kp.public_key))
+    return fail_scrub("DENIED: write site-hub.pub");
+  fs::path enroll_pub;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.hub.pub", &enroll_pub) ||
+      !WriteRaw32Atomic0600(enroll_pub, kp.public_key))
+    return fail_scrub("DENIED: write enroll.hub.pub");
+  if (!ResignHubEnrollUnderNewSeed(sysroot, kp.private_key))
+    return fail_scrub("DENIED: resign hub enroll");
+  if (!WriteSignedSiteEpoch(sysroot, next, now_unix, kp.private_key))
+    return fail_scrub("DENIED: site_enroll_epoch after rotate");
+  if (!ResignRevokeUnderNewSeed(sysroot, kp.private_key, now_unix))
+    return fail_scrub("DENIED: resign revoke");
+  ScrubSeed(&kp.private_key);
+  ScrubSeed(&kp.public_key);
+  r.ok = true;
+  r.epoch = next;
+  r.new_hub_pub_hex = new_pub_hex;
+  return r;
+}
+
+EnrollValidation ApplyLanHubKeyRotate(const fs::path& sysroot, const nlohmann::json& doc) {
+  EnrollValidation v;
+  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 1) {
+    v.error = "DENIED: hub_rotate format";
+    return v;
+  }
+  std::string new_hex;
+  try {
+    new_hex = doc.at("new_hub_pub").get<std::string>();
+  } catch (...) {
+    v.error = "DENIED: hub_rotate new_hub_pub";
+    return v;
+  }
+  if (!std::regex_match(new_hex, kPubHexRe)) {
+    v.error = "DENIED: hub_rotate new_hub_pub";
+    return v;
+  }
+  std::vector<uint8_t> new_pub;
+  try {
+    new_pub = plna::crypto::FromHex(new_hex);
+  } catch (...) {
+    v.error = "DENIED: hub_rotate new_hub_pub";
+    return v;
+  }
+  if (new_pub.size() != 32) {
+    v.error = "DENIED: hub_rotate new_hub_pub";
+    return v;
+  }
+
+  fs::path pub_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.hub.pub", &pub_path)) {
+    v.error = "DENIED: enroll.hub.pub path";
+    return v;
+  }
+  std::error_code ec;
+  if (!fs::is_regular_file(pub_path, ec) || ec) {
+    v.error = "DENIED: enroll.hub.pub";
+    return v;
+  }
+  std::vector<uint8_t> cur;
+  try {
+    if (!plna::crypto::LoadPublicKeyRaw(pub_path.string(), cur) || cur.size() != 32) {
+      v.error = "DENIED: enroll.hub.pub";
+      return v;
+    }
+  } catch (...) {
+    v.error = "DENIED: enroll.hub.pub";
+    return v;
+  }
+
+  // Already on the new pub — idempotent (do not re-verify old-key signature).
+  if (cur == new_pub) {
+    v.ok = true;
+    return v;
+  }
+  if (!VerifyHubRotateDocument(doc, cur)) {
+    v.error = "DENIED: hub_rotate sig";
+    return v;
+  }
+  std::int64_t epoch = 0;
+  try {
+    epoch = doc["epoch"].get<std::int64_t>();
+  } catch (...) {
+    v.error = "DENIED: hub_rotate epoch";
+    return v;
+  }
+  if (!RaiseTerminalSiteEnrollEpoch(sysroot, epoch)) {
+    v.error = "DENIED: hub_rotate watermark";
+    return v;
+  }
+  if (!WriteRaw32Atomic0600(pub_path, new_pub)) {
+    v.error = "DENIED: hub_rotate write pub";
+    return v;
+  }
+  v.ok = true;
+  return v;
+}
+
+namespace {
+
+nlohmann::json LoadRoomsDoc(const fs::path& sysroot) {
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "rooms.json", &path))
+    return nlohmann::json::object();
+  auto doc = LoadJsonFile(path);
+  if (doc.empty()) {
+    doc = nlohmann::json{{"plna_rooms_format", 1}, {"by_scope", nlohmann::json::object()}};
+  }
+  if (!doc.contains("by_scope") || !doc["by_scope"].is_object())
+    doc["by_scope"] = nlohmann::json::object();
+  if (!doc.contains("plna_rooms_format"))
+    doc["plna_rooms_format"] = 1;
+  return doc;
+}
+
+bool RoomNameOk(std::string_view name) {
+  if (name.empty() || name.size() > 256)
+    return false;
+  if (name.find('/') != std::string::npos || name.find('\\') != std::string::npos ||
+      name.find("..") != std::string::npos || name.find('\0') != std::string::npos)
+    return false;
+  return true;
+}
+
+std::vector<HubRoom> RoomsFromDoc(const nlohmann::json& doc) {
+  std::vector<HubRoom> out;
+  const auto& by = doc.value("by_scope", nlohmann::json::object());
+  if (!by.is_object())
+    return out;
+  for (auto it = by.begin(); it != by.end(); ++it) {
+    if (!it.value().is_object())
+      continue;
+    HubRoom r;
+    r.scope = it.key();
+    if (!ScopeOk(r.scope))
+      continue;
+    r.room_name = it.value().value("room_name", "");
+    r.device_role = it.value().value("device_role", "");
+    try {
+      r.updated_at = it.value().value("updated_at", 0);
+    } catch (...) {
+      r.updated_at = 0;
+    }
+    out.push_back(std::move(r));
+  }
+  std::sort(
+      out.begin(), out.end(), [](const HubRoom& a, const HubRoom& b) { return a.scope < b.scope; });
+  return out;
+}
+
+}  // namespace
+
+HubRoomsResult ListHubRooms(const fs::path& sysroot) {
+  HubRoomsResult r;
+  if (sysroot.empty()) {
+    r.error = "DENIED: rooms root";
+    return r;
+  }
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "rooms.json", &path)) {
+    r.error = "DENIED: rooms path";
+    return r;
+  }
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec)) {
+    r.ok = true;
+    return r;
+  }
+  const auto doc = LoadRoomsDoc(sysroot);
+  if (doc.value("plna_rooms_format", 0) != 1) {
+    r.error = "DENIED: rooms format";
+    return r;
+  }
+  r.rooms = RoomsFromDoc(doc);
+  r.ok = true;
+  return r;
+}
+
+HubRoomsResult UpsertHubRoom(const fs::path& sysroot,
+                             std::string_view scope,
+                             std::string_view room_name,
+                             std::string_view device_role,
+                             std::int64_t now_unix) {
+  HubRoomsResult r;
+  if (sysroot.empty() || now_unix < 1) {
+    r.error = "DENIED: room args";
+    return r;
+  }
+  const std::string sc(scope);
+  const std::string nm(room_name);
+  const std::string role(device_role);
+  if (!ScopeOk(sc) || !RoomNameOk(nm) || !std::regex_match(role, kRolePathRe) ||
+      !DeviceRoleKnown(role) || role == "site.hub") {
+    r.error = "DENIED: room fields";
+    return r;
+  }
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "rooms.json", &path)) {
+    r.error = "DENIED: rooms path";
+    return r;
+  }
+  auto doc = LoadRoomsDoc(sysroot);
+  doc["plna_rooms_format"] = 1;
+  doc["by_scope"][sc] =
+      nlohmann::json{{"room_name", nm}, {"device_role", role}, {"updated_at", now_unix}};
+  if (!WriteJsonAtomic0600(path, doc)) {
+    r.error = "DENIED: write rooms";
+    return r;
+  }
+  r.rooms = RoomsFromDoc(doc);
+  r.ok = true;
+  return r;
+}
+
+HubRoomsResult DeleteHubRoom(const fs::path& sysroot, std::string_view scope) {
+  HubRoomsResult r;
+  if (sysroot.empty()) {
+    r.error = "DENIED: room args";
+    return r;
+  }
+  const std::string sc(scope);
+  if (!ScopeOk(sc)) {
+    r.error = "DENIED: room scope";
+    return r;
+  }
+  fs::path path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "rooms.json", &path)) {
+    r.error = "DENIED: rooms path";
+    return r;
+  }
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec)) {
+    r.ok = true;
+    return r;
+  }
+  auto doc = LoadRoomsDoc(sysroot);
+  if (doc.value("plna_rooms_format", 0) != 1) {
+    r.error = "DENIED: rooms format";
+    return r;
+  }
+  if (doc["by_scope"].contains(sc))
+    doc["by_scope"].erase(sc);
+  if (!WriteJsonAtomic0600(path, doc)) {
+    r.error = "DENIED: write rooms";
+    return r;
+  }
+  r.rooms = RoomsFromDoc(doc);
+  r.ok = true;
+  return r;
 }
 
 }  // namespace plna::catalog

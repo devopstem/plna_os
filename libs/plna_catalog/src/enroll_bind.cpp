@@ -2,6 +2,7 @@
 
 #include <fstream>
 
+#include "plna/catalog/enroll_mint.hpp"
 #include "plna/crypto/ed25519.hpp"
 
 namespace plna::catalog {
@@ -163,7 +164,11 @@ EnrollValidation VerifyPersistedEnroll(const fs::path& sysroot,
   nlohmann::json profile = out->raw;
   profile.erase("enrolled_at");
   profile.erase("device_pub");
-  return VerifyEnrollSigned(profile, pub, now_unix);
+  auto signed_ok = VerifyEnrollSigned(profile, pub, now_unix);
+  if (!signed_ok.ok)
+    return signed_ok;
+  // Site enroll epoch watermark (lost-Hub Step 1): stale mint → DENIED caps.
+  return CheckSiteEnrollEpoch(sysroot, profile);
 }
 
 std::string EnrollQrPayload(const nlohmann::json& signed_profile) {

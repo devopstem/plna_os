@@ -1,7 +1,10 @@
 #include "plna/harden/path_jail.hpp"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <fstream>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace plna::harden {
 namespace fs = std::filesystem;
@@ -33,6 +36,62 @@ bool JoinUnder(const fs::path& root, const fs::path& rel, fs::path* out) {
   if (!PathUnderRoot(root, cand))
     return false;
   *out = cand;
+  return true;
+}
+
+bool ReadFileUnderNoFollow(const fs::path& root,
+                           std::string_view rel_posix,
+                           std::string* out,
+                           bool* missing) {
+  if (!out || rel_posix.empty() || rel_posix.front() == '/')
+    return false;
+  if (rel_posix.find("..") != std::string_view::npos)
+    return false;
+  if (missing)
+    *missing = false;
+
+  // Lexical jail first (fail closed before any open).
+  fs::path jailed;
+  if (!JoinUnder(root, fs::path(std::string(rel_posix)), &jailed))
+    return false;
+
+  // Intentional PLNA sysroot I/O: JoinUnder + PathUnderRoot already denied
+  // escape; O_NOFOLLOW blocks symlink final. --root is the operator cell root
+  // (not an untrusted remote path component).
+  // codeql[cpp/path-injection]
+  const int fd = ::open(jailed.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    if (missing && errno == ENOENT)
+      *missing = true;
+    return false;
+  }
+
+  struct stat st{};
+  if (::fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+    ::close(fd);
+    return false;
+  }
+  // Cap absurd sizes (epoch/rooms JSON is tiny).
+  constexpr off_t kMax = 1 << 20;
+  if (st.st_size > kMax) {
+    ::close(fd);
+    return false;
+  }
+  out->assign(static_cast<size_t>(st.st_size), '\0');
+  size_t got = 0;
+  while (got < out->size()) {
+    const ssize_t n = ::read(fd, out->data() + got, out->size() - got);
+    if (n < 0) {
+      ::close(fd);
+      out->clear();
+      return false;
+    }
+    if (n == 0)
+      break;
+    got += static_cast<size_t>(n);
+  }
+  ::close(fd);
+  out->resize(got);
   return true;
 }
 

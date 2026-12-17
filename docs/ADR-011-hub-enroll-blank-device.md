@@ -248,7 +248,7 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 
 **Costs / follow-ups**
 
-- Hub package store + QR mint UX: **Done** — `plna-stored` + `apps/hub_dashboard` mint/list/Fleet via ipcd→`securityd` ([ADR-013](ADR-013-plna-store.md)); richer rooms/lane UI still open ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
+- Hub package store + QR mint UX: **Done** — `plna-stored` + `apps/hub_dashboard` mint/list/Fleet/Rooms via ipcd→`securityd` ([ADR-013](ADR-013-plna-store.md)); Hub `rooms.json` catalog persists scopes beyond presets; seat/floor maps remain `.plna` follow-up ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
 - Site key ceremony and **3-of-5 recovery share** custody: **Done** (runbook) — [RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md).
 - Board enablement remains per panel/SoC; enroll does not remove HAL work.
 - Enroll claim schema + command/role catalogs: **Done** — [`schemas/enroll.schema.json`](../schemas/enroll.schema.json), [ADR-012](ADR-012-platform-command-surface.md).

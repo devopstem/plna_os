@@ -7,7 +7,8 @@ PLNA OS is a hardened Zero Trust userspace for retail / smart home / Game Club �
 
 | Version | Supported |
 | ------- | --------- |
-| 0.21.x  | Yes — current scaffold line |
+| 0.22.x  | Yes — current scaffold line |
+| 0.21.x  | Security fixes only |
 | 0.20.x  | Security fixes only |
 | 0.19.x  | Security fixes only |
 | < 0.19  | No — upgrade |
@@ -51,7 +52,7 @@ Documented so operators are not misled:
 - `powerd` methods: `status` / `battery` / `set_saver` / `hints` only — **no reboot/shutdown API**.
 - `updated` / `mkimage` factory+OTA paths are **host stubs** until a BSP exists.
 - TPM **trust_level** is explicit: `HW-ROOT` only when tpm2-tss seal works against `/dev/tpm*`; otherwise `DEGRADED` (node without usable seal) or `NO-HW-ROOT` (software stub). Never treat stub AES as a hardware quote.
-- Hub **Fleet** (dashboard) is TOFU bindings + signed **device_pub CRL** (`enroll.revoke` / `--revoke`) — **not** live fleet telemetry. Offline stolen terminals stay compromised until the next Hub contact. Lost-**Hub** kill-switch is still open ([docs/CHECKLIST-ENDURING.md](docs/CHECKLIST-ENDURING.md)).
+- Hub **Fleet** (dashboard) is TOFU bindings + signed **device_pub CRL** (`enroll.revoke` / `--revoke`) — **not** live fleet telemetry. Offline stolen terminals stay compromised until the next Hub contact. Lost-**Hub** Step 1 (`site_enroll_epoch` bump / mint embed / terminal watermark) invalidates *old* mints after a trusted operator bump. Step 2 (`enroll.rotate_hub_keys` + LAN `hub_rotate` / new `enroll.hub.pub`) retires `site-hub.seed` under Shamir recovery custody — thief with the old seed loses signing power once terminals adopt the announce ([docs/CHECKLIST-ENDURING.md](docs/CHECKLIST-ENDURING.md), [ADR-014](docs/ADR-014-revoke-epoch-trust.md)). Remint after rotate; offline residual until next Hub contact.
 - CodeQL workflow success means analysis **ran**; severity gating is via GitHub code-scanning / branch protection (see CI docs).
 - Hub enroll mint is **mediated**: `hub_dashboard` calls `ipcd` → `securityd` `enroll.mint` (`plna.permission.ENROLL_MINT`). Apps never open `site-hub.seed` (mint prefers TPM-unsealed seed when sealed). Mint TTL defaults to **300s** (cap 900). Hub-minted terminal profiles require a one-time `nonce`; `enroll.consume` burns it on the Hub. If the Hub is unreachable at apply, the terminal writes `enroll.nonce.lock` locally — **residual multi-device replay risk until online consume**. Terminal apply also generates a local Ed25519 device key (TOFU) and may bind `device_pub` on Hub consume.
 - `.plna` **anti-rollback**: signed `min_security_epoch` vs per-package watermark in `data/system/security_epoch.json` — downgrade DENIED even if the old package still verifies.

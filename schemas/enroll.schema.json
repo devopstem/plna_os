@@ -154,6 +154,11 @@
       "description": "One-time enroll nonce (required for hub-minted non-site.hub profiles; 32–64 hex)",
       "pattern": "^[a-f0-9]{32,64}$"
     },
+    "site_enroll_epoch": {
+      "type": "integer",
+      "description": "Hub-signed site enroll epoch embedded at mint (lost-Hub Step 1). Terminal watermark raises on apply; VerifyPersistedEnroll denies stale epochs.",
+      "minimum": 1
+    },
     "sig": {
       "type": "string",
       "description": "Detached or embedded signature over canonical payload (hub/site key)",

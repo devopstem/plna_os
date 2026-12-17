@@ -40,7 +40,9 @@ struct WifiScanEntry {
 };
 
 // Mediated netd wifi_scan (nmcli). Empty if netd down / no radio.
-std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root);
+// source_out: nmcli | empty | no-nmcli | no-netd | denied (optional).
+std::vector<WifiScanEntry> ScanWifiViaNetd(const std::string& root,
+                                           std::string* source_out = nullptr);
 
 // Mediated netd wifi_status → short UI line (fail closed: "netd offline").
 std::string WifiStatusViaNetd(const std::string& root);

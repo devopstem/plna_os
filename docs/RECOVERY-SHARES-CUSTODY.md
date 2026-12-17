@@ -4,7 +4,7 @@
 |-------|-------|
 | **Status** | Normative with [ADR-011](ADR-011-hub-enroll-blank-device.md) |
 | **Security** | **devopstem** — fail closed |
-| **Date** | 2026-12-09 |
+| **Date** | 2026-12-17 (v0.22.0: also gates Hub key rotate) |
 
 ## What this is
 
@@ -13,6 +13,8 @@
 - **Not** enroll QR for terminals.
 
 At Hub claim (and after every successful PIN recovery) PLNA mints a random **master** secret, stores only its **HMAC-SHA-512** verifier on disk, and shows **five Shamir shares**. Reconstructing the master requires **any 3 of 5**. One stolen share does not unlock the Hub.
+
+The same **3-of-5** gate also unlocks **lost-Hub Step 2** key rotation (`enroll.rotate_hub_keys` / `hub-dashboard --rotate-hub-keys`): shares prove custody before `site-hub.seed` is rewritten. Rotate verifies shares only — it does **not** burn the set (PIN recovery still burns + remints).
 
 ## What to save
 
@@ -33,11 +35,12 @@ Successful recovery **burns** the old shares. The UI shows a **new** set of five
 | Threat | Mitigation |
 |--------|------------|
 | Finder of **one** paper/QR | Useless alone |
-| Finder of **three** shares | Can reset owner PIN (same as finding a Bitcoin seed with enough SLIP-39 shares) — physical custody is the control |
+| Finder of **three** shares | Can reset owner PIN **and** rotate Hub keys (same as finding a Bitcoin seed with enough SLIP-39 shares) — physical custody is the control |
 | Attacker with full disk image | Has HMAC only; cannot mint valid shares without the master |
+| Thief with `site-hub.seed` but **no** 3 shares | Can still bump site epoch until rotate; cannot retire the Hub key ([ADR-014](ADR-014-revoke-epoch-trust.md)) |
 | Brute-force / “quantum” narrative | 160-bit master; real risk is custody, not online guessing |
 
 ## Demo / product paths
 
-- Product: `MintRecoveryShares` / `RecoverOwnerPinFromShares` in `plna_harden`; OOBE + Hub lock UI.
-- Tests: `test_shamir`, `test_hub_recovery_e2e`, `test_recovery_qr`.
+- Product: `MintRecoveryShares` / `RecoverOwnerPinFromShares` in `plna_harden`; OOBE + Hub lock UI; Hub key rotate via `CombineRecoveryShares` + `enroll.rotate_hub_keys` (headless: `hub-dashboard --rotate-hub-keys`, 3 shares on stdin).
+- Tests: `test_shamir`, `test_hub_recovery_e2e`, `test_recovery_qr`, `test_enroll_mint` (rotate path).

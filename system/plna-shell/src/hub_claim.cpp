@@ -207,7 +207,9 @@ bool WipeSiteCell(const std::string& root, std::string* error) {
                            "wifi_profiles.json",
                            "oobe_enroll.json",
                            "oobe_qr.png",
-                           "locale.json"}) {
+                           "locale.json",
+                           "site_enroll_epoch.json",
+                           "enroll_nonces.json"}) {
     if (!RemoveUnderSysroot(root, fs::path("data") / "system" / name)) {
       if (error)
         *error = std::string("DENIED: wipe failed: ") + name;
@@ -248,6 +250,18 @@ bool WipeSiteCell(const std::string& root, std::string* error) {
     if (error)
       *error = "DENIED: wipe failed: enroll mints";
     return false;
+  }
+  for (const char* hub_leaf : {"site_enroll_epoch.json",
+                               "site_enroll_epoch.floor",
+                               "device_revoke.json",
+                               "device_bindings.json",
+                               "rooms.json",
+                               "hub_key_rotate.json"}) {
+    if (!RemoveUnderSysroot(root, fs::path("data") / "hub" / hub_leaf)) {
+      if (error)
+        *error = std::string("DENIED: wipe failed: ") + hub_leaf;
+      return false;
+    }
   }
 
   // Critical leftovers → DENIED (blank-device promise).

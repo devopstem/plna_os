@@ -1057,10 +1057,13 @@ void DrawHubHome(cairo_t* cr, State& st) {
         cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.lock_field_y - 12);
         cairo_show_text(cr, st.hub_home.lock_error.c_str());
       }
-      DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true, go);
       if (st.hub_home.recovery_mode) {
+        // Left Cancel · right Continue (same row).
         DrawGlassChip(
-            cr, L.cx - 80, L.lock_btn_y + 52, 160, 36, ar, ag, ab, false, ru ? "Отмена" : "Cancel");
+            cr, L.cx - 172, L.lock_btn_y, 152, 44, ar, ag, ab, false, ru ? "Отмена" : "Cancel");
+        DrawGlassChip(cr, L.cx + 20, L.lock_btn_y, 152, 44, ar, ag, ab, true, go);
+      } else {
+        DrawGlassChip(cr, L.cx - 80, L.lock_btn_y, 160, 44, ar, ag, ab, true, go);
       }
     }
   } else if ((st.hub_home.panel == HubHomePanel::Launchpad ||
@@ -1468,10 +1471,9 @@ void Paint(State& st) {
                     "Offline mode");
       cairo_set_source_rgba(cr, 0.7, 0.8, 0.75, 0.9);
       cairo_set_font_size(cr, 12);
-      const char* hint =
-          st.hub_oobe.wifi_scan.empty()
-              ? (ru ? "Сети не найдены — tap список = скан" : "No networks — tap list to rescan")
-              : (ru ? "Wi‑Fi (scroll если много)" : "Wi‑Fi (scroll if many)");
+      const char* hint = ru ? "Wi‑Fi · нажмите список = скан" : "Wi‑Fi · tap list to rescan";
+      if (!st.hub_oobe.wifi_scan.empty())
+        hint = ru ? "Wi‑Fi (прокрутка если много)" : "Wi‑Fi (scroll if many)";
       cairo_text_extents_t te{};
       cairo_text_extents(cr, hint, &te);
       cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.list_y0 - 12);
@@ -1484,7 +1486,14 @@ void Paint(State& st) {
       if (st.hub_oobe.wifi_scan.empty()) {
         cairo_set_source_rgb(cr, 0.6, 0.7, 0.65);
         cairo_set_font_size(cr, 13);
+        const std::string src = st.hub_oobe.wifi_scan_source;
         const char* empty = ru ? "Пусто — Offline mode" : "Empty — use Offline mode";
+        if (src == "no-nmcli")
+          empty = ru ? "Нет NetworkManager (nmcli)" : "NetworkManager (nmcli) missing";
+        else if (src == "no-netd")
+          empty = ru ? "netd не запущен" : "netd not running";
+        else if (src == "denied")
+          empty = ru ? "Скан DENIED" : "Scan DENIED";
         cairo_text_extents_t ee{};
         cairo_text_extents(cr, empty, &ee);
         cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.list_y0 + L.list_frame_h / 2.0);
@@ -1728,32 +1737,8 @@ void Paint(State& st) {
           cairo_set_font_size(cr, 12);
           cairo_text_extents_t ee{};
           cairo_text_extents(cr, st.hub_oobe.field_error.c_str(), &ee);
-          cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.toggle_y - 6);
+          cairo_move_to(cr, L.cx - ee.width / 2.0 - ee.x_bearing, L.confirm_y + L.field_h + 18);
           cairo_show_text(cr, st.hub_oobe.field_error.c_str());
-        }
-        DrawGlassChip(
-            cr,
-            L.toggle_x,
-            L.toggle_y,
-            L.toggle_w,
-            L.toggle_h,
-            ar,
-            ag,
-            ab,
-            st.hub_oobe.show_password,
-            st.hub_oobe.show_password ? (ru ? "Скрыть" : "Hide") : (ru ? "Показать" : "Show"));
-        DrawGlassChip(cr,
-                      L.clear_x,
-                      L.clear_y,
-                      L.clear_w,
-                      L.clear_h,
-                      ar,
-                      ag,
-                      ab,
-                      false,
-                      ru ? "Стереть" : "Clear");
-        for (const auto& k : HubOobeOskKeys(L, st.hub_oobe.osk_shift, st.hub_oobe.caps_lock)) {
-          DrawGlassChip(cr, k.x, k.y, k.w, k.h, ar, ag, ab, k.lit, k.label.c_str());
         }
         DrawGlassChip(
             cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false, ru ? "Назад" : "Back");
@@ -1841,49 +1826,21 @@ void Paint(State& st) {
         cairo_set_font_size(cr, 12);
         cairo_text_extents_t te{};
         cairo_text_extents(cr, st.hub_oobe.field_error.c_str(), &te);
-        cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.toggle_y - 6);
+        cairo_move_to(cr, L.cx - te.width / 2.0 - te.x_bearing, L.login_y + L.field_h + 18);
         cairo_show_text(cr, st.hub_oobe.field_error.c_str());
       }
-      if (!st.hub_oobe.recovery_entry) {
-        DrawGlassChip(
-            cr,
-            L.toggle_x,
-            L.toggle_y,
-            L.toggle_w,
-            L.toggle_h,
-            ar,
-            ag,
-            ab,
-            st.hub_oobe.show_login,
-            st.hub_oobe.show_login ? (ru ? "Скрыть" : "Hide") : (ru ? "Показать" : "Show"));
-      } else if (st.hub_oobe.recovery_phase > 0) {
-        DrawGlassChip(
-            cr,
-            L.toggle_x,
-            L.toggle_y,
-            L.toggle_w,
-            L.toggle_h,
-            ar,
-            ag,
-            ab,
-            st.hub_oobe.show_login,
-            st.hub_oobe.show_login ? (ru ? "Скрыть" : "Hide") : (ru ? "Показать" : "Show"));
-      }
-      DrawGlassChip(cr,
-                    L.clear_x,
-                    L.clear_y,
-                    L.clear_w,
-                    L.clear_h,
-                    ar,
-                    ag,
-                    ab,
-                    false,
-                    ru ? "Стереть" : "Clear");
-      for (const auto& k : HubOobeOskKeys(L, st.hub_oobe.osk_shift, st.hub_oobe.caps_lock)) {
-        DrawGlassChip(cr, k.x, k.y, k.w, k.h, ar, ag, ab, k.lit, k.label.c_str());
-      }
+      // Recovery / login: Back left · Continue right (same row).
       DrawGlassChip(
-          cr, L.back_x, L.back_y, L.back_w, L.back_h, ar, ag, ab, false, ru ? "Назад" : "Back");
+          cr,
+          L.back_x,
+          L.back_y,
+          L.back_w,
+          L.back_h,
+          ar,
+          ag,
+          ab,
+          false,
+          st.hub_oobe.recovery_entry ? (ru ? "Отмена" : "Cancel") : (ru ? "Назад" : "Back"));
       DrawGlassChip(cr, L.next_x, L.login_btn_y, L.next_w, L.next_h, ar, ag, ab, true, go_label);
     } else if (st.hub_oobe.step == HubOobeStep::Splash) {
       const double pulse = 0.35 + 0.2 * std::sin(st.pulse);

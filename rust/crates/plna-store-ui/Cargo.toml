@@ -7,7 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-plna-store-core = { path = "../plna-store-core", version = "0.21.0" }
-plna-pkg = { path = "../plna-pkg", version = "0.21.0" }
+plna-store-core = { path = "../plna-store-core", version = "0.22.0" }
+plna-pkg = { path = "../plna-pkg", version = "0.22.0" }
 serde = { workspace = true }
 serde_json = { workspace = true }

@@ -1,0 +1,27 @@
+# Gilfoyle bar + post-subagent verify
+
+Security by **devopstem**. author expects production Zero Trust code — not junior “hello world”.
+
+## Code style (non-negotiable)
+
+- **Fail closed.** Deny / empty / error beats soft allow. No “TODO: allow”, no demo defaults in product paths.
+- **Terse, dense, correct.** Prefer small sharp APIs over tutorial sprawl. Match existing `libs/` / `system/` voice (short comments only when the threat is non-obvious).
+- **No theatre.** No fake TPM, no unsigned “JSON claims”, no UI that pretends a kill-switch without a signed Hub-side artifact + re-verify.
+- **No secret echo.** Never log seeds, shares, PINs, capability tokens, raw paths into status strings. Allowlisted literals only where Store/IPC already does.
+- **Apps never touch Hub secrets.** Dashboard/apps stay mediated (`ipcd` → `securityd`); seed stays in TCB brokers/claim shell.
+- **Reuse crypto patterns.** Ed25519 canonical payloads, atomic 0600 JSON, HMAC-SHA-512 + `SecureEqual` — mirror device CRL / enroll mint, do not invent a second weak MAC.
+
+## Subagents
+
+Subagents (explore, Bugbot, Security Review, …) are **helpers**, not the final authority.
+
+After every subagent run that informs a change or a review:
+
+1. **Re-check yourself** on the cited files (read code, not just the summary).
+2. Hunt **bugs** the agent may have missed: fail-open defaults, missing watermark, race on epoch decrease, unsigned fetch treated as OK.
+3. Hunt **leaks**: logs, IPC error bodies, allowlisted status strings, accidental seed/path echo.
+4. If evidence conflicts with the agent story, **trust the tree** and correct the plan before shipping.
+
+## Day cuts
+
+Prefer one fail-closed vertical slice per PR (signed artifact → securityd method → terminal re-verify → tests → checklist/ADR honesty). Do not dump Step 2 (recovery-gated hub key rotation) into Step 1.

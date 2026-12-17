@@ -77,6 +77,9 @@ Served only by Hub-mode `plna-stored` (not by apps):
 | Method | Purpose |
 |--------|---------|
 | `GET /v1/catalog` | Signed `index.json` (+ `.sig`) |
+| `GET /v1/catalog.sig` | Detached Ed25519 over `index.json` |
+| `GET /v1/site_epoch` | Signed Hub `site_enroll_epoch.json` (lost-Hub Step 1b watermark raise) |
+| `GET /v1/hub_rotate` | Old-key LAN announce embedding `new_hub_pub` (lost-Hub Step 2) |
 | `GET /v1/pkgs/{id}/{version}/bundle` | Package directory stream |
 
 AuthZ MVP: `{hub-store}/site.token` (0600) required on every GET as `X-Plna-Hub-Token` / `Authorization: Bearer`. Terminals install the same bytes as `data/system/hub.site.token` at enroll apply. Default Hub bind is `127.0.0.1` (`--listen-addr` for LAN). Anonymity to “the whole Internet” is forbidden.
@@ -121,7 +124,7 @@ Apps and Store UI **must not** call `socket`/`connect`/`bind`. All egress:
 
 `caller → ipcd → netd` (or Hub `stored` LAN bind as a broker).
 
-`http_get_hub` paths are allowlisted (`/v1/catalog`, `/v1/catalog.sig`, `/v1/pkgs/{id}/{ver}/bundle`). Hub plaintext (`hub.tls: false` or body `tls:false`) is **DENIED**. Connect uses enrolled **ipv4 only** (no DNS — anti-rebind).
+`http_get_hub` paths are allowlisted (`/v1/catalog`, `/v1/catalog.sig`, `/v1/site_epoch`, `/v1/hub_rotate`, `/v1/pkgs/{id}/{ver}/bundle`). On Hub GETs, `netd` preflights `GET /v1/hub_rotate` then `GET /v1/site_epoch`: rotate verifies under current `enroll.hub.pub` and may replace it; epoch then raise-only updates the watermark (Steps 1b/2). Network miss is ignored; bad signature is **DENIED**. Hub plaintext (`hub.tls: false` or body `tls:false`) is **DENIED**. Connect uses enrolled **ipv4 only** (no DNS — anti-rebind).
 
 Today `netd` blocks RFC1918 / link-local / loopback for generic `http_get`. Terminal→Hub therefore requires a **hub allowlist**:
 
@@ -171,9 +174,9 @@ Rules: pinned Cargo versions; `forbid(unsafe_code)` on store crates; no telemetr
 
 **Positive:** one enroll + store story; Hub/Terminal roles match product; Zero Trust net boundary stays enforceable in code features.
 
-**Shipped:** `netd` `http_get_hub` (enroll-bound, TLS with pin or `hub.tls.crt`); enroll mint `--hub-*`; ABI gate; hub `index.json` sign/verify; store-staging quarantine + Landlock helper; Hub LAN TLS serve (`/v1/catalog`, `/v1/catalog.sig`, PLNA1 `/v1/pkgs/.../bundle`); Terminal fetch via Unix IPC → `http_get_hub` (no Internet client).
+**Shipped:** `netd` `http_get_hub` (enroll-bound, TLS with pin or `hub.tls.crt`); enroll mint `--hub-*`; ABI gate; hub `index.json` sign/verify; store-staging quarantine + Landlock helper; Hub LAN TLS serve (`/v1/catalog`, `/v1/catalog.sig`, `/v1/site_epoch`, `/v1/hub_rotate`, PLNA1 `/v1/pkgs/.../bundle`); Terminal fetch via Unix IPC → `http_get_hub` (no Internet client); Step 1b/2 hub-rotate + site-epoch preflight on Hub GETs.
 
-**Follow-ups:** richer hub dashboard (rooms/lanes UI beyond presets); `sync_remote` / multi-Hub catalog; live V4L2 still→QR in OOBE; stored auto-config polish. See [CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md).
+**Follow-ups:** seat/floor maps (`.plna`); `sync_remote` / multi-Hub catalog; live V4L2 still→QR in OOBE; stored auto-config polish. Rooms catalog + dashboard Rooms pane shipped. See [CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md).
 
 **Shipped (gap close):** `apps/hub_dashboard` mint/list/**Fleet revoke** via ipcd→`securityd` (no app sockets); OOBE Wayland seat + `ConnectWifiViaNetd` (`wifi_connect_trusted`); enroll apply copies `hub_store/tls/hub.crt` → `data/system/hub.tls.crt`; OOBE can consume `camerad` `decode_qr` from `data/system/oobe_qr.png`.
 

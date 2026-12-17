@@ -537,31 +537,32 @@ void SetupUiPaint(
   if (ui.step == SetupStep::Pin || ui.step == SetupStep::ConfirmReset) {
     const bool reset = ui.step == SetupStep::ConfirmReset;
     const std::string& field = reset ? ui.reset_pin : ui.pin;
-    DrawCard(cr, 72, 188, 400, 220, ar, ag, ab);
+    // Centered unlock card (not left-rail edge).
+    constexpr double kPinW = 400;
+    constexpr double kPinH = 200;
+    const double px = (static_cast<double>(width) - kPinW) / 2.0;
+    const double py = (static_cast<double>(height) - kPinH) / 2.0 - 24.0;
+    DrawCard(cr, px, py, kPinW, kPinH, ar, ag, ab);
     cairo_set_source_rgb(cr, 0.94, 0.97, 0.95);
     cairo_set_font_size(cr, 18);
-    cairo_move_to(cr, 92, 222);
+    cairo_move_to(cr, px + 20, py + 36);
     cairo_show_text(cr,
                     reset ? (ru ? "Подтвердите пароль владельца" : "Confirm owner password")
                           : (ru ? "Пароль владельца" : "Owner password"));
-    cairo_set_font_size(cr, 12);
-    cairo_set_source_rgb(cr, 0.60, 0.66, 0.64);
-    cairo_move_to(cr, 92, 246);
-    cairo_show_text(cr, ru ? "Клавиатура · Backspace · Enter" : "Keyboard · Backspace · Enter");
     const std::string shown = field.empty() ? (ru ? "введите пароль…" : "type password…")
                                             : std::string(field.size(), '*');
-    RoundRect(cr, 92, 264, 360, 44, 10);
+    RoundRect(cr, px + 20, py + 64, kPinW - 40, 44, 10);
     cairo_set_source_rgba(cr, 0.05, 0.08, 0.1, 0.75);
     cairo_fill_preserve(cr);
     cairo_set_source_rgba(cr, ar, ag, ab, 0.45);
     cairo_stroke(cr);
     cairo_set_source_rgb(cr, 0.95, 0.98, 0.95);
     cairo_set_font_size(cr, 16);
-    cairo_move_to(cr, 108, 292);
+    cairo_move_to(cr, px + 36, py + 92);
     cairo_show_text(cr, shown.c_str());
     DrawBtn(cr,
-            92,
-            328,
+            px + 20,
+            py + 132,
             140,
             44,
             reset ? (ru ? "Сбросить" : "Reset") : (ru ? "Войти" : "Unlock"),
@@ -569,7 +570,7 @@ void SetupUiPaint(
             ar,
             ag,
             ab);
-    DrawBtn(cr, 250, 328, 120, 44, ru ? "Отмена" : "Cancel", false, ar, ag, ab);
+    DrawBtn(cr, px + 180, py + 132, 120, 44, ru ? "Отмена" : "Cancel", false, ar, ag, ab);
     return;
   }
 
@@ -868,23 +869,40 @@ void SetupUiPaint(
   }
 }
 
-bool SetupUiClick(
-    SetupUi* ui, const std::string& root, double x, double y, int /*width*/, int height) {
+// Hit-test for the Setup pane: PIN unlock overlay, factory-reset confirm, WiFi
+// row select/connect, and power actions. Coordinates are surface-local; root is
+// the jailed sysroot for netd/wifi/power IPC. Returns true when the click was
+// consumed (including modal dismiss). Fail closed on missing UI / unlock deny.
+bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int width, int height) {
   if (!ui || !ui->open)
     return false;
 
+  // Centered modal metrics shared by PIN unlock and factory-reset confirm.
+  auto pin_card = [&](double* ox, double* oy) {
+    constexpr double kPinW = 400;
+    constexpr double kPinH = 200;
+    *ox = (static_cast<double>(width) - kPinW) / 2.0;
+    *oy = (static_cast<double>(height) - kPinH) / 2.0 - 24.0;
+  };
+
+  // Owner PIN gate — Unlock / Cancel only; no WiFi until unlocked.
   if (ui->step == SetupStep::Pin) {
-    if (Hit(x, y, 92, 328, 140, 44))
+    double px = 0, py = 0;
+    pin_card(&px, &py);
+    if (Hit(x, y, px + 20, py + 132, 140, 44))
       return TryUnlock(ui, root);
-    if (Hit(x, y, 250, 328, 120, 44)) {
+    if (Hit(x, y, px + 180, py + 132, 120, 44)) {
       SetupUiClose(ui);
       return true;
     }
     return false;
   }
 
+  // Destructive confirm — requires a prior successful PIN unlock in this session.
   if (ui->step == SetupStep::ConfirmReset) {
-    if (Hit(x, y, 92, 328, 140, 44)) {
+    double px = 0, py = 0;
+    pin_card(&px, &py);
+    if (Hit(x, y, px + 20, py + 132, 140, 44)) {
       std::string err;
       if (!FactoryResetHub(root, ui->reset_pin, &err)) {
         ui->status = err.empty() ? "DENIED: factory reset" : err;
@@ -900,7 +918,7 @@ bool SetupUiClick(
       ui->unlocked = false;
       return true;
     }
-    if (Hit(x, y, 250, 328, 120, 44)) {
+    if (Hit(x, y, px + 180, py + 132, 120, 44)) {
       Scrub(&ui->reset_pin);
       ui->step = SetupStep::Menu;
       ui->status = Ru(*ui) ? "Сброс отменён" : "Reset cancelled";

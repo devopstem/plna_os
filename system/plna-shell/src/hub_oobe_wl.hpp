@@ -36,6 +36,7 @@ struct HubOobeUi {
   int wifi_scroll = 0;
   std::vector<WifiScanEntry> wifi_scan;
   bool wifi_scanning = false;
+  std::string wifi_scan_source;      // nmcli | empty | no-nmcli | no-netd
   std::string domain = "game_club";  // sphere id
   int sphere_index = 0;
   std::string device_role = "site.hub";
@@ -50,11 +51,11 @@ struct HubOobeUi {
   bool password_first = true;
   // Swallow Enter/Next briefly after focus changes (key-repeat).
   int password_confirm_gate = 0;
-  bool show_password = true;  // default visible so typing is readable
+  bool show_password = false;  // masked; hardware keyboard only (no Hide/OSK chrome)
   bool osk_shift = false;
   bool caps_lock = false;
   std::string login_password;
-  bool show_login = true;
+  bool show_login = false;
   bool login_error = false;
   double login_shake = 0;
   std::string field_error;  // shown under password / login field
@@ -151,11 +152,19 @@ struct HubOobeLayout {
 
 // OSK rows: letters lowercase; Shift XOR Caps for letters; Shift alone for
 // digits (row0 becomes !@#$%^&*() while Shift is latched). Special: Sh/Bk/Sp.
+// Password/Login no longer draw OSK (hardware keyboard). Kept for tests / reuse.
 inline constexpr const char* kHubOskRows[] = {
     "1234567890",
     "qwertyuiop",
     "asdfghjkl",
     "zxcvbnm!@#",
+    "Sh|Sp|Bk|.-_",
+};
+inline constexpr const char* kHubOskRowsRu[] = {
+    "1234567890",
+    "йцукенгшщз",
+    "фывапролдж",
+    "ячсмитьбю.",
     "Sh|Sp|Bk|.-_",
 };
 inline constexpr int kHubOskRowCount = 5;
@@ -182,7 +191,10 @@ const char* HubOobeRoleChipLabel(const HubOobeUi& ui, int index);
 bool HubOobeRoleChipClaimable(const HubOobeUi& ui, int index);
 int HubOobeNamePresetCount(const HubOobeUi& ui);
 const char* HubOobeNamePresetLabel(const HubOobeUi& ui, int index);
-std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L, bool shift, bool caps);
+std::vector<HubOskKey> HubOobeOskKeys(const HubOobeLayout& L,
+                                      bool shift,
+                                      bool caps,
+                                      bool russian = false);
 
 void HubOobeUiInit(HubOobeUi* ui, const std::string& root);
 void HubOobeUiRefreshScan(HubOobeUi* ui, const std::string& root);
