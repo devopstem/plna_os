@@ -75,7 +75,7 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 | [ADR-013](docs/ADR-013-plna-store.md) | PLNA Store — Hub / Terminal, TLS, `.plna` |
 | [CI/CD gates](docs/CI-CD-QUALITY-GATES.md) | CI + style + Semgrep + Sonar AI Code Assurance + CodeQL |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | PR bar: Google-style clang-format, bots, CODEOWNERS, Zero Trust |
-| [Enduring checklist](docs/CHECKLIST-ENDURING.md) | Decade lens: boot → IPC → net → Store → UI → CI (tick with evidence) |
+| [Enduring checklist](docs/CHECKLIST-ENDURING.md) | **Main** day/audit board: what + why; done vs open; stub honesty |
 | [System requirements](docs/SYSTEM-REQUIREMENTS.md) | Hub / terminal / build host min & recommended |
 | [SECURITY.md](SECURITY.md) | Supported versions, vuln reporting, scaffold honesty |
 
@@ -115,13 +115,13 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 - **Landlock** — reject `filesystem_rules` under platform cells (`run/plna-ipc`, `data/system`, `data/hub/keys`, `data/hub-store`); all `--no-*` sandbox strips require `PLNA_DEMO=1`; **field** (`device_mode` / boot-ok) refuses strips and spawn-override even with demo
 - **CI honesty** — `tests/` force `-UNDEBUG` under `RelWithDebInfo` so crypto/IPC/SQL/PIN asserts actually run
 - **Hub Settings / Home** — F2 Danger Zone: factory reset wipes enroll mints and returns to Hub OOBE; no fake reboot/shutdown buttons; power UI hides stub battery `%`
-- **Hub Home chrome** — idle `hub_name` hero + date/net line; lerped dock hover + labels; Launchpad friendly titles; Devices = mint list (not live fleet)
+- **Hub Home chrome** — idle `hub_name` hero + date/net line; lerped dock hover + labels; Launchpad friendly titles; Devices then = mint list (Fleet revoke landed in v0.20/v0.21 — still not live telemetry)
 - **Docs** — README / site / `SECURITY.md` + [system requirements](docs/SYSTEM-REQUIREMENTS.md) (Hub 4 GB / 64 GB min, 256 GB Store recommended)
 
 ### v0.19.0
 
 - **Hub PC OOBE** (`site.hub` / `generic-pc-hub` only) — language (EN/RU) → network (Offline / `netd` `wifi_scan`) → hub name → strong owner password → self-signed Ed25519 claim → sign-in → welcome
-- **Hub Home** — after claim: clock + hub name + bottom dock (Launchpad / **Store** / Devices / Network / Settings / Lock); Devices = mint list (not live fleet)
+- **Hub Home** — after claim: clock + hub name + bottom dock (Launchpad / **Store** / Devices / Network / Settings / Lock); Devices then = mint list (see Fleet revoke in v0.20/v0.21)
 - **F2 System Setup** — theme / language / brightness / network / Danger Zone; owner unlock accepts **full keyboard** passwords (same secret as Hub OOBE); no reboot/shutdown API in `powerd` yet
 - **Owner PIN / Hub password** — HMAC-SHA-512 + salt; Hub policy 8..32 mixed (upper/lower/digit/symbol); re-claim denied
 - Demo helper: `scripts/run_hub_oobe_demo.sh` / `--home` (requires `PLNA_DEMO=1` for `--seed-hub-home`)

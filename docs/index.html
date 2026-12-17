@@ -389,6 +389,7 @@
           <li>Host userspace, brokers, Hub OOBE / Home, enroll path, CI + Sonar + CodeQL + Rust Store gates — in tree.</li>
           <li><strong>Hub LAN Store</strong> — claim TLS pin in signed enroll, port 8743, dashboard QR/presets/Fleet revoke; ipcd re-verifies enroll for device-scoped caps.</li>
           <li><strong>Shamir 3-of-5</strong> owner recovery shares (HMAC on disk; any 3 reset PIN; burn+remint) — custody runbook in repo.</li>
+          <li><strong>Still stubs / open</strong> — <code>mkimage</code>/<code>updated</code> host placeholders (no device flash); Cairo ≠ device Skia; voice engines off; iotd catalog-stub actuators; lost-Hub kill-switch; rooms UI beyond presets. Living board: <a href="https://github.com/devopstem/plna_os/blob/main/docs/CHECKLIST-ENDURING.md">CHECKLIST-ENDURING.md</a>.</li>
           <li><code>mkimage</code> factory/OTA outputs are <strong>placeholder images</strong> — they do not flash devices.</li>
           <li><code>wifi_connect_trusted</code> → <code>netd</code>/<code>nmcli</code> on trusted SSIDs (PSK from profile only); stub only with <code>PLNA_DEMO=1</code> if nmcli missing. Store TLS LAN bind is opt-in (loopback default).</li>
           <li>No asm cosplay, no fake attestation theatre. Demo flags never default-on in production paths.</li>

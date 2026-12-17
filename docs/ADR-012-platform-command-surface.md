@@ -91,7 +91,7 @@ Missing HAL ⇒ command returns structured error — **id stays valid**.
 | Phase | Work |
 |-------|------|
 | **P0 (this ADR)** | Catalogs + enroll schema + `generic-pc-hub` board stub + CI validate — **Done** |
-| **P1** | `iotd`/`gpiod` + `plna_catalog` accept only catalogued commands; reject unknown — **Done** (stub actuators) |
+| **P1** | `iotd`/`gpiod` + `plna_catalog` accept only catalogued commands; reject unknown — **Done** (actuators still **catalog-stub** / HAL; real relays = Hardware deep) |
 | **P2** | `aid` IntentAllowed = catalog-only; LLM GBNF from builtins — **Done** |
 | **P3** | Enroll validate/expiry/draft + Ed25519 + `plna-enroll` mint/verify/apply — **Done** |
 | **P3b** | Enroll `apps[]` → hub-store resolve + sha256(`content.sqfs`) + `packaged install` — **Done** |

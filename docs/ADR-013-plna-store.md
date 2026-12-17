@@ -173,12 +173,12 @@ Rules: pinned Cargo versions; `forbid(unsafe_code)` on store crates; no telemetr
 
 **Shipped:** `netd` `http_get_hub` (enroll-bound, TLS with pin or `hub.tls.crt`); enroll mint `--hub-*`; ABI gate; hub `index.json` sign/verify; store-staging quarantine + Landlock helper; Hub LAN TLS serve (`/v1/catalog`, `/v1/catalog.sig`, PLNA1 `/v1/pkgs/.../bundle`); Terminal fetch via Unix IPC → `http_get_hub` (no Internet client).
 
-**Follow-ups:** richer hub dashboard (rooms/lanes UI); live V4L2 still→QR in OOBE; stored auto-config polish.
+**Follow-ups:** richer hub dashboard (rooms/lanes UI beyond presets); `sync_remote` / multi-Hub catalog; live V4L2 still→QR in OOBE; stored auto-config polish. See [CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md).
 
-**Shipped (gap close):** `apps/hub_dashboard` mint/list via `plna-enroll` (no app sockets); OOBE Wayland seat + `ConnectWifiViaNetd`; enroll apply copies `hub_store/tls/hub.crt` → `data/system/hub.tls.crt`; OOBE can consume `camerad` `decode_qr` from `data/system/oobe_qr.png`.
+**Shipped (gap close):** `apps/hub_dashboard` mint/list/**Fleet revoke** via ipcd→`securityd` (no app sockets); OOBE Wayland seat + `ConnectWifiViaNetd` (`wifi_connect_trusted`); enroll apply copies `hub_store/tls/hub.crt` → `data/system/hub.tls.crt`; OOBE can consume `camerad` `decode_qr` from `data/system/oobe_qr.png`.
 
 **Shipped (one verify gate):** C++ `plna_manifest::VerifySignedPackageDir` is the single signed-`.plna` layout/Ed25519/hash gate shared by `packaged` and shell OOBE — fail closed, no third independent verifier. Store gates (Rust `plna-store-core`) remain the Hub/Terminal catalog path; they do not replace this install TCB check.
 
 **Shipped (Hub LAN field path):** Hub claim runs `EnsureHubTls` (self-signed `hub.crt`/`hub.key`, no rotate) and writes `data/system/hub.tls.pin`. `enroll.mint` embeds `hub.tls_pin_sha256` + port **8743** (plna-stored default). `netd ifaces` exposes IPv4 for mint endpoint selection. Bring-up: `scripts/run_hub_store.sh` (loopback default; `PLNA_HUB_LISTEN_ADDR` for site LAN).
 
-**OOBE (shell):** blank devices run `plna-shell` OOBE (lang → trusted Wi-Fi stub → enroll profile apply). Wayland shows BLANK DEVICE until enrolled.
+**OOBE (shell):** blank devices run `plna-shell` OOBE (lang → trusted Wi‑Fi via `netd`/`nmcli` → enroll profile apply). No-NM hosts: DENIED unless `PLNA_DEMO=1` stub-demo. Wayland shows BLANK DEVICE until enrolled.

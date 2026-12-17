@@ -248,19 +248,20 @@ Writing a new store feature ≠ forking the OS. Store developers ship `.plna`; t
 
 **Costs / follow-ups**
 
-- Hub package store + QR mint UX must be built as product `.plna` + `packaged`/`securityd` APIs.
-- Site key ceremony and **3-of-5 recovery share** custody: [RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md).
+- Hub package store + QR mint UX: **Done** — `plna-stored` + `apps/hub_dashboard` mint/list/Fleet via ipcd→`securityd` ([ADR-013](ADR-013-plna-store.md)); richer rooms/lane UI still open ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
+- Site key ceremony and **3-of-5 recovery share** custody: **Done** (runbook) — [RECOVERY-SHARES-CUSTODY.md](RECOVERY-SHARES-CUSTODY.md).
 - Board enablement remains per panel/SoC; enroll does not remove HAL work.
 - Enroll claim schema + command/role catalogs: **Done** — [`schemas/enroll.schema.json`](../schemas/enroll.schema.json), [ADR-012](ADR-012-platform-command-surface.md).
+- Lost-**Hub** kill-switch: **Open** — device revoke exists; Hub-loss path does not ([ADR-014](ADR-014-revoke-epoch-trust.md)).
 
 ---
 
 ## Status relative to scaffold
 
-| Piece | Today (repo) | This ADR |
-|-------|----------------|----------|
-| Brokers, `.plna`, kiosk shell, permissions | Scaffold / partial | Remains foundation |
-| Hub dashboard + QR enroll + blank-until-role | Store [ADR-013](ADR-013-plna-store.md); OOBE lang→wifi→enroll→**owner PIN**; `store_terminal.json`; kiosk auto-launch; `securityd` PIN/recovery | **Normative** — implement against this contract |
-| SCO / room / merch role packs | Examples evolving | Roles named here are the target catalog |
+| Piece | Today (repo, 2026-12-17) | This ADR |
+|-------|--------------------------|----------|
+| Brokers, `.plna`, kiosk shell, permissions | Working foundation (HAL/BSP still partial) | Remains foundation |
+| Hub dashboard + QR enroll + blank-until-role | **Shipped** — Store [ADR-013](ADR-013-plna-store.md); OOBE lang→`wifi_connect_trusted`→enroll→**owner PIN**; Fleet `enroll.revoke`; Shamir 3-of-5 | **Normative** — keep behavior aligned |
+| SCO / room / merch role packs | Examples + dashboard presets MVP | Roles named here are the target catalog |
 
 Implementation may land incrementally; **behavior that contradicts blank-until-enroll or hub-only app distribution is a product bug**, not an optional mode on device images.
