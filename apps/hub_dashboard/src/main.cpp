@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <string>
 #include <string_view>
+#include <strings.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -101,6 +102,7 @@ struct Options {
   bool headless_list = false;
   bool headless_mint = false;
   bool headless_revoke = false;
+  bool headless_rotate = false;
   bool store_list = false;
   bool store_install = false;
   bool store_ingest = false;
@@ -1503,7 +1505,10 @@ void PaintNavPages(cairo_t* cr,
     cairo_set_source_rgb(cr, 0.50, 0.56, 0.52);
     cairo_set_font_size(cr, 12);
     cairo_move_to(cr, kContentX, 400);
-    cairo_show_text(cr, "Network & Owner password changes: F2 System Settings only");
+    cairo_show_text(cr, "Network & Owner password: F2 Settings only");
+    cairo_move_to(cr, kContentX, 418);
+    cairo_show_text(cr,
+                    "Lost-Hub key rotate: hub-dashboard --rotate-hub-keys (3 shares on stdin)");
   } else if (st.nav == DashNav::Installed) {
     const std::string count = std::to_string(st.installed.size()) + " apps in data/apps";
     cairo_set_source_rgb(cr, 0.90, 0.95, 0.90);
@@ -2324,11 +2329,13 @@ void PrintHelp() {
             << "  hub-dashboard --list --enrolls-dir <dir>\n"
             << "  hub-dashboard --mint --root <sysroot> --token <tok> ...\n"
             << "  hub-dashboard --revoke <device_pub64hex> [--scope <s>] --root --token\n"
+            << "  hub-dashboard --rotate-hub-keys --root <sysroot> --token <tok>\n"
+            << "      (stdin: exactly 3 recovery share lines; never argv — fail closed)\n"
             << "  hub-dashboard --store-list [--root <sysroot>] [--token <tok>]\n"
             << "  hub-dashboard --store-install <id> <ver> [--root] [--token]\n"
             << "  hub-dashboard --store-ingest <abs-path> [--root] [--token]\n"
             << "  hub-dashboard   (Wayland when WAYLAND_DISPLAY is set)\n"
-            << "Mint/revoke via ipcd→securityd. No site-hub.seed in the app.\n";
+            << "Mint/revoke/rotate via ipcd→securityd. No site-hub.seed in the app.\n";
 }
 
 // cppsecurity:S5145 — never stream tainted status/paths to stdout.
@@ -2383,6 +2390,77 @@ int HeadlessRevoke(State& st) {
     return 1;
   }
   std::cout << (res.body.value("already", false) ? "already\n" : "revoked\n");
+  return 0;
+}
+
+void ScrubString(std::string* s) {
+  if (!s || s->empty())
+    return;
+  explicit_bzero(s->data(), s->size());
+  s->clear();
+  s->shrink_to_fit();
+}
+
+int HeadlessRotateHubKeys(State& st) {
+  if (st.opt.token.empty()) {
+    EmitHeadlessDeny("missing capability token");
+    return 1;
+  }
+  // Shares never on argv (ps leak). Exactly 3 non-empty lines from stdin.
+  std::vector<std::string> shares;
+  shares.reserve(3);
+  for (int i = 0; i < 3; ++i) {
+    std::string line;
+    if (!std::getline(std::cin, line)) {
+      for (auto& s : shares)
+        ScrubString(&s);
+      std::cout << "DENIED: need 3 recovery shares on stdin\n";
+      return 1;
+    }
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n' || line.back() == ' '))
+      line.pop_back();
+    size_t start = 0;
+    while (start < line.size() && line[start] == ' ')
+      ++start;
+    if (start > 0)
+      line.erase(0, start);
+    if (line.empty()) {
+      for (auto& s : shares)
+        ScrubString(&s);
+      ScrubString(&line);
+      std::cout << "DENIED: empty share line\n";
+      return 1;
+    }
+    shares.push_back(std::move(line));
+  }
+  nlohmann::json arr = nlohmann::json::array();
+  for (const auto& s : shares)
+    arr.push_back(s);
+  nlohmann::json body = {{"shares", std::move(arr)}};
+  const auto res = BrokerCall(st.opt, kSecurityd, "enroll.rotate_hub_keys", kEnrollMint, body);
+  for (auto& s : shares)
+    ScrubString(&s);
+  if (body.contains("shares") && body["shares"].is_array()) {
+    for (auto& el : body["shares"]) {
+      if (el.is_string()) {
+        auto tmp = el.get<std::string>();
+        ScrubString(&tmp);
+        el = "";
+      }
+    }
+  }
+  if (!res.ok) {
+    EmitHeadlessDeny(res.error.empty() ? "DENIED: enroll.rotate_hub_keys" : res.error);
+    return 1;
+  }
+  // Public material only — never echo shares.
+  const auto epoch = res.body.value("epoch", 0);
+  const auto pub = res.body.value("new_hub_pub", "");
+  if (epoch < 1 || pub.size() != 64) {
+    std::cout << "DENIED: rotate response\n";
+    return 1;
+  }
+  std::cout << "rotated epoch=" << epoch << " new_hub_pub=" << pub << "\n";
   return 0;
 }
 
@@ -2484,6 +2562,8 @@ int main(int argc, char** argv) {
       }
       st.opt.revoke_pub = v;
       st.opt.headless_revoke = true;
+    } else if (a == "--rotate-hub-keys") {
+      st.opt.headless_rotate = true;
     } else if (a == "--store-list")
       st.opt.store_list = true;
     else if (a == "--store-install") {
@@ -2526,8 +2606,9 @@ int main(int argc, char** argv) {
   }
 
   const int modes = (st.opt.headless_list ? 1 : 0) + (st.opt.headless_mint ? 1 : 0) +
-                    (st.opt.headless_revoke ? 1 : 0) + (st.opt.store_list ? 1 : 0) +
-                    (st.opt.store_install ? 1 : 0) + (st.opt.store_ingest ? 1 : 0);
+                    (st.opt.headless_revoke ? 1 : 0) + (st.opt.headless_rotate ? 1 : 0) +
+                    (st.opt.store_list ? 1 : 0) + (st.opt.store_install ? 1 : 0) +
+                    (st.opt.store_ingest ? 1 : 0);
   if (modes > 1) {
     std::cerr << "DENIED: conflicting commands\n";
     return 2;
@@ -2540,6 +2621,8 @@ int main(int argc, char** argv) {
     return HeadlessStoreIngest(st);
   if (st.opt.headless_revoke)
     return HeadlessRevoke(st);
+  if (st.opt.headless_rotate)
+    return HeadlessRotateHubKeys(st);
 
   EnsureHubEndpoint(&st.opt);
   RefreshList(st);

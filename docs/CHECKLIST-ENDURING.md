@@ -195,7 +195,7 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | — | `rust-toolchain` → 1.120 | **Closed** — CI failed; stay **1.88.0** | CI |
 | — | `actions/cache` → v6 | **Taken** in v0.21.0 | CI |
 
-Next recommended day cut: hardware-backed site-hub seed on Hub boards, or Hub dashboard rotate-keys UI (securityd method already shipped).
+Next recommended day cut: hardware-backed site-hub seed on Hub boards. Hub key rotate operator path: `hub-dashboard --rotate-hub-keys` (3 Shamir shares on stdin → securityd; no Wayland share chrome).
 
 ---
 
