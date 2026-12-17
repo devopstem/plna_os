@@ -7,7 +7,8 @@ PLNA OS is a hardened Zero Trust userspace for retail / smart home / Game Club �
 
 | Version | Supported |
 | ------- | --------- |
-| 0.21.x  | Yes — current scaffold line |
+| 0.22.x  | Yes — current scaffold line |
+| 0.21.x  | Security fixes only |
 | 0.20.x  | Security fixes only |
 | 0.19.x  | Security fixes only |
 | < 0.19  | No — upgrade |

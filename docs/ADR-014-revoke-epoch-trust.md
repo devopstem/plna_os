@@ -1,11 +1,11 @@
 # ADR-014: Device revoke, package security epoch, honest TPM trust
 
-**Status:** Accepted (0.20.x)  
+**Status:** Accepted (0.22.x)  
 **Security by devopstem**
 
 ## Context
 
-SECURITY.md honesty gaps blocked leaving scaffold: Hub Devices **was** a mint list (no kill switch), signed-old `.plna` could re-land CVEs, and TPM probe could imply hardware while sealing with an on-disk stub key. Device CRL + Fleet UI shipped in 0.20/0.21; **lost-Hub** kill-switch remains open ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
+SECURITY.md honesty gaps blocked leaving scaffold: Hub Devices **was** a mint list (no kill switch), signed-old `.plna` could re-land CVEs, and TPM probe could imply hardware while sealing with an on-disk stub key. Device CRL + Fleet UI shipped in 0.20/0.21; **lost-Hub** Steps 1/1b/2 (site enroll epoch, LAN watermark, recovery-gated hub key rotate) shipped in **0.22** ([CHECKLIST-ENDURING.md](CHECKLIST-ENDURING.md)).
 
 ## Decision
 

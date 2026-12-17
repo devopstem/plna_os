@@ -1,6 +1,6 @@
 # PLNA OS
 
-**v0.21.0** — Security by **devopstem**.
+**v0.22.0** — Security by **devopstem**.
 
 Hardened **userspace** OS for **Game Club**, **retail** (incl. self-checkout / КСО), **smart home** panels, and related kiosks — **not** a general Linux/Android desktop, sideload playground, or “install like Windows then pick 40 packages.”
 
@@ -89,6 +89,13 @@ CPU: Hub **x86_64**; terminals **aarch64**. NetworkManager (`nmcli`) for Wi‑Fi
 ```
 
 ---
+
+## v0.22.0 highlights
+
+- **Lost-Hub Steps 1 / 1b / 2** — signed `site_enroll_epoch` + raise-only `.floor`; LAN `GET /v1/site_epoch` watermark via plna-stored + netd `http_get_hub`; recovery-gated `enroll.rotate_hub_keys` (Shamir 3-of-5) + `GET /v1/hub_rotate` / `ApplyLanHubKeyRotate`; headless `hub-dashboard --rotate-hub-keys` (3 shares on stdin only) ([ADR-014](docs/ADR-014-revoke-epoch-trust.md))
+- **Hub rooms catalog** — `data/hub/rooms.json` + `enroll.rooms_*`; dashboard Rooms pane (inventory, not seat map)
+- **Hub OOBE / Setup UX** — claimable-only `site.hub`; recovery layout; Wi‑Fi empty honesty; OSK/menu cleanup
+- **Path jail reads** — epoch JSON via `JoinUnder` + `open(O_NOFOLLOW)` (fail closed)
 
 ## v0.21.0 highlights
 

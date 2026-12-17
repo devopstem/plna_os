@@ -159,9 +159,9 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 
 ---
 
-## Status board (2026-12-17) — v0.21.0
+## Status board (2026-12-17) — v0.22.0
 
-Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate.
+Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate, lost-Hub site epoch + key rotate, Hub rooms catalog.
 
 ### Done on main (evidence)
 
@@ -179,13 +179,15 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | 10 | Fleet device revoke | Kill stolen terminal | `enroll.revoke` + `--revoke` ([ADR-014](ADR-014-revoke-epoch-trust.md)) |
 | 11 | Anti-rollback + honest TPM | No CVE re-land / no fake HW | epoch watermark; `trust_level` |
 | 12 | Shamir 3-of-5 recovery | PIN reset without daily share login | claim shares + custody runbook |
+| 13 | Lost-Hub site epoch + rotate | Mass mint kill + retire stolen Hub seed | Steps 1/1b/2 ([ADR-014](ADR-014-revoke-epoch-trust.md)); `--rotate-hub-keys` |
+| 14 | Hub rooms catalog | Inventory scopes for mint/UI | `rooms.json` + `enroll.rooms_*` + Rooms pane |
 
 ### Still open (next cuts) — what + why
 
 | Pri | What | Why | Where |
 |-----|------|-----|-------|
-| — | Lost-**Hub** Steps 1/1b/2 | site epoch + LAN watermark + recovery-gated key rotate shipped | §2 / ADR-014 |
-| — | Richer rooms / lane UI | Hub rooms catalog + Rooms pane shipped (no seat map yet) | §8 |
+| High | Hardware-backed `site-hub.seed` | Stolen disk must not yield Hub signing key | §2 / TPM seal path |
+| Med | Seat / lane live map UI | Rooms catalog ≠ live occupancy | §8 |
 | Med | `sync_remote` / multi-Hub catalog | One catalog across Hub peers without USB sneakernet | §6 / ADR-013 |
 | Med | Rate-limit mint / enroll / Store | Abuse budget on QR/mint/catalog | §3 |
 | Med | Strip Wi‑Fi stub-demo on field images | Shipping ROM must require NM; no demo associate | §5 |
@@ -195,7 +197,7 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | — | `rust-toolchain` → 1.120 | **Closed** — CI failed; stay **1.88.0** | CI |
 | — | `actions/cache` → v6 | **Taken** in v0.21.0 | CI |
 
-Next recommended day cut: hardware-backed site-hub seed on Hub boards. Hub key rotate operator path: `hub-dashboard --rotate-hub-keys` (3 Shamir shares on stdin → securityd; no Wayland share chrome).
+Next recommended day cut: hardware-backed site-hub seed on Hub boards. Operator rotate path already: `hub-dashboard --rotate-hub-keys` (3 Shamir shares on stdin → securityd; no Wayland share chrome).
 
 ---
 
