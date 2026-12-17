@@ -869,6 +869,10 @@ void SetupUiPaint(
   }
 }
 
+// Hit-test for the Setup pane: PIN unlock overlay, factory-reset confirm, WiFi
+// row select/connect, and power actions. Coordinates are surface-local; root is
+// the jailed sysroot for netd/wifi/power IPC. Returns true when the click was
+// consumed (including modal dismiss). Fail closed on missing UI / unlock deny.
 bool SetupUiClick(SetupUi* ui, const std::string& root, double x, double y, int width, int height) {
   if (!ui || !ui->open)
     return false;

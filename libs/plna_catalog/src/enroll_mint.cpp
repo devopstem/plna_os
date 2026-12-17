@@ -32,6 +32,7 @@ const std::regex kScopeRe("^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$");
 const std::regex kRolePathRe("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$");
 
 using plna::harden::JoinUnder;
+using plna::harden::ReadFileUnderNoFollow;
 using plna::harden::WriteJsonAtomic0600;
 
 bool ReadSeed32(const fs::path& seed_path, std::vector<uint8_t>* out) {
@@ -764,13 +765,20 @@ bool VerifySiteEpochDoc(const fs::path& sysroot, const nlohmann::json& doc) {
 
 // Raise-only Hub floor so deleting the signed file cannot reset epoch→1.
 std::int64_t LoadHubSiteEpochFloor(const fs::path& sysroot) {
-  fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.floor", &path))
+  constexpr std::string_view kRel = "data/hub/site_enroll_epoch.floor";
+  fs::path jailed;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.floor", &jailed))
     return -1;
-  std::error_code ec;
-  if (!fs::is_regular_file(path, ec))
-    return 0;
-  const auto doc = LoadJsonFile(path);
+  std::string raw;
+  bool missing = false;
+  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
+    return missing ? 0 : -1;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(raw);
+  } catch (...) {
+    return -1;
+  }
   if (!doc.is_object() || !doc.contains("epoch") || !doc["epoch"].is_number_integer())
     return -1;
   try {
@@ -826,14 +834,21 @@ bool WriteSignedSiteEpoch(const fs::path& sysroot,
 }  // namespace
 
 std::int64_t LoadHubSiteEnrollEpoch(const fs::path& sysroot) {
-  fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.json", &path))
+  constexpr std::string_view kRel = "data/hub/site_enroll_epoch.json";
+  fs::path jailed;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "site_enroll_epoch.json", &jailed))
     return -1;
-  std::error_code ec;
-  if (!fs::is_regular_file(path, ec))
-    return 0;
-  const auto doc = LoadJsonFile(path);
-  if (doc.empty())
+  std::string raw;
+  bool missing = false;
+  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
+    return missing ? 0 : -1;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(raw);
+  } catch (...) {
+    return -1;
+  }
+  if (!doc.is_object() || doc.empty())
     return -1;
   if (!VerifySiteEpochDoc(sysroot, doc))
     return -1;
@@ -902,13 +917,21 @@ SiteEpochBumpResult BumpHubSiteEnrollEpoch(const fs::path& sysroot, std::int64_t
 }
 
 std::int64_t LoadTerminalSiteEnrollEpoch(const fs::path& sysroot) {
-  fs::path path;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "site_enroll_epoch.json", &path))
+  // Literal rel + openat(O_NOFOLLOW): JoinUnder jails --root; never ifstream(tainted).
+  constexpr std::string_view kRel = "data/system/site_enroll_epoch.json";
+  fs::path jailed;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "site_enroll_epoch.json", &jailed))
     return -1;
-  std::error_code ec;
-  if (!fs::is_regular_file(path, ec))
-    return 0;
-  const auto doc = LoadJsonFile(path);
+  std::string raw;
+  bool missing = false;
+  if (!ReadFileUnderNoFollow(sysroot, kRel, &raw, &missing))
+    return missing ? 0 : -1;
+  nlohmann::json doc;
+  try {
+    doc = nlohmann::json::parse(raw);
+  } catch (...) {
+    return -1;
+  }
   if (!doc.is_object() || !doc.contains("epoch") || !doc["epoch"].is_number_integer())
     return -1;
   try {
@@ -1151,6 +1174,11 @@ bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t>
       hub_pub32);
 }
 
+// Lost-Hub Step 2: Shamir 3-of-5 gates hub key rotation. Signs hub_key_rotate.json
+// with the old seed, writes a fresh site-hub.seed/pub (TPM seal when available),
+// bumps site_enroll_epoch, and resigns hub enroll + device revoke under the new
+// key. Fail closed on share mismatch, key mismatch, or any write/sign error;
+// scrub seeds on every deny path. Shares must never arrive via argv.
 HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
                                      const std::vector<std::string>& recovery_shares,
                                      std::int64_t now_unix) {
