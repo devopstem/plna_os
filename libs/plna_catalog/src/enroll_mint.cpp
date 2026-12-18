@@ -123,6 +123,7 @@ bool LoadHubSeed(const fs::path& sysroot, std::vector<uint8_t>* seed) {
 }
 
 // Overwrite + unlink plaintext site-hub.seed after a successful HW TPM seal.
+// Fail closed if the file exists but cannot be opened for overwrite (no unlink-without-zero).
 bool ShredHubSeedPlaintext(const fs::path& sysroot) {
   fs::path seed_path;
   if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path))
@@ -131,14 +132,16 @@ bool ShredHubSeedPlaintext(const fs::path& sysroot) {
   if (!fs::is_regular_file(seed_path, ec) || ec)
     return true;  // already absent
   const int fd = ::open(seed_path.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
-  if (fd >= 0) {
-    std::vector<uint8_t> zeros(32, 0);
-    (void)::write(fd, zeros.data(), zeros.size());
-    (void)::fsync(fd);
-    ::close(fd);
-  }
+  if (fd < 0)
+    return false;
+  std::vector<uint8_t> zeros(32, 0);
+  const ssize_t n = ::write(fd, zeros.data(), zeros.size());
+  (void)::fsync(fd);
+  ::close(fd);
+  if (n != 32)
+    return false;
   fs::remove(seed_path, ec);
-  return !ec || !fs::exists(seed_path);
+  return !fs::exists(seed_path);
 }
 
 }  // namespace
@@ -1342,55 +1345,77 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     r.error = "DENIED: recovery_sig";
     return r;
   }
-  ScrubSeed(&old_seed);
   ScrubSeed(&recovery_seed);
+  // Keep old_seed until success — roll back partial key rewrite (claim-style fail closed).
 
-  auto fail_scrub = [&](const char* err) {
+  fs::path seed_path;
+  fs::path pub_path;
+  fs::path enroll_pub;
+  fs::path rotate_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
+      !JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.pub", &pub_path) ||
+      !JoinUnder(sysroot, fs::path("data") / "system" / "enroll.hub.pub", &enroll_pub) ||
+      !JoinUnder(sysroot, fs::path("data") / "hub" / "hub_key_rotate.json", &rotate_path)) {
+    ScrubSeed(&old_seed);
+    ScrubSeed(&kp.private_key);
+    ScrubSeed(&kp.public_key);
+    r.error = "DENIED: hub key path";
+    return r;
+  }
+
+  bool keys_touched = false;
+  bool epoch_bumped = false;
+  auto fail_rollback = [&](const std::string& err) -> HubKeyRotateResult {
+    if (keys_touched && old_seed.size() == 32 && old_pub.size() == 32) {
+      (void)WriteRaw32Atomic0600(seed_path, old_seed);
+      std::string seal_err;
+      (void)plna::harden::TpmSeal(sysroot.string(), "site-hub", old_seed, seal_err);
+      const auto st = plna::harden::ProbeTpm(sysroot.string());
+      if (st.hardware_seal)
+        (void)ShredHubSeedPlaintext(sysroot);
+      (void)WriteRaw32Atomic0600(pub_path, old_pub);
+      (void)WriteRaw32Atomic0600(enroll_pub, old_pub);
+      (void)ResignHubEnrollUnderNewSeed(sysroot, old_seed);
+      (void)ResignRevokeUnderNewSeed(sysroot, old_seed, now_unix);
+      // Floor is raise-only: if next was committed, re-sign next under old key.
+      if (epoch_bumped)
+        (void)WriteSignedSiteEpoch(sysroot, next, now_unix, old_seed);
+      std::error_code ec;
+      fs::remove(rotate_path, ec);
+    }
+    ScrubSeed(&old_seed);
     ScrubSeed(&kp.private_key);
     ScrubSeed(&kp.public_key);
     r.error = err;
     return r;
   };
+
   // Commit new keys + resign first; write LAN announce last (no orphan announce).
-  fs::path seed_path;
-  fs::path pub_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
-      !JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.pub", &pub_path))
-    return fail_scrub("DENIED: hub key path");
   if (!WriteRaw32Atomic0600(seed_path, kp.private_key))
-    return fail_scrub("DENIED: write site-hub.seed");
+    return fail_rollback("DENIED: write site-hub.seed");
+  keys_touched = true;
   {
     std::string seal_err;
-    if (!plna::harden::TpmSeal(sysroot.string(), "site-hub", kp.private_key, seal_err)) {
-      ScrubSeed(&kp.private_key);
-      ScrubSeed(&kp.public_key);
-      r.error = std::string("DENIED: site-hub seal: ") + seal_err;
-      return r;
-    }
+    if (!plna::harden::TpmSeal(sysroot.string(), "site-hub", kp.private_key, seal_err))
+      return fail_rollback(std::string("DENIED: site-hub seal: ") + seal_err);
     const auto st = plna::harden::ProbeTpm(sysroot.string());
-    if (st.hardware_seal && !ShredHubSeedPlaintext(sysroot)) {
-      ScrubSeed(&kp.private_key);
-      ScrubSeed(&kp.public_key);
-      r.error = "DENIED: shred site-hub.seed";
-      return r;
-    }
+    if (st.hardware_seal && !ShredHubSeedPlaintext(sysroot))
+      return fail_rollback("DENIED: shred site-hub.seed");
   }
   if (!WriteRaw32Atomic0600(pub_path, kp.public_key))
-    return fail_scrub("DENIED: write site-hub.pub");
-  fs::path enroll_pub;
-  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.hub.pub", &enroll_pub) ||
-      !WriteRaw32Atomic0600(enroll_pub, kp.public_key))
-    return fail_scrub("DENIED: write enroll.hub.pub");
+    return fail_rollback("DENIED: write site-hub.pub");
+  if (!WriteRaw32Atomic0600(enroll_pub, kp.public_key))
+    return fail_rollback("DENIED: write enroll.hub.pub");
   if (!ResignHubEnrollUnderNewSeed(sysroot, kp.private_key))
-    return fail_scrub("DENIED: resign hub enroll");
-  if (!WriteSignedSiteEpoch(sysroot, next, now_unix, kp.private_key))
-    return fail_scrub("DENIED: site_enroll_epoch after rotate");
+    return fail_rollback("DENIED: resign hub enroll");
   if (!ResignRevokeUnderNewSeed(sysroot, kp.private_key, now_unix))
-    return fail_scrub("DENIED: resign revoke");
-  fs::path rotate_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "hub_key_rotate.json", &rotate_path) ||
-      !WriteJsonAtomic0600(rotate_path, rotate_doc))
-    return fail_scrub("DENIED: write rotate announce");
+    return fail_rollback("DENIED: resign revoke");
+  if (!WriteSignedSiteEpoch(sysroot, next, now_unix, kp.private_key))
+    return fail_rollback("DENIED: site_enroll_epoch after rotate");
+  epoch_bumped = true;
+  if (!WriteJsonAtomic0600(rotate_path, rotate_doc))
+    return fail_rollback("DENIED: write rotate announce");
+  ScrubSeed(&old_seed);
   ScrubSeed(&kp.private_key);
   ScrubSeed(&kp.public_key);
   r.ok = true;
@@ -1486,12 +1511,13 @@ EnrollValidation ApplyLanHubKeyRotate(const fs::path& sysroot, const nlohmann::j
     v.error = "DENIED: hub_rotate epoch";
     return v;
   }
-  if (!RaiseTerminalSiteEnrollEpoch(sysroot, epoch)) {
-    v.error = "DENIED: hub_rotate watermark";
-    return v;
-  }
+  // Pub swap before watermark — avoid raising epoch without adopting new_hub_pub.
   if (!WriteRaw32Atomic0600(pub_path, new_pub)) {
     v.error = "DENIED: hub_rotate write pub";
+    return v;
+  }
+  if (!RaiseTerminalSiteEnrollEpoch(sysroot, epoch)) {
+    v.error = "DENIED: hub_rotate watermark";
     return v;
   }
   v.ok = true;

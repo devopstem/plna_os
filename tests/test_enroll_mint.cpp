@@ -237,8 +237,8 @@ int main() {
     Require(!bad.ok, "2 shares denied");
     Require(plna::catalog::LoadHubSiteEnrollEpoch(root) == old_epoch, "epoch unchanged");
 
-    auto rot =
-        plna::catalog::RotateHubSiteKeys(root, {early_shares[0], early_shares[1], early_shares[2]}, now);
+    auto rot = plna::catalog::RotateHubSiteKeys(
+        root, {early_shares[0], early_shares[1], early_shares[2]}, now);
     Require(rot.ok, rot.error.c_str());
     Require(rot.epoch > old_epoch, "epoch bumped");
     Require(rot.new_hub_pub_hex.size() == 64, "new pub hex");

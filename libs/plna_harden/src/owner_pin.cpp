@@ -772,7 +772,8 @@ PinResult PersistRecoveryAttestPub(std::string_view root, std::string_view maste
   }
   ScrubBytes(&seed);
   fs::path pub_path;
-  if (!JoinUnder(fs::path(std::string(root)), fs::path("data") / "hub" / "keys" / "recovery.pub",
+  if (!JoinUnder(fs::path(std::string(root)),
+                 fs::path("data") / "hub" / "keys" / "recovery.pub",
                  &pub_path)) {
     ScrubBytes(&pub);
     r.error = "DENIED: recovery.pub path";
@@ -793,7 +794,8 @@ bool LoadRecoveryAttestPub(std::string_view root, std::vector<uint8_t>* pub32_ou
     return false;
   pub32_out->clear();
   fs::path pub_path;
-  if (!JoinUnder(fs::path(std::string(root)), fs::path("data") / "hub" / "keys" / "recovery.pub",
+  if (!JoinUnder(fs::path(std::string(root)),
+                 fs::path("data") / "hub" / "keys" / "recovery.pub",
                  &pub_path)) {
     return false;
   }
