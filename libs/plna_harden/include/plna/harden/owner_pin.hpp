@@ -71,4 +71,18 @@ PinResult RecoverOwnerPin(std::string_view root, std::string_view secret, std::s
 // Deprecated name kept for callers: clears recovery only (not owner PIN).
 PinResult ConsumeRecoveryAndClearPin(std::string_view root);
 
+// --- Recovery attest key (lost-Hub Step 2 LAN proof) ---
+// Ed25519 seed = first 32 bytes of HMAC-SHA-512(master, "plna.recovery.attest.v1").
+// Public key lives at data/hub/keys/recovery.pub; terminals get enroll.recovery.pub
+// via mint embed hub_recovery_pub. Thief with site-hub.seed alone cannot forge
+// hub_rotate without the recovery master (3-of-5 shares).
+
+bool DeriveRecoveryAttestSeed(std::string_view master_b32, std::vector<uint8_t>* seed32_out);
+
+// Persist recovery.pub from master. Fail closed. Caller must scrub master.
+PinResult PersistRecoveryAttestPub(std::string_view root, std::string_view master_b32);
+
+// Load data/hub/keys/recovery.pub (raw 32). False if missing/bad size.
+bool LoadRecoveryAttestPub(std::string_view root, std::vector<uint8_t>* pub32_out);
+
 }  // namespace plna::harden

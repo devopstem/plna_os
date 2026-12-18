@@ -103,6 +103,44 @@ bool ScopeOk(std::string_view s) {
   return std::regex_match(std::string(s), kScopeRe);
 }
 
+bool LoadHubSeed(const fs::path& sysroot, std::vector<uint8_t>* seed) {
+  if (!seed)
+    return false;
+  std::string uerr;
+  if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", *seed, uerr) && seed->size() == 32) {
+    return true;
+  }
+  ScrubSeed(seed);
+  // HW-ROOT: sealed material only — never fall back to disk plaintext.
+  const auto st = plna::harden::ProbeTpm(sysroot.string());
+  if (st.hardware_seal)
+    return false;
+  fs::path seed_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path)) {
+    return false;
+  }
+  return ReadSeed32(seed_path, seed);
+}
+
+// Overwrite + unlink plaintext site-hub.seed after a successful HW TPM seal.
+bool ShredHubSeedPlaintext(const fs::path& sysroot) {
+  fs::path seed_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path))
+    return false;
+  std::error_code ec;
+  if (!fs::is_regular_file(seed_path, ec) || ec)
+    return true;  // already absent
+  const int fd = ::open(seed_path.c_str(), O_WRONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd >= 0) {
+    std::vector<uint8_t> zeros(32, 0);
+    (void)::write(fd, zeros.data(), zeros.size());
+    (void)::fsync(fd);
+    ::close(fd);
+  }
+  fs::remove(seed_path, ec);
+  return !ec || !fs::exists(seed_path);
+}
+
 }  // namespace
 
 bool EnrollNonceFormatOk(std::string_view nonce_hex) {
@@ -167,19 +205,17 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
   }
 
   std::vector<uint8_t> seed;
-  {
-    std::string uerr;
-    if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", seed, uerr) && seed.size() == 32) {
-      // Prefer sealed material when present.
-    } else {
-      ScrubSeed(&seed);
-      fs::path seed_path;
-      if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
-          !ReadSeed32(seed_path, &seed)) {
-        r.error = "DENIED: site-hub.seed";
-        return r;
-      }
-    }
+  if (!LoadHubSeed(sysroot, &seed)) {
+    r.error = "DENIED: site-hub.seed";
+    return r;
+  }
+  // Lost-Hub Step 2 readiness: mint embeds hub_recovery_pub for terminal enroll.recovery.pub.
+  std::vector<uint8_t> recovery_pub;
+  if (!plna::harden::LoadRecoveryAttestPub(sysroot.string(), &recovery_pub) ||
+      recovery_pub.size() != 32) {
+    ScrubSeed(&seed);
+    r.error = "DENIED: recovery.pub";
+    return r;
   }
 
   const auto nonce = RandomNonceHex();
@@ -240,6 +276,7 @@ EnrollMintResult MintEnrollProfile(const fs::path& sysroot,
   auto draft = MakeEnrollDraft(req.device_role, req.site_id, req.scope, req.room_name, exp);
   draft["nonce"] = nonce;
   draft["site_enroll_epoch"] = site_epoch;
+  draft["hub_recovery_pub"] = plna::crypto::ToHex(recovery_pub);
   if (!req.hub_id.empty() && !req.hub_ipv4.empty() && req.hub_port > 0 && req.hub_port <= 65535) {
     nlohmann::json hub{
         {"id", req.hub_id}, {"ipv4", req.hub_ipv4}, {"port", req.hub_port}, {"tls", req.hub_tls}};
@@ -531,21 +568,6 @@ namespace {
 
 bool SignRevokeDoc(nlohmann::json& doc, std::span<const uint8_t> seed) {
   return SignEnrollProfile(doc, seed);  // same canonical Ed25519 over sorted keys
-}
-
-bool LoadHubSeed(const fs::path& sysroot, std::vector<uint8_t>* seed) {
-  if (!seed)
-    return false;
-  std::string uerr;
-  if (plna::harden::TpmUnseal(sysroot.string(), "site-hub", *seed, uerr) && seed->size() == 32) {
-    return true;
-  }
-  ScrubSeed(seed);
-  fs::path seed_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path)) {
-    return false;
-  }
-  return ReadSeed32(seed_path, seed);
 }
 
 bool LoadHubPub32(const fs::path& sysroot, std::vector<uint8_t>* pub) {
@@ -1138,8 +1160,10 @@ bool ResignRevokeUnderNewSeed(const fs::path& sysroot,
 
 }  // namespace
 
-bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32) {
-  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 1)
+bool VerifyHubRotateDocument(const nlohmann::json& doc,
+                             std::span<const uint8_t> hub_pub32,
+                             std::span<const uint8_t> recovery_pub32) {
+  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 2)
     return false;
   if (!EpochFieldAtLeastOne(doc))
     return false;
@@ -1148,14 +1172,33 @@ bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t>
     return false;
   if (!std::regex_match(doc["new_hub_pub"].get<std::string>(), kPubHexRe))
     return false;
-  return VerifyEnrollStyleSig(doc, hub_pub32);
+  if (recovery_pub32.size() != 32)
+    return false;
+  if (!doc.contains("recovery_sig") || !doc["recovery_sig"].is_string())
+    return false;
+  if (!VerifyEnrollStyleSig(doc, hub_pub32))
+    return false;
+  // recovery_sig covers the same canonical body (sig + recovery_sig stripped).
+  std::vector<uint8_t> rsig;
+  try {
+    rsig = plna::crypto::Base64Decode(doc["recovery_sig"].get<std::string>());
+  } catch (...) {
+    return false;
+  }
+  if (rsig.size() != 64)
+    return false;
+  const auto payload = EnrollCanonicalPayload(doc);
+  return plna::crypto::VerifyEd25519(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+      rsig,
+      recovery_pub32);
 }
 
 // Lost-Hub Step 2: Shamir 3-of-5 gates hub key rotation. Signs hub_key_rotate.json
-// with the old seed, writes a fresh site-hub.seed/pub (TPM seal when available),
-// bumps site_enroll_epoch, and resigns hub enroll + device revoke under the new
-// key. Fail closed on share mismatch, key mismatch, or any write/sign error;
-// scrub seeds on every deny path. Shares must never arrive via argv.
+// with the old seed + recovery attest, writes a fresh site-hub.seed/pub (TPM seal),
+// bumps site_enroll_epoch, resigns hub enroll + device revoke under the new key,
+// then writes the LAN announce last. Fail closed on share mismatch, key mismatch,
+// or any write/sign error; scrub seeds on every deny path. Shares never via argv.
 HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
                                      const std::vector<std::string>& recovery_shares,
                                      std::int64_t now_unix) {
@@ -1175,6 +1218,26 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     r.error = gate.error.empty() ? "DENIED: recovery shares" : gate.error;
     return r;
   }
+  auto persist = plna::harden::PersistRecoveryAttestPub(sysroot.string(), master);
+  if (!persist.ok) {
+    if (!master.empty()) {
+      explicit_bzero(master.data(), master.size());
+      master.clear();
+    }
+    r.error = persist.error.empty() ? "DENIED: recovery.pub" : persist.error;
+    return r;
+  }
+  std::vector<uint8_t> recovery_seed;
+  if (!plna::harden::DeriveRecoveryAttestSeed(master, &recovery_seed) ||
+      recovery_seed.size() != 32) {
+    if (!master.empty()) {
+      explicit_bzero(master.data(), master.size());
+      master.clear();
+    }
+    ScrubSeed(&recovery_seed);
+    r.error = "DENIED: recovery attest";
+    return r;
+  }
   if (!master.empty()) {
     explicit_bzero(master.data(), master.size());
     master.clear();
@@ -1183,12 +1246,14 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
   // Load current Hub identity; refuse rotate if seed/pub disagree.
   std::vector<uint8_t> old_seed;
   if (!LoadHubSeed(sysroot, &old_seed)) {
+    ScrubSeed(&recovery_seed);
     r.error = "DENIED: site-hub.seed";
     return r;
   }
   std::vector<uint8_t> old_pub;
   if (!LoadHubPub32(sysroot, &old_pub) || old_pub.size() != 32) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     r.error = "DENIED: site-hub.pub";
     return r;
   }
@@ -1197,6 +1262,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     if (!plna::crypto::PublicKeyFromSeed(old_seed, derived) || derived != old_pub) {
       ScrubSeed(&old_seed);
       ScrubSeed(&derived);
+      ScrubSeed(&recovery_seed);
       r.error = "DENIED: hub key mismatch";
       return r;
     }
@@ -1207,28 +1273,32 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
   const std::int64_t ensured = EnsureHubSiteEnrollEpoch(sysroot, now_unix);
   if (ensured < 1) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     r.error = "DENIED: site_enroll_epoch";
     return r;
   }
   const std::int64_t floor = LoadHubSiteEpochFloor(sysroot);
   if (floor < 0) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     r.error = "DENIED: site_enroll_epoch floor";
     return r;
   }
   const std::int64_t next = (ensured > floor ? ensured : floor) + 1;
 
-  // Fresh Ed25519 Hub keypair; announce signed by the OLD seed for LAN trust.
+  // Fresh Ed25519 Hub keypair; announce signed by OLD hub seed + recovery attest.
   plna::crypto::Ed25519KeyPair kp;
   try {
     kp = plna::crypto::GenerateEd25519KeyPair();
   } catch (...) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     r.error = "DENIED: keygen";
     return r;
   }
   if (kp.private_key.size() != 32 || kp.public_key.size() != 32) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     ScrubSeed(&kp.private_key);
     ScrubSeed(&kp.public_key);
     r.error = "DENIED: keygen size";
@@ -1236,7 +1306,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
   }
   const std::string new_pub_hex = plna::crypto::ToHex(kp.public_key);
 
-  nlohmann::json rotate_doc{{"plna_hub_rotate_format", 1},
+  nlohmann::json rotate_doc{{"plna_hub_rotate_format", 2},
                             {"epoch", next},
                             {"new_hub_pub", new_pub_hex},
                             {"rotated_at", now_unix},
@@ -1244,25 +1314,44 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
                             {"sig", "UNSIGNED"}};
   if (!SignEnrollProfile(rotate_doc, old_seed)) {
     ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
     ScrubSeed(&kp.private_key);
     ScrubSeed(&kp.public_key);
     r.error = "DENIED: sign rotate";
     return r;
   }
-  // Old seed only needed for the transition signature — scrub before writing new keys.
+  try {
+    const auto payload = EnrollCanonicalPayload(rotate_doc);
+    const auto rsig = plna::crypto::SignEd25519(
+        std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(payload.data()), payload.size()),
+        recovery_seed);
+    if (rsig.size() != 64) {
+      ScrubSeed(&old_seed);
+      ScrubSeed(&recovery_seed);
+      ScrubSeed(&kp.private_key);
+      ScrubSeed(&kp.public_key);
+      r.error = "DENIED: recovery_sig";
+      return r;
+    }
+    rotate_doc["recovery_sig"] = plna::crypto::Base64Encode(rsig);
+  } catch (...) {
+    ScrubSeed(&old_seed);
+    ScrubSeed(&recovery_seed);
+    ScrubSeed(&kp.private_key);
+    ScrubSeed(&kp.public_key);
+    r.error = "DENIED: recovery_sig";
+    return r;
+  }
   ScrubSeed(&old_seed);
+  ScrubSeed(&recovery_seed);
 
-  // Persist announce + new keys + resign enroll/CRL under the new seed.
   auto fail_scrub = [&](const char* err) {
     ScrubSeed(&kp.private_key);
     ScrubSeed(&kp.public_key);
     r.error = err;
     return r;
   };
-  fs::path rotate_path;
-  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "hub_key_rotate.json", &rotate_path) ||
-      !WriteJsonAtomic0600(rotate_path, rotate_doc))
-    return fail_scrub("DENIED: write rotate announce");
+  // Commit new keys + resign first; write LAN announce last (no orphan announce).
   fs::path seed_path;
   fs::path pub_path;
   if (!JoinUnder(sysroot, fs::path("data") / "hub" / "keys" / "site-hub.seed", &seed_path) ||
@@ -1278,6 +1367,13 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
       r.error = std::string("DENIED: site-hub seal: ") + seal_err;
       return r;
     }
+    const auto st = plna::harden::ProbeTpm(sysroot.string());
+    if (st.hardware_seal && !ShredHubSeedPlaintext(sysroot)) {
+      ScrubSeed(&kp.private_key);
+      ScrubSeed(&kp.public_key);
+      r.error = "DENIED: shred site-hub.seed";
+      return r;
+    }
   }
   if (!WriteRaw32Atomic0600(pub_path, kp.public_key))
     return fail_scrub("DENIED: write site-hub.pub");
@@ -1291,6 +1387,10 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
     return fail_scrub("DENIED: site_enroll_epoch after rotate");
   if (!ResignRevokeUnderNewSeed(sysroot, kp.private_key, now_unix))
     return fail_scrub("DENIED: resign revoke");
+  fs::path rotate_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "hub" / "hub_key_rotate.json", &rotate_path) ||
+      !WriteJsonAtomic0600(rotate_path, rotate_doc))
+    return fail_scrub("DENIED: write rotate announce");
   ScrubSeed(&kp.private_key);
   ScrubSeed(&kp.public_key);
   r.ok = true;
@@ -1301,7 +1401,7 @@ HubKeyRotateResult RotateHubSiteKeys(const fs::path& sysroot,
 
 EnrollValidation ApplyLanHubKeyRotate(const fs::path& sysroot, const nlohmann::json& doc) {
   EnrollValidation v;
-  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 1) {
+  if (!doc.is_object() || doc.value("plna_hub_rotate_format", 0) != 2) {
     v.error = "DENIED: hub_rotate format";
     return v;
   }
@@ -1354,7 +1454,28 @@ EnrollValidation ApplyLanHubKeyRotate(const fs::path& sysroot, const nlohmann::j
     v.ok = true;
     return v;
   }
-  if (!VerifyHubRotateDocument(doc, cur)) {
+
+  fs::path rec_path;
+  if (!JoinUnder(sysroot, fs::path("data") / "system" / "enroll.recovery.pub", &rec_path)) {
+    v.error = "DENIED: enroll.recovery.pub path";
+    return v;
+  }
+  if (!fs::is_regular_file(rec_path, ec) || ec) {
+    v.error = "DENIED: enroll.recovery.pub";
+    return v;
+  }
+  std::vector<uint8_t> recovery_pub;
+  try {
+    if (!plna::crypto::LoadPublicKeyRaw(rec_path.string(), recovery_pub) ||
+        recovery_pub.size() != 32) {
+      v.error = "DENIED: enroll.recovery.pub";
+      return v;
+    }
+  } catch (...) {
+    v.error = "DENIED: enroll.recovery.pub";
+    return v;
+  }
+  if (!VerifyHubRotateDocument(doc, cur, recovery_pub)) {
     v.error = "DENIED: hub_rotate sig";
     return v;
   }

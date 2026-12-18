@@ -156,7 +156,8 @@ EnrollValidation ApplyLanSiteEnrollEpoch(const std::filesystem::path& sysroot,
 
 // --- Hub key rotation (lost-Hub Step 2) ---
 // Recovery-gated (Shamir 3-of-5 combine). Rewrites site-hub.seed/pub, bumps epoch,
-// persists LAN transition doc signed by the *old* key embedding new_hub_pub.
+// persists LAN transition doc (plna_hub_rotate_format=2) signed by the *old* hub key
+// plus recovery_sig under recovery.pub. Announce is written only after new keys commit.
 // Apps never see seed bytes. Does not burn recovery shares (custody stays).
 
 struct HubKeyRotateResult {
@@ -171,10 +172,12 @@ HubKeyRotateResult RotateHubSiteKeys(const std::filesystem::path& sysroot,
                                      const std::vector<std::string>& recovery_shares,
                                      std::int64_t now_unix);
 
-// Verify hub_key_rotate.json under an explicit hub pub (old enroll.hub.pub).
-bool VerifyHubRotateDocument(const nlohmann::json& doc, std::span<const uint8_t> hub_pub32);
+// Verify hub_key_rotate.json under old enroll.hub.pub + enroll.recovery.pub (format 2).
+bool VerifyHubRotateDocument(const nlohmann::json& doc,
+                             std::span<const uint8_t> hub_pub32,
+                             std::span<const uint8_t> recovery_pub32);
 
-// LAN: verify under current enroll.hub.pub → raise watermark → replace enroll.hub.pub.
+// LAN: verify hub+recovery sigs → raise watermark → replace enroll.hub.pub.
 // Idempotent when current pub already equals new_hub_pub. Persisted enroll.json signed
 // by the old key will fail re-verify until remint (intentional fleet kill).
 EnrollValidation ApplyLanHubKeyRotate(const std::filesystem::path& sysroot,

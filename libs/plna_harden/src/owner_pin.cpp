@@ -6,13 +6,16 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
 #include <nlohmann/json.hpp>
 
+#include "plna/crypto/ed25519.hpp"
 #include "plna/crypto/hash.hpp"
+#include "plna/harden/path_jail.hpp"
 #include "plna/harden/shamir.hpp"
 
 namespace fs = std::filesystem;
@@ -331,10 +334,18 @@ PinResult MintRecoveryShares(std::string_view root, std::vector<std::string>* sh
     return r;
   }
   auto set = SetRecoverySecret(root, master);
-  ScrubString(&master);
   if (!set.ok) {
     ScrubBytes(&raw);
+    ScrubString(&master);
     return set;
+  }
+  // Persist recovery attest pub while master is still in memory (LAN rotate proof).
+  auto persist = PersistRecoveryAttestPub(root, master);
+  ScrubString(&master);
+  if (!persist.ok) {
+    ClearRecoverySecret(root);
+    ScrubBytes(&raw);
+    return persist;
   }
 
   std::vector<ShamirShare> parts;
@@ -692,6 +703,101 @@ PinResult RecoverOwnerPin(std::string_view root,
 PinResult ConsumeRecoveryAndClearPin(std::string_view root) {
   // Historical name: never delete owner PIN here (that race wiped the device).
   return ClearRecoverySecret(root);
+}
+
+namespace {
+
+constexpr char kRecoveryAttestInfo[] = "plna.recovery.attest.v1";
+
+bool WriteRaw32Atomic0600Local(const fs::path& path, const std::vector<uint8_t>& raw32) {
+  if (raw32.size() != 32)
+    return false;
+  std::error_code ec;
+  fs::create_directories(path.parent_path(), ec);
+  const auto tmp = path.string() + ".tmp";
+  fs::remove(tmp, ec);
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+  if (fd < 0)
+    return false;
+  const ssize_t n = ::write(fd, raw32.data(), 32);
+  if (::fchmod(fd, 0600) != 0) {
+    ::close(fd);
+    fs::remove(tmp, ec);
+    return false;
+  }
+  ::close(fd);
+  if (n != 32) {
+    fs::remove(tmp, ec);
+    return false;
+  }
+  fs::rename(tmp, path, ec);
+  if (ec) {
+    fs::remove(tmp, ec);
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool DeriveRecoveryAttestSeed(std::string_view master_b32, std::vector<uint8_t>* seed32_out) {
+  if (!seed32_out || master_b32.size() < 16)
+    return false;
+  seed32_out->clear();
+  const auto mac = plna::crypto::HmacSha512(
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(master_b32.data()),
+                               master_b32.size()),
+      std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(kRecoveryAttestInfo),
+                               sizeof(kRecoveryAttestInfo) - 1));
+  if (mac.size() < 32)
+    return false;
+  seed32_out->assign(mac.begin(), mac.begin() + 32);
+  return true;
+}
+
+PinResult PersistRecoveryAttestPub(std::string_view root, std::string_view master_b32) {
+  PinResult r;
+  std::vector<uint8_t> seed;
+  if (!DeriveRecoveryAttestSeed(master_b32, &seed) || seed.size() != 32) {
+    ScrubBytes(&seed);
+    r.error = "DENIED: recovery attest derive";
+    return r;
+  }
+  std::vector<uint8_t> pub;
+  if (!plna::crypto::PublicKeyFromSeed(seed, pub) || pub.size() != 32) {
+    ScrubBytes(&seed);
+    ScrubBytes(&pub);
+    r.error = "DENIED: recovery attest pubkey";
+    return r;
+  }
+  ScrubBytes(&seed);
+  fs::path pub_path;
+  if (!JoinUnder(fs::path(std::string(root)), fs::path("data") / "hub" / "keys" / "recovery.pub",
+                 &pub_path)) {
+    ScrubBytes(&pub);
+    r.error = "DENIED: recovery.pub path";
+    return r;
+  }
+  if (!WriteRaw32Atomic0600Local(pub_path, pub)) {
+    ScrubBytes(&pub);
+    r.error = "DENIED: write recovery.pub";
+    return r;
+  }
+  ScrubBytes(&pub);
+  r.ok = true;
+  return r;
+}
+
+bool LoadRecoveryAttestPub(std::string_view root, std::vector<uint8_t>* pub32_out) {
+  if (!pub32_out)
+    return false;
+  pub32_out->clear();
+  fs::path pub_path;
+  if (!JoinUnder(fs::path(std::string(root)), fs::path("data") / "hub" / "keys" / "recovery.pub",
+                 &pub_path)) {
+    return false;
+  }
+  return plna::crypto::LoadPublicKeyRaw(pub_path.string(), *pub32_out) && pub32_out->size() == 32;
 }
 
 }  // namespace plna::harden

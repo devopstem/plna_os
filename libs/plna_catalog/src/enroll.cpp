@@ -208,7 +208,8 @@ std::string EnrollCanonicalPayload(const nlohmann::json& profile) {
     if (in.is_object()) {
       std::map<std::string, nlohmann::json> ordered;
       for (auto it = in.begin(); it != in.end(); ++it) {
-        if (it.key() == "sig")
+        // Hub + recovery attest signatures are both outside the signed body.
+        if (it.key() == "sig" || it.key() == "recovery_sig")
           continue;
         ordered.emplace(it.key(), sort_keys(it.value()));
       }

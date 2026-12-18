@@ -14,7 +14,7 @@
 
 At Hub claim (and after every successful PIN recovery) PLNA mints a random **master** secret, stores only its **HMAC-SHA-512** verifier on disk, and shows **five Shamir shares**. Reconstructing the master requires **any 3 of 5**. One stolen share does not unlock the Hub.
 
-The same **3-of-5** gate also unlocks **lost-Hub Step 2** key rotation (`enroll.rotate_hub_keys` / `hub-dashboard --rotate-hub-keys`): shares prove custody before `site-hub.seed` is rewritten. Rotate verifies shares only — it does **not** burn the set (PIN recovery still burns + remints).
+The same **3-of-5** gate also unlocks **lost-Hub Step 2** key rotation (`enroll.rotate_hub_keys` / `hub-dashboard --rotate-hub-keys`): shares prove custody before `site-hub.seed` is rewritten, and the combined master derives `recovery.pub` / `recovery_sig` so LAN `hub_rotate` cannot be forged from `site-hub.seed` alone. Rotate verifies shares only — it does **not** burn the set (PIN recovery still burns + remints).
 
 ## What to save
 

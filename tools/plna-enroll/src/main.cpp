@@ -658,9 +658,11 @@ int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
   fs::path enroll_path;
   fs::path role_path;
   fs::path hub_pub_dst;
+  fs::path recovery_pub_dst;
   if (!plna::harden::JoinUnder(ctx.cell, "enroll.json", &enroll_path) ||
       !plna::harden::JoinUnder(ctx.cell, "device_role", &role_path) ||
-      !plna::harden::JoinUnder(ctx.cell, "enroll.hub.pub", &hub_pub_dst)) {
+      !plna::harden::JoinUnder(ctx.cell, "enroll.hub.pub", &hub_pub_dst) ||
+      !plna::harden::JoinUnder(ctx.cell, "enroll.recovery.pub", &recovery_pub_dst)) {
     std::cerr << "DENIED: enroll artifact path\n";
     return 1;
   }
@@ -681,6 +683,37 @@ int ApplyWriteEnrollArtifacts(const ApplyCtx& ctx) {
     ::close(ifd);
     if (n != 32 || !WriteRaw0600Nofollow(pub_dst, buf.data(), 32)) {
       std::cerr << "DENIED: cannot persist enroll.hub.pub\n";
+      return 1;
+    }
+  }
+  // Lost-Hub Step 2: persist recovery attest pub from signed mint (hub_recovery_pub).
+  {
+    if (!ctx.profile.contains("hub_recovery_pub") || !ctx.profile["hub_recovery_pub"].is_string()) {
+      std::cerr << "DENIED: hub_recovery_pub\n";
+      return 1;
+    }
+    std::string rec_hex;
+    try {
+      rec_hex = ctx.profile["hub_recovery_pub"].get<std::string>();
+    } catch (...) {
+      std::cerr << "DENIED: hub_recovery_pub\n";
+      return 1;
+    }
+    if (rec_hex.size() != 64) {
+      std::cerr << "DENIED: hub_recovery_pub\n";
+      return 1;
+    }
+    std::vector<uint8_t> rec_pub;
+    try {
+      rec_pub = plna::crypto::FromHex(rec_hex);
+    } catch (...) {
+      std::cerr << "DENIED: hub_recovery_pub\n";
+      return 1;
+    }
+    fs::path rec_dst;
+    if (rec_pub.size() != 32 || !SealPath(recovery_pub_dst, &rec_dst) ||
+        !WriteRaw0600Nofollow(rec_dst, rec_pub.data(), 32)) {
+      std::cerr << "DENIED: cannot persist enroll.recovery.pub\n";
       return 1;
     }
   }

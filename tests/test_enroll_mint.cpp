@@ -74,6 +74,10 @@ int main() {
       Require(static_cast<bool>(o), "write hub.tls.pin");
     }
   }
+  // Recovery attest pub required before mint (lost-Hub Step 2 readiness).
+  std::vector<std::string> early_shares;
+  Require(plna::harden::MintRecoveryShares(root.string(), &early_shares).ok, "mint recovery early");
+  Require(fs::is_regular_file(root / "data" / "hub" / "keys" / "recovery.pub"), "recovery.pub");
 
   auto mint = plna::catalog::MintEnrollProfile(root, req, now);
   Require(mint.ok, mint.error.c_str());
@@ -85,6 +89,8 @@ int main() {
   Require(mint.profile["hub"].value("port", 0) == 8743, "hub port 8743");
   Require(mint.profile["hub"].contains("tls_pin_sha256"), "tls pin in hub");
   Require(mint.profile["hub"]["tls_pin_sha256"].get<std::string>().size() == 64, "pin len");
+  Require(mint.profile.contains("hub_recovery_pub"), "hub_recovery_pub");
+  Require(mint.profile["hub_recovery_pub"].get<std::string>().size() == 64, "recovery pub hex");
   const auto ver = plna::catalog::VerifyEnrollSigned(mint.profile, kp.public_key, now);
   Require(ver.ok, ver.error.c_str());
 
@@ -217,20 +223,22 @@ int main() {
     Require(!plna::catalog::ApplyLanSiteEnrollEpoch(term4, signed_epoch).ok, "no hub pub denied");
   }
 
-  // Lost-Hub Step 2: recovery-gated hub key rotation + LAN pub swap.
+  // Lost-Hub Step 2: recovery-gated hub key rotation + LAN pub swap (format 2).
   {
-    std::vector<std::string> shares;
-    Require(plna::harden::MintRecoveryShares(root.string(), &shares).ok, "mint recovery");
-    Require(shares.size() == 5, "5 shares");
+    // Reuse early_shares from claim-time mint (same recovery.pub).
+    Require(early_shares.size() == 5, "5 shares");
+    std::vector<uint8_t> recovery_pub;
+    Require(plna::harden::LoadRecoveryAttestPub(root.string(), &recovery_pub), "load recovery.pub");
     const std::vector<uint8_t> old_pub = kp.public_key;
     const auto old_epoch = plna::catalog::LoadHubSiteEnrollEpoch(root);
     Require(old_epoch >= 1, "epoch before rotate");
 
-    auto bad = plna::catalog::RotateHubSiteKeys(root, {shares[0], shares[1]}, now);
+    auto bad = plna::catalog::RotateHubSiteKeys(root, {early_shares[0], early_shares[1]}, now);
     Require(!bad.ok, "2 shares denied");
     Require(plna::catalog::LoadHubSiteEnrollEpoch(root) == old_epoch, "epoch unchanged");
 
-    auto rot = plna::catalog::RotateHubSiteKeys(root, {shares[0], shares[1], shares[2]}, now);
+    auto rot =
+        plna::catalog::RotateHubSiteKeys(root, {early_shares[0], early_shares[1], early_shares[2]}, now);
     Require(rot.ok, rot.error.c_str());
     Require(rot.epoch > old_epoch, "epoch bumped");
     Require(rot.new_hub_pub_hex.size() == 64, "new pub hex");
@@ -243,7 +251,15 @@ int main() {
       std::ifstream in(root / "data" / "hub" / "hub_key_rotate.json");
       in >> announce;
     }
-    Require(plna::catalog::VerifyHubRotateDocument(announce, old_pub), "old key signs announce");
+    Require(announce.value("plna_hub_rotate_format", 0) == 2, "format 2");
+    Require(announce.contains("recovery_sig"), "recovery_sig present");
+    Require(plna::catalog::VerifyHubRotateDocument(announce, old_pub, recovery_pub),
+            "hub+recovery sign announce");
+    // Seed-only forge: drop recovery_sig → DENIED.
+    nlohmann::json forge = announce;
+    forge.erase("recovery_sig");
+    Require(!plna::catalog::VerifyHubRotateDocument(forge, old_pub, recovery_pub),
+            "seed-only forge denied");
 
     const fs::path term5 = root / "term5";
     fs::create_directories(term5 / "data" / "system");
@@ -251,6 +267,9 @@ int main() {
       std::ofstream pub(term5 / "data" / "system" / "enroll.hub.pub",
                         std::ios::binary | std::ios::trunc);
       pub.write(reinterpret_cast<const char*>(old_pub.data()), 32);
+      std::ofstream rpub(term5 / "data" / "system" / "enroll.recovery.pub",
+                         std::ios::binary | std::ios::trunc);
+      rpub.write(reinterpret_cast<const char*>(recovery_pub.data()), 32);
     }
     Require(plna::catalog::RaiseTerminalSiteEnrollEpoch(term5, 1), "term5 wm");
     auto lan = plna::catalog::ApplyLanHubKeyRotate(term5, announce);
@@ -263,6 +282,16 @@ int main() {
       Require(plna::crypto::ToHex(got) == rot.new_hub_pub_hex, "terminal pub swapped");
     }
     Require(plna::catalog::ApplyLanHubKeyRotate(term5, announce).ok, "idempotent rotate");
+    // Missing enroll.recovery.pub → DENIED.
+    const fs::path term6 = root / "term6";
+    fs::create_directories(term6 / "data" / "system");
+    {
+      std::ofstream pub(term6 / "data" / "system" / "enroll.hub.pub",
+                        std::ios::binary | std::ios::trunc);
+      pub.write(reinterpret_cast<const char*>(old_pub.data()), 32);
+    }
+    Require(plna::catalog::RaiseTerminalSiteEnrollEpoch(term6, 1), "term6 wm");
+    Require(!plna::catalog::ApplyLanHubKeyRotate(term6, announce).ok, "no recovery.pub denied");
   }
 
   // Hub rooms catalog (beyond presets MVP).

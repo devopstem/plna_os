@@ -46,7 +46,8 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 - [x] Device revoke CRL via Hub dashboard Fleet + `enroll.revoke` + headless `--revoke` ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** kill a stolen terminal without factory-reset theatre
 - [x] Lost-**Hub** Step 1: signed `site_enroll_epoch` + mint embed + terminal watermark + `enroll.bump_site_epoch` ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** invalidate old mints after trusted bump; **not** seed retirement
 - [x] Lost-**Hub** Step 1b: Hub `GET /v1/site_epoch` + `netd` preflight/`ApplyLanSiteEnrollEpoch` under `enroll.hub.pub` ([ADR-013](ADR-013-plna-store.md), [ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** raise terminal watermark on next Hub contact without re-mint
-- [x] Lost-**Hub** Step 2: recovery-gated hub key rotation + LAN `hub_rotate` pub swap ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** thief with `site-hub.seed` loses signing power once terminals adopt `new_hub_pub`
+- [x] Lost-**Hub** Step 2: recovery-gated hub key rotation + LAN `hub_rotate` format 2 (`recovery_sig` + `enroll.recovery.pub`; announce after keys) ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** thief with `site-hub.seed` alone cannot forge rotate; terminals adopt `new_hub_pub` only under recovery proof
+- [x] HW-ROOT `site-hub.seed`: unseal-only load + shred plaintext after HW seal ([ADR-014](ADR-014-revoke-epoch-trust.md)) — **Why:** stolen disk must not yield Hub signing key when TPM seal is real
 - [x] Persisted enroll re-verified (sig + hub pub) before trusting caps (ipcd gate for IOT/GPIO/SESSION; brokers still Enforce*)
 - [x] Enroll mint mediated: dashboard → ipcd → securityd (no app `site-hub.seed`); short TTL + one-time nonce + consume/local lock; terminal device TOFU pub on apply
 
@@ -159,11 +160,11 @@ Legend: `[x]` done on current main · `[~]` partial / honest scaffold · `[ ]` o
 
 ---
 
-## Status board (2026-12-17) — v0.22.0
+## Status board (2026-12-18) — v0.22.0 + Step 2 harden
 
-Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate, lost-Hub site epoch + key rotate, Hub rooms catalog.
+Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`mkimage`/`updated`, Cairo≠device UI, voice engines off, iotd catalog-stub actuators, TPM software seal on boards without tpm2-tss, Wi‑Fi stub-demo without NM, Store TLS loopback default. **No longer stubs (docs fixed):** Hub Store + QR mint, Fleet/`enroll.revoke`, Hub LAN TLS pin, `wifi_connect_trusted` via `nmcli`, Shamir 3-of-5, shared `.plna` verify gate, lost-Hub site epoch + key rotate (format 2 / recovery_sig), HW-ROOT seed shred, Hub rooms catalog.
 
-### Done (v0.22.0 / PR #14 — merge to main when CI green)
+### Done (v0.22.0 / PR #14 + Step 2 harden)
 
 | # | What | Why it mattered | Evidence |
 |---|------|-----------------|----------|
@@ -181,12 +182,13 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | 12 | Shamir 3-of-5 recovery | PIN reset without daily share login | claim shares + custody runbook |
 | 13 | Lost-Hub site epoch + rotate | Mass mint kill + retire stolen Hub seed | Steps 1/1b/2 ([ADR-014](ADR-014-revoke-epoch-trust.md)); `--rotate-hub-keys` |
 | 14 | Hub rooms catalog | Inventory scopes for mint/UI | `rooms.json` + `enroll.rooms_*` + Rooms pane |
+| 15 | Rotate format 2 + recovery_sig | Seed-only forge of LAN rotate DENIED | `recovery.pub` / `hub_recovery_pub` / announce-after-keys |
+| 16 | HW-ROOT site-hub seed | Stolen disk ≠ Hub signing key when TPM real | unseal-only `LoadHubSeed`; shred after HW seal |
 
 ### Still open (next cuts) — what + why
 
 | Pri | What | Why | Where |
 |-----|------|-----|-------|
-| High | Hardware-backed `site-hub.seed` | Stolen disk must not yield Hub signing key | §2 / TPM seal path |
 | Med | Seat / lane live map UI | Rooms catalog ≠ live occupancy | §8 |
 | Med | `sync_remote` / multi-Hub catalog | One catalog across Hub peers without USB sneakernet | §6 / ADR-013 |
 | Med | Rate-limit mint / enroll / Store | Abuse budget on QR/mint/catalog | §3 |
@@ -197,7 +199,7 @@ Honest stub / pause map (docs vs tree). **Still stubs (keep saying so):** BSP/`m
 | — | `rust-toolchain` → 1.120 | **Closed** — CI failed; stay **1.88.0** | CI |
 | — | `actions/cache` → v6 | **Taken** in v0.21.0 | CI |
 
-Next recommended day cut: hardware-backed site-hub seed on Hub boards. Operator rotate path already: `hub-dashboard --rotate-hub-keys` (3 Shamir shares on stdin → securityd; no Wayland share chrome).
+Next recommended day cut: seat/lane live map UI, or rate-limit mint/enroll. Operator rotate path: `hub-dashboard --rotate-hub-keys` (3 Shamir shares on stdin → securityd; format 2 + recovery_sig).
 
 ---
 

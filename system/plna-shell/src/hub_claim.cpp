@@ -163,6 +163,7 @@ void RollbackHubClaimCell(const std::string& root) {
   ScrubInstalledHubPackages(root);
   for (const char* name : {"enroll.json",
                            "enroll.hub.pub",
+                           "enroll.recovery.pub",
                            "device_role",
                            "kiosk.json",
                            "store_terminal.json",
@@ -179,6 +180,7 @@ void RollbackHubClaimCell(const std::string& root) {
   }
   RemoveUnderSysroot(root, fs::path("data") / "hub" / "keys" / "site-hub.seed");
   RemoveUnderSysroot(root, fs::path("data") / "hub" / "keys" / "site-hub.pub");
+  RemoveUnderSysroot(root, fs::path("data") / "hub" / "keys" / "recovery.pub");
   RemoveAllUnderSysroot(root, fs::path("data") / "hub-store");
   // Mint list is claim-scoped — wipe enroll QR profiles on factory reset.
   RemoveAllUnderSysroot(root, fs::path("data") / "hub" / "enrolls");
@@ -209,7 +211,8 @@ bool WipeSiteCell(const std::string& root, std::string* error) {
                            "oobe_qr.png",
                            "locale.json",
                            "site_enroll_epoch.json",
-                           "enroll_nonces.json"}) {
+                           "enroll_nonces.json",
+                           "enroll.recovery.pub"}) {
     if (!RemoveUnderSysroot(root, fs::path("data") / "system" / name)) {
       if (error)
         *error = std::string("DENIED: wipe failed: ") + name;
@@ -551,6 +554,21 @@ bool CompleteHubClaim(const std::string& root,
       scrub_shares();
       RollbackHubClaimCell(root);
       return fail(std::string("DENIED: site-hub seal: ") + seal_err);
+    }
+    // HW-ROOT: shred plaintext seed after successful hardware seal (unseal-only load).
+    const auto tpm = plna::harden::ProbeTpm(root);
+    if (tpm.hardware_seal) {
+      std::vector<uint8_t> zeros(kp.private_key.size(), 0);
+      (void)WriteRaw0600(priv, zeros, nullptr);
+      std::error_code rm_ec;
+      fs::remove(priv, rm_ec);
+      if (fs::exists(priv)) {
+        ScrubKeyBytes(&kp.private_key);
+        ScrubKeyBytes(&kp.public_key);
+        scrub_shares();
+        RollbackHubClaimCell(root);
+        return fail("DENIED: shred site-hub.seed");
+      }
     }
   }
   {
